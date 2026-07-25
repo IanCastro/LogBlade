@@ -20,6 +20,24 @@ internal static class Program
 
         try
         {
+            ApplicationSettings settings = ApplicationSettingsStore.LoadOrCreate(out string? settingsError);
+            RegexRuntimeConfiguration.Apply(settings.RegexNonBacktrackingMaxAutomataSize);
+            if (settingsError is not null)
+            {
+                AppLog.Instance.Error(
+                    "startup.settings_error",
+                    "using_default_settings",
+                    new LogField("path", ApplicationSettingsStore.StorePath),
+                    new LogField("message", settingsError));
+            }
+
+            AppLog.Instance.Info(
+                "startup.regex_config",
+                "configured",
+                new LogField(
+                    "maxAutomataSize",
+                    settings.RegexNonBacktrackingMaxAutomataSize.ToString()));
+
             LogContentSource contentSource = args.Length == 0
                 ? LogContentSource.FromMemory("Untitled", Array.Empty<byte>())
                 : string.Equals(args[0], PastedStdinArgument, StringComparison.Ordinal)

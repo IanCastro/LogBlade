@@ -47,6 +47,7 @@ internal static class Program
             Run("viewport focus restore", RunViewportFocusRestore);
             Run("output export", () => RunOutputExport(tempRoot));
             Run("window state store", () => RunWindowStateStore(tempRoot));
+            Run("application settings store", () => RunApplicationSettingsStore(tempRoot));
             Run("portable configuration paths", () => RunPortableConfigurationPaths(tempRoot));
             Run("regex reference content", RunRegexReferenceContent);
             Console.WriteLine("Front smoke tests passed.");
@@ -1966,6 +1967,92 @@ internal static class Program
         AssertEqual("window state corrupt json", WindowStateStore.Load(path, _ => true) is null, true);
     }
 
+    private static void RunApplicationSettingsStore(string tempRoot)
+    {
+        string settingsRoot = Path.Combine(tempRoot, "application-settings");
+        string path = Path.Combine(settingsRoot, "app-settings.json");
+
+        ApplicationSettings created = ApplicationSettingsStore.LoadOrCreate(path, out string? createError);
+        AssertEqual("application settings create error", createError, null);
+        AssertEqual(
+            "application settings default regex limit",
+            created.RegexNonBacktrackingMaxAutomataSize,
+            ApplicationSettingsStore.DefaultRegexNonBacktrackingMaxAutomataSize);
+        AssertEqual("application settings file created", File.Exists(path), true);
+
+        byte[] savedBytes = File.ReadAllBytes(path);
+        AssertEqual(
+            "application settings no bom",
+            savedBytes.Length >= 3 && savedBytes[0] == 0xEF && savedBytes[1] == 0xBB && savedBytes[2] == 0xBF,
+            false);
+
+        File.WriteAllText(
+            path,
+            "{\"RegexNonBacktrackingMaxAutomataSize\":25000}",
+            new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        ApplicationSettings custom = ApplicationSettingsStore.LoadOrCreate(path, out string? customError);
+        AssertEqual("application settings custom error", customError, null);
+        AssertEqual("application settings custom regex limit", custom.RegexNonBacktrackingMaxAutomataSize, 25_000);
+
+        AssertInvalidApplicationSettings(path, "{not-json", "invalid json");
+        AssertInvalidApplicationSettings(path, "{}", "missing regex limit");
+        AssertInvalidApplicationSettings(
+            path,
+            "{\"RegexNonBacktrackingMaxAutomataSize\":0}",
+            "zero regex limit");
+        AssertInvalidApplicationSettings(
+            path,
+            "{\"RegexNonBacktrackingMaxAutomataSize\":-1}",
+            "negative regex limit");
+
+        object? previousLimit = AppContext.GetData(RegexRuntimeConfiguration.MaxAutomataSizeKey);
+        try
+        {
+            string longLiteralPattern = new('a', 1006);
+            RegexRuntimeConfiguration.Apply(1000);
+            bool rejectedAtRuntimeDefault = false;
+            try
+            {
+                LogSearchBuilder.ValidateOptions(
+                    new SearchOptions(longLiteralPattern, UseRegex: true, IgnoreCase: false));
+            }
+            catch (ArgumentException)
+            {
+                rejectedAtRuntimeDefault = true;
+            }
+
+            AssertEqual(
+                "application settings long regex rejected at runtime default",
+                rejectedAtRuntimeDefault,
+                true);
+
+            RegexRuntimeConfiguration.Apply(ApplicationSettingsStore.DefaultRegexNonBacktrackingMaxAutomataSize);
+            AssertEqual(
+                "application settings runtime regex limit",
+                AppContext.GetData(RegexRuntimeConfiguration.MaxAutomataSizeKey),
+                ApplicationSettingsStore.DefaultRegexNonBacktrackingMaxAutomataSize);
+
+            LogSearchBuilder.ValidateOptions(
+                new SearchOptions(longLiteralPattern, UseRegex: true, IgnoreCase: false));
+        }
+        finally
+        {
+            AppContext.SetData(RegexRuntimeConfiguration.MaxAutomataSizeKey, previousLimit);
+        }
+    }
+
+    private static void AssertInvalidApplicationSettings(string path, string json, string label)
+    {
+        File.WriteAllText(path, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        ApplicationSettings settings = ApplicationSettingsStore.LoadOrCreate(path, out string? error);
+        AssertEqual("application settings " + label + " reports error", error is not null, true);
+        AssertEqual(
+            "application settings " + label + " uses default",
+            settings.RegexNonBacktrackingMaxAutomataSize,
+            ApplicationSettingsStore.DefaultRegexNonBacktrackingMaxAutomataSize);
+        AssertEqual("application settings " + label + " preserves file", File.ReadAllText(path), json);
+    }
+
     private static void RunPortableConfigurationPaths(string tempRoot)
     {
         string portableParent = Path.Combine(tempRoot, "portable-parent");
@@ -1979,11 +2066,13 @@ internal static class Program
         File.WriteAllText(Path.Combine(legacyDirectory, "highlighting-rules.json"), "legacy");
 
         string previousWorkingDirectory = Directory.GetCurrentDirectory();
+        string settingsPath;
         string parserPath;
         string highlightPath;
         try
         {
             Directory.SetCurrentDirectory(logRoot);
+            settingsPath = PortableConfigurationPaths.ResolveApplicationSettingsPath(portableRoot);
             parserPath = PortableConfigurationPaths.ResolveParserRulesPath(portableRoot);
             highlightPath = PortableConfigurationPaths.ResolveHighlightRulesPath(portableRoot);
         }
@@ -1994,6 +2083,10 @@ internal static class Program
 
         string expectedPortableDirectory = Path.Combine(portableRoot, ".local");
         AssertEqual(
+            "portable application settings path ignores log working directory",
+            settingsPath,
+            Path.Combine(expectedPortableDirectory, "app-settings.json"));
+        AssertEqual(
             "portable parser path ignores log working directory",
             parserPath,
             Path.Combine(expectedPortableDirectory, "parser-rules.json"));
@@ -2003,6 +2096,10 @@ internal static class Program
             Path.Combine(expectedPortableDirectory, "highlighting-rules.json"));
         AssertEqual(
             "portable configuration files share directory",
+            Path.GetDirectoryName(settingsPath),
+            Path.GetDirectoryName(parserPath));
+        AssertEqual(
+            "portable rule files share directory",
             Path.GetDirectoryName(parserPath),
             Path.GetDirectoryName(highlightPath));
 
@@ -2011,6 +2108,10 @@ internal static class Program
         Directory.CreateDirectory(developmentBase);
         File.WriteAllText(Path.Combine(repoRoot, "build.ps1"), string.Empty);
 
+        AssertEqual(
+            "development application settings path stays beside executable",
+            PortableConfigurationPaths.ResolveApplicationSettingsPath(developmentBase),
+            Path.Combine(developmentBase, ".local", "app-settings.json"));
         AssertEqual(
             "development parser path stays beside executable",
             PortableConfigurationPaths.ResolveParserRulesPath(developmentBase),

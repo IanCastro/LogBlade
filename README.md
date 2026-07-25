@@ -47,6 +47,8 @@ LogBlade supports Windows 10 and Windows 11 on x64 processors. Release builds ar
 
 Parser and highlighting configurations are stored in the `.local` folder beside `LogBlade.exe`. If Beta 1 created this folder beside a log opened through **Open with**, close LogBlade and manually copy `parser-rules.json` and `highlighting-rules.json` into `<LogBlade folder>\.local`.
 
+On first start, LogBlade also creates `.local\app-settings.json`. `RegexNonBacktrackingMaxAutomataSize` controls the structural size accepted by the non-backtracking Regex engine and defaults to `10000`. It accepts any positive integer; larger values can increase Regex compilation time and memory use. Restart LogBlade after changing it.
+
 > [!WARNING]
 > The `0.1.0` beta is not digitally signed. Windows SmartScreen may display an “unrecognized app” warning. Only run a binary downloaded from this repository and verify its SHA-256 checksum before bypassing the warning.
 
@@ -101,6 +103,8 @@ O LogBlade abre logs de texto grandes sem precisar criar um índice global de li
 O LogBlade suporta Windows 10 e Windows 11 em processadores x64. As releases são autocontidas e não exigem uma instalação separada do .NET.
 
 As configurações de parser e destaque ficam na pasta `.local` ao lado de `LogBlade.exe`. Se a Beta 1 criou essa pasta junto de um log aberto por **Abrir com**, feche o LogBlade e copie manualmente `parser-rules.json` e `highlighting-rules.json` para `<pasta do LogBlade>\.local`.
+
+Na primeira inicialização, o LogBlade também cria `.local\app-settings.json`. `RegexNonBacktrackingMaxAutomataSize` controla o tamanho estrutural aceito pelo mecanismo Regex sem backtracking e usa `10000` por padrão. Qualquer inteiro positivo é aceito; valores maiores podem aumentar o tempo de compilação e o uso de memória. Reinicie o LogBlade depois de alterar o valor.
 
 > [!WARNING]
 > A beta `0.1.0` ainda não possui assinatura digital. O Windows SmartScreen pode mostrar um aviso de “aplicativo não reconhecido”. Execute somente o binário baixado deste repositório e confira o SHA-256 antes de ignorar o aviso.
