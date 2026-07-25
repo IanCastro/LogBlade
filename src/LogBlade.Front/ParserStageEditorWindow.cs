@@ -388,10 +388,7 @@ internal sealed class ParserStageEditorWindow
 
         _cancelButton = CreateButton("Cancel", IdCancelButton);
 
-        SetButtonChecked(_regexRadio, _mode == DisplayParserMode.Regex);
-        SetButtonChecked(_regexReplaceRadio, _mode == DisplayParserMode.RegexReplace);
-        SetButtonChecked(_jsonRadio, _mode == DisplayParserMode.Json);
-        SetButtonChecked(_filterRadio, _mode == DisplayParserMode.Filter);
+        UpdateModeRadioButtons();
         LoadModeDraft(_mode);
 
         UpdateModeUi();
@@ -420,10 +417,7 @@ internal sealed class ParserStageEditorWindow
 
             SaveCurrentModeDraft();
             _mode = nextMode;
-            SetButtonChecked(_regexRadio, _mode == DisplayParserMode.Regex);
-            SetButtonChecked(_regexReplaceRadio, _mode == DisplayParserMode.RegexReplace);
-            SetButtonChecked(_jsonRadio, _mode == DisplayParserMode.Json);
-            SetButtonChecked(_filterRadio, _mode == DisplayParserMode.Filter);
+            UpdateModeRadioButtons();
             LoadModeDraft(_mode);
             UpdateModeUi();
             UpdatePreview();
@@ -537,9 +531,7 @@ internal sealed class ParserStageEditorWindow
         UpdateBeforeEditReadOnly();
         _drafts.Clear();
         _mode = DisplayParserMode.Json;
-        SetButtonChecked(_regexRadio, false);
-        SetButtonChecked(_regexReplaceRadio, false);
-        SetButtonChecked(_jsonRadio, true);
+        UpdateModeRadioButtons();
         LoadModeDraft(_mode);
         UpdateModeUi();
         UpdateUndoStageButton();
@@ -716,12 +708,17 @@ internal sealed class ParserStageEditorWindow
             stage.IgnoreCase,
             stage.InvertMatch);
         _mode = stage.Mode;
+        UpdateModeRadioButtons();
+        LoadModeDraft(_mode);
+        UpdateModeUi();
+    }
+
+    private void UpdateModeRadioButtons()
+    {
         SetButtonChecked(_regexRadio, _mode == DisplayParserMode.Regex);
         SetButtonChecked(_regexReplaceRadio, _mode == DisplayParserMode.RegexReplace);
         SetButtonChecked(_jsonRadio, _mode == DisplayParserMode.Json);
         SetButtonChecked(_filterRadio, _mode == DisplayParserMode.Filter);
-        LoadModeDraft(_mode);
-        UpdateModeUi();
     }
 
     private void UpdateUndoStageButton()
