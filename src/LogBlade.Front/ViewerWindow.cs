@@ -103,6 +103,7 @@ internal sealed class ViewerWindow
     private bool _firstRenderLogged;
     private bool _closing;
     private bool _configurationWindowOpen;
+    private bool _exportWindowOpen;
     private bool _resourcesDisposed;
     private bool _windowStateSaved;
     private ViewportPaneWindow? _viewportPanePendingFocusRestore;
@@ -1113,8 +1114,186 @@ internal sealed class ViewerWindow
             return false;
         }
 
-        SaveCurrentOutput();
+        if (IsShiftKeyDown())
+        {
+            ExportCurrentOutput();
+        }
+        else
+        {
+            SaveCurrentOutput();
+        }
+
         return true;
+    }
+
+    private void ExportCurrentOutput()
+    {
+        if (_exportWindowOpen)
+        {
+            return;
+        }
+
+        if (_detectedEncoding is null || _mainPane?.Reader is not ProjectedViewport mainViewport)
+        {
+            ShowSaveError("Wait for the file to finish loading before exporting.");
+            return;
+        }
+
+        var sources = new List<LogExportSource>();
+        try
+        {
+            sources.Add(new LogExportSource(
+                "Main viewer",
+                "parsed",
+                mainViewport.Source.CloneForWorker(),
+                supportsLineNumber: false,
+                supportsHeaders: false,
+                supportsTextExclusion: false));
+
+            int stableSearchResultCount = GetStableSearchResultCountForExport();
+            for (int i = 0; i < stableSearchResultCount; i++)
+            {
+                SearchLevelState level = _searchLevels[i];
+                if (level.ResultsPane?.Reader is not ProjectedViewport { Source: FilteredLogRecordSource source })
+                {
+                    continue;
+                }
+
+                int displayNumber = level.IsParserFilter
+                    ? i + 1
+                    : i - _parserFilterLevelCount + 1;
+                string sourceKind = level.IsParserFilter ? "Parser filter" : "Search";
+                string fileNameKind = level.IsParserFilter ? "filter" : "search";
+                sources.Add(new LogExportSource(
+                    CreateExportSourceLabel(sourceKind, displayNumber, level.Query),
+                    fileNameKind + "-" + displayNumber,
+                    source.CloneForWorker(),
+                    supportsLineNumber: true,
+                    supportsHeaders: true,
+                    supportsTextExclusion: source.ColumnHeaders.Count > 2));
+            }
+
+            int defaultSourceIndex = sources.Count - 1;
+            LogExportFormat defaultFormat = defaultSourceIndex > 0
+                ? LogExportFormat.Tsv
+                : LogExportFormat.Text;
+            var window = new ExportOptionsWindow(sources, defaultSourceIndex, defaultFormat);
+            LogExportRequest? request;
+            _exportWindowOpen = true;
+            try
+            {
+                request = window.ShowModal(_hwnd);
+            }
+            finally
+            {
+                _exportWindowOpen = false;
+            }
+
+            if (!request.HasValue || _closing)
+            {
+                return;
+            }
+
+            LogExportRequest selectedRequest = request.Value;
+            LogExportSource selectedSource = sources[selectedRequest.SourceIndex];
+            GetExportDialogSettings(
+                selectedRequest.Options.Format,
+                out string extension,
+                out string filter);
+            string defaultName = GetOutputBaseName() + "-" + selectedSource.FileNameSuffix + "." + extension;
+            if (!TryShowSaveOutputDialog(
+                    filter,
+                    "Export output",
+                    extension,
+                    defaultName,
+                    out string? outputPath) ||
+                outputPath is null)
+            {
+                return;
+            }
+
+            LogOutputExporter.Save(selectedSource.Source, outputPath, selectedRequest.Options);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or
+            NotSupportedException or InvalidOperationException)
+        {
+            ShowSaveError("Failed to export output: " + ex.Message);
+        }
+        finally
+        {
+            for (int i = 0; i < sources.Count; i++)
+            {
+                sources[i].Dispose();
+            }
+        }
+    }
+
+    private int GetStableSearchResultCountForExport()
+    {
+        int activeResultCount = GetActiveSearchResultCount();
+        if (activeResultCount == 0 ||
+            _searchStale ||
+            string.Equals(_searchErrorText, "Search stale", StringComparison.Ordinal) ||
+            _appendSearchPending ||
+            _appendSearchInProgress ||
+            _waitingForPausedSearchRequestId != 0)
+        {
+            return 0;
+        }
+
+        if (!_searchInProgress)
+        {
+            return activeResultCount;
+        }
+
+        int searchStartLevel;
+        lock (_searchCancellationSync)
+        {
+            searchStartLevel = _activeSearchCancellation is null
+                ? _pendingSearchStartLevel
+                : _activeSearchWorkerStartLevel;
+        }
+
+        return Math.Clamp(searchStartLevel, 0, activeResultCount);
+    }
+
+    private static string CreateExportSourceLabel(string sourceKind, int number, string query)
+    {
+        string normalizedQuery = query
+            .Replace('\r', ' ')
+            .Replace('\n', ' ')
+            .Replace('\t', ' ')
+            .Trim();
+        const int maxQueryLength = 64;
+        normalizedQuery = TextTruncation.WithEllipsis(normalizedQuery, maxQueryLength);
+
+        return normalizedQuery.Length == 0
+            ? sourceKind + " " + number
+            : sourceKind + " " + number + ": " + normalizedQuery;
+    }
+
+    private static void GetExportDialogSettings(
+        LogExportFormat format,
+        out string extension,
+        out string filter)
+    {
+        switch (format)
+        {
+            case LogExportFormat.Text:
+                extension = "log";
+                filter = "Log files (*.log)\0*.log\0All files\0*.*\0\0";
+                break;
+            case LogExportFormat.Tsv:
+                extension = "tsv";
+                filter = "Tab-separated values (*.tsv)\0*.tsv\0All files\0*.*\0\0";
+                break;
+            case LogExportFormat.Csv:
+                extension = "csv";
+                filter = "Comma-separated values (*.csv)\0*.csv\0All files\0*.*\0\0";
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(format));
+        }
     }
 
     private void SaveCurrentOutput()
@@ -6511,6 +6690,9 @@ internal sealed class ViewerWindow
 
     private static bool IsControlKeyDown() =>
         (NativeMethods.GetKeyState(NativeMethods.VK_CONTROL) & unchecked((short)0x8000)) != 0;
+
+    private static bool IsShiftKeyDown() =>
+        (NativeMethods.GetKeyState(NativeMethods.VK_SHIFT) & unchecked((short)0x8000)) != 0;
 
     private static bool IsButtonChecked(IntPtr hwnd)
     {

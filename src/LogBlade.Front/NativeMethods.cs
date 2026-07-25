@@ -13,7 +13,9 @@ internal static class NativeMethods
     public const int WS_BORDER = 0x00800000;
     public const int WS_CLIPCHILDREN = 0x02000000;
     public const int WS_OVERLAPPEDWINDOW = 0x00CF0000;
+    public const int WS_THICKFRAME = 0x00040000;
     public const int WS_MINIMIZEBOX = 0x00020000;
+    public const int WS_MAXIMIZEBOX = 0x00010000;
     public const int WS_GROUP = 0x00020000;
     public const int WS_HSCROLL = 0x00100000;
     public const int WS_VSCROLL = 0x00200000;

@@ -715,10 +715,7 @@ internal sealed class RuleEditorWindow
     private static string FormatStageLabel(int index, DisplayParserStage stage)
     {
         string rule = stage.Rule.Replace("\r", " ").Replace("\n", " ");
-        if (rule.Length > 92)
-        {
-            rule = rule.Substring(0, 89) + "...";
-        }
+        rule = TextTruncation.WithEllipsis(rule, 92);
 
         return $"{index + 1}. {stage.Mode} - {rule}";
     }

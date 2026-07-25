@@ -82,9 +82,18 @@ Alterar um nivel inferior, continuar uma busca, processar append ou retomar um c
 
 ## Exportacao com Ctrl+S
 
-- Com search ativo, incluindo uma regra de parser com Filter, `Ctrl+S` salva o ultimo nivel como TSV com cabecalho e todas as colunas (`#`, `Text` e capturas).
+- Com search ativo, incluindo uma regra de parser com Filter, `Ctrl+S` salva o ultimo nivel como TSV com cabecalho, `Text` e capturas, sem a coluna `#`.
 - Sem search ativo, `Ctrl+S` salva todos os registros exibidos pelo parser. Newlines do parser sao preservados e segmentos visuais de 4096 caracteres nao criam quebras no arquivo.
 - Sem parser, a exportacao usa o texto original decodificado. As saidas sao gravadas em UTF-8 com BOM e registros sao separados por CRLF.
+
+## Exportacao configuravel com Ctrl+Shift+S
+
+- `Ctrl+Shift+S` permite escolher o viewer principal ou qualquer nivel estavel de Filter/search como origem.
+- Searches em processamento ou stale nao sao oferecidos. Cada origem e clonada ao abrir a janela para que alteracoes posteriores da interface nao mudem a selecao exportada.
+- Text grava somente `DisplayText`, preserva newlines do parser e nao inclui quebras dos segmentos visuais de 4096.
+- TSV e CSV de Filter/search exportam `Text` e capturas, com row de headers opcional. A coluna `#` inicia desmarcada, mas pode ser incluida explicitamente. Quando houver capturas, `Text` tambem pode ser omitido. O viewer principal exporta somente os valores de `Text`, sem header ou numero de linha.
+- TSV converte tabs e newlines internos em espacos. CSV preserva o valor e aplica escaping para virgulas, aspas e newlines.
+- Todas as saidas usam UTF-8 com BOM e substituicao atomica do arquivo de destino.
 
 ## Manutencao
 

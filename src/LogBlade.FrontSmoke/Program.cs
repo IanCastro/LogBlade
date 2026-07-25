@@ -33,6 +33,7 @@ internal static class Program
             Run("word drag snapping", RunWordDragSnapping);
             Run("non-word double click", RunNonWordDoubleClickSelection);
             Run("display text normalization", RunDisplayTextNormalization);
+            Run("text truncation", RunTextTruncation);
             Run("multiline edit normalization", RunMultilineEditNormalization);
             Run("clipboard headers", RunClipboardHeaders);
             Run("cascaded filter stage preview", RunCascadedFilterStagePreview);
@@ -102,6 +103,31 @@ internal static class Program
         AssertReferenceContains(reference, "Regex Replace renders the template for every match.");
         AssertReferenceContains(reference, "Lookarounds and backreferences in patterns are not supported by NonBacktracking.");
         AssertReferenceContains(reference, "Displayed as result columns");
+    }
+
+    private static void RunTextTruncation()
+    {
+        AssertEqual("short text is unchanged", TextTruncation.WithEllipsis("short", 8), "short");
+        AssertEqual("exact text is unchanged", TextTruncation.WithEllipsis("12345678", 8), "12345678");
+        AssertEqual("ASCII text is truncated", TextTruncation.WithEllipsis("123456789", 8), "12345...");
+
+        string splitEmoji = new string('a', 60) + "\U0001F600" + "tail";
+        AssertEqual(
+            "emoji split at boundary stays valid",
+            TextTruncation.WithEllipsis(splitEmoji, 64),
+            new string('a', 60) + "...");
+
+        string includedEmoji = new string('a', 59) + "\U0001F600" + "tail";
+        AssertEqual(
+            "emoji before boundary is preserved",
+            TextTruncation.WithEllipsis(includedEmoji, 64),
+            new string('a', 59) + "\U0001F600...");
+
+        string afterBoundaryEmoji = new string('a', 61) + "\U0001F600" + "tail";
+        AssertEqual(
+            "emoji after boundary is excluded cleanly",
+            TextTruncation.WithEllipsis(afterBoundaryEmoji, 64),
+            new string('a', 61) + "...");
     }
 
     private static void AssertReferenceContains(string reference, string expected)
@@ -951,7 +977,192 @@ internal static class Program
         AssertEqual(
             "search export content",
             File.ReadAllText(searchOutputPath, Encoding.UTF8),
-            "#\tText\tcode\r\n2\tERROR code=42\t42");
+            "Text\tcode\r\nERROR code=42\t42");
+
+        string searchWithoutMetadataPath = Path.Combine(tempRoot, "output-export-search-no-metadata.tsv");
+        using (FilteredLogRecordSource source = LogSearchBuilder.BuildFilteredReader(
+            searchSourcePath,
+            Encoding.UTF8,
+            0,
+            new SearchOptions(@"ERROR\tcode=(?<code>\d+)", UseRegex: true, IgnoreCase: false)))
+        {
+            LogOutputExporter.Save(
+                source,
+                searchWithoutMetadataPath,
+                new LogExportOptions(LogExportFormat.Tsv, IncludeLineNumber: false, IncludeHeaders: false));
+        }
+
+        AssertEqual(
+            "search export omits line number and headers",
+            File.ReadAllText(searchWithoutMetadataPath, Encoding.UTF8),
+            "ERROR code=42\t42");
+
+        string searchWithoutTextPath = Path.Combine(tempRoot, "output-export-search-no-text.tsv");
+        using (FilteredLogRecordSource source = LogSearchBuilder.BuildFilteredReader(
+            searchSourcePath,
+            Encoding.UTF8,
+            0,
+            new SearchOptions(@"ERROR\tcode=(?<code>\d+)", UseRegex: true, IgnoreCase: false)))
+        {
+            LogOutputExporter.Save(
+                source,
+                searchWithoutTextPath,
+                new LogExportOptions(
+                    LogExportFormat.Tsv,
+                    IncludeLineNumber: true,
+                    IncludeHeaders: true,
+                    IncludeText: false));
+        }
+
+        AssertEqual(
+            "search export can omit Text when captures exist",
+            File.ReadAllText(searchWithoutTextPath, Encoding.UTF8),
+            "#\tcode\r\n2\t42");
+
+        string csvOutputPath = Path.Combine(tempRoot, "output-export-search.csv");
+        var csvRecords = new[]
+        {
+            new LogViewportRecord(
+                new LogRecordKey(0, 10),
+                10,
+                "value, \"quoted\"\nnext",
+                "value, \"quoted\"\nnext",
+                new[] { "7", "value, \"quoted\"\nnext", "caf\u00e9" })
+        };
+        using (var source = new CountingRecordSource(csvRecords, new[] { "#", "Text", "capture" }))
+        {
+            LogOutputExporter.Save(
+                source,
+                csvOutputPath,
+                new LogExportOptions(LogExportFormat.Csv, IncludeLineNumber: true, IncludeHeaders: true));
+        }
+
+        AssertEqual(
+            "CSV export quotes delimiters quotes and newlines",
+            File.ReadAllText(csvOutputPath, Encoding.UTF8),
+            "#,Text,capture\r\n7,\"value, \"\"quoted\"\"\nnext\",caf\u00e9");
+
+        string viewerCsvPath = Path.Combine(tempRoot, "output-export-viewer.csv");
+        using (var source = new CountingRecordSource(
+            new[]
+            {
+                new LogViewportRecord(
+                    new LogRecordKey(0, 10),
+                    10,
+                    "alpha,beta",
+                    "alpha,beta")
+            }))
+        {
+            LogOutputExporter.Save(
+                source,
+                viewerCsvPath,
+                new LogExportOptions(LogExportFormat.Csv, IncludeLineNumber: false, IncludeHeaders: false));
+        }
+
+        AssertEqual(
+            "viewer CSV export omits header",
+            File.ReadAllText(viewerCsvPath, Encoding.UTF8),
+            "\"alpha,beta\"");
+
+        string viewerTsvPath = Path.Combine(tempRoot, "output-export-viewer.tsv");
+        using (var source = new CountingRecordSource(
+            new[]
+            {
+                new LogViewportRecord(
+                    new LogRecordKey(0, 10),
+                    10,
+                    "alpha\tbeta",
+                    "alpha\tbeta")
+            }))
+        {
+            LogOutputExporter.Save(
+                source,
+                viewerTsvPath,
+                new LogExportOptions(LogExportFormat.Tsv, IncludeLineNumber: false, IncludeHeaders: false));
+        }
+
+        AssertEqual(
+            "viewer TSV export omits header",
+            File.ReadAllText(viewerTsvPath, Encoding.UTF8),
+            "alpha beta");
+        AssertEqual(
+            "Text disables line number option",
+            ExportOptionsWindow.IsLineNumberOptionEnabled(LogExportFormat.Text, supportsLineNumber: true),
+            false);
+        AssertEqual(
+            "viewer disables line number option",
+            ExportOptionsWindow.IsLineNumberOptionEnabled(LogExportFormat.Csv, supportsLineNumber: false),
+            false);
+        AssertEqual(
+            "search enables line number option",
+            ExportOptionsWindow.IsLineNumberOptionEnabled(LogExportFormat.Tsv, supportsLineNumber: true),
+            true);
+        AssertEqual(
+            "line number defaults to excluded",
+            ExportOptionsWindow.DefaultIncludeLineNumber,
+            false);
+        AssertEqual(
+            "Text disables headers option",
+            ExportOptionsWindow.IsHeadersOptionEnabled(LogExportFormat.Text, supportsHeaders: true),
+            false);
+        AssertEqual(
+            "viewer disables headers option",
+            ExportOptionsWindow.IsHeadersOptionEnabled(LogExportFormat.Csv, supportsHeaders: false),
+            false);
+        AssertEqual(
+            "search enables headers option",
+            ExportOptionsWindow.IsHeadersOptionEnabled(LogExportFormat.Csv, supportsHeaders: true),
+            true);
+        AssertEqual(
+            "viewer requires Text",
+            ExportOptionsWindow.IsTextOptionEnabled(LogExportFormat.Csv, supportsTextExclusion: false),
+            false);
+        AssertEqual(
+            "search with groups can omit Text",
+            ExportOptionsWindow.IsTextOptionEnabled(LogExportFormat.Csv, supportsTextExclusion: true),
+            true);
+
+        (
+            bool viewerLineNumberEnabled,
+            bool viewerLineNumberChecked,
+            bool viewerTextEnabled,
+            bool viewerTextChecked,
+            bool viewerHeadersEnabled,
+            bool viewerHeadersChecked) = ExportOptionsWindow.ResolveOptionState(
+                LogExportFormat.Csv,
+                supportsLineNumber: false,
+                supportsHeaders: false,
+                supportsTextExclusion: false,
+                includeLineNumberPreference: true,
+                includeTextPreference: false,
+                includeHeadersPreference: false);
+        AssertEqual("viewer line number remains disabled", viewerLineNumberEnabled, false);
+        AssertEqual("viewer line number is unchecked", viewerLineNumberChecked, false);
+        AssertEqual("viewer Text option remains disabled", viewerTextEnabled, false);
+        AssertEqual("viewer Text remains included", viewerTextChecked, true);
+        AssertEqual("viewer headers remain disabled", viewerHeadersEnabled, false);
+        AssertEqual("viewer headers are unchecked", viewerHeadersChecked, false);
+
+        (
+            bool searchLineNumberEnabled,
+            bool searchLineNumberChecked,
+            bool searchTextEnabled,
+            bool searchTextChecked,
+            bool searchHeadersEnabled,
+            bool searchHeadersChecked) = ExportOptionsWindow.ResolveOptionState(
+                LogExportFormat.Csv,
+                supportsLineNumber: true,
+                supportsHeaders: true,
+                supportsTextExclusion: true,
+                includeLineNumberPreference: ExportOptionsWindow.DefaultIncludeLineNumber,
+                includeTextPreference: false,
+                includeHeadersPreference: false);
+        AssertEqual("search line number option is enabled", searchLineNumberEnabled, true);
+        AssertEqual("search line number defaults to unchecked", searchLineNumberChecked, false);
+        AssertEqual("search Text option is enabled", searchTextEnabled, true);
+        AssertEqual("search Text preference is preserved", searchTextChecked, false);
+        AssertEqual("search headers are enabled", searchHeadersEnabled, true);
+        AssertEqual("search header preference is preserved", searchHeadersChecked, false);
 
         string emptyOutputPath = Path.Combine(tempRoot, "output-export-empty.tsv");
         using (FilteredLogRecordSource source = LogSearchBuilder.BuildFilteredReader(
@@ -966,7 +1177,25 @@ internal static class Program
         AssertEqual(
             "empty search export keeps headers",
             File.ReadAllText(emptyOutputPath, Encoding.UTF8),
-            "#\tText");
+            "Text");
+
+        string emptyWithoutHeadersPath = Path.Combine(tempRoot, "output-export-empty-no-headers.tsv");
+        using (FilteredLogRecordSource source = LogSearchBuilder.BuildFilteredReader(
+            searchSourcePath,
+            Encoding.UTF8,
+            0,
+            new SearchOptions("missing", UseRegex: false, IgnoreCase: false)))
+        {
+            LogOutputExporter.Save(
+                source,
+                emptyWithoutHeadersPath,
+                new LogExportOptions(LogExportFormat.Tsv, IncludeLineNumber: false, IncludeHeaders: false));
+        }
+
+        AssertEqual(
+            "empty configured export can omit headers",
+            File.ReadAllText(emptyWithoutHeadersPath, Encoding.UTF8),
+            string.Empty);
         AssertEqual(
             "output export leaves no temporary files",
             Directory.GetFiles(tempRoot, ".*.tmp").Length,
@@ -2304,13 +2533,17 @@ internal static class Program
 internal sealed class CountingRecordSource : ILogRecordSource
 {
     private readonly IReadOnlyList<LogViewportRecord> _records;
+    private readonly IReadOnlyList<string> _columnHeaders;
     private readonly List<LogViewportRecord> _current = new();
     private int _top;
     private int _windowCount;
 
-    public CountingRecordSource(IReadOnlyList<LogViewportRecord> records)
+    public CountingRecordSource(
+        IReadOnlyList<LogViewportRecord> records,
+        IReadOnlyList<string>? columnHeaders = null)
     {
         _records = records;
+        _columnHeaders = columnHeaders ?? Array.Empty<string>();
     }
 
     public int NextCalls { get; private set; }
@@ -2334,7 +2567,7 @@ internal sealed class CountingRecordSource : ILogRecordSource
     public bool HasContent => _records.Count > 0;
     public bool IsAtEnd => _top + _current.Count >= _records.Count;
     public int AnchorCharacterIndex => 0;
-    public IReadOnlyList<string> ColumnHeaders => Array.Empty<string>();
+    public IReadOnlyList<string> ColumnHeaders => _columnHeaders;
     public IReadOnlyList<LogViewportRecord> CurrentRecords => _current;
 
     public IReadOnlyList<LogViewportRecord> ReadNextRecords(int count)
@@ -2385,7 +2618,7 @@ internal sealed class CountingRecordSource : ILogRecordSource
 
     public ILogRecordSource CloneForWorker()
     {
-        var clone = new CountingRecordSource(_records);
+        var clone = new CountingRecordSource(_records, _columnHeaders);
         clone.Load(_top, _windowCount);
         return clone;
     }
