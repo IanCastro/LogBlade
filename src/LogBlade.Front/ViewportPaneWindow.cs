@@ -38,6 +38,7 @@ internal sealed class ViewportPaneWindow : IDisposable
         None,
         FirstVisibleRow,
         LastVisibleRow,
+        PageFromSelectedRow,
         SpecificRowOrdinal,
         SynchronizedRowOrdinal
     }
@@ -140,6 +141,9 @@ internal sealed class ViewportPaneWindow : IDisposable
     private long _pendingSearchKeyboardSelectionRequestId;
     private int _pendingSearchKeyboardSelectionColumn = -1;
     private long _pendingSearchKeyboardSelectionRowOrdinal = -1;
+    private int _pendingSearchKeyboardSelectionVisibleRowIndex = -1;
+    private int _pendingSearchKeyboardSelectionPageDirection;
+    private ViewportRowSelectionKey? _pendingSearchKeyboardSelectionOriginRowKey;
     private bool _pendingSearchKeyboardSelectionExtend;
     private bool _pendingSearchKeyboardSelectionActivate = true;
     private int _selectionMouseDownX;
@@ -4236,6 +4240,9 @@ internal sealed class ViewportPaneWindow : IDisposable
         PendingSearchKeyboardSelection pendingSelection = _pendingSearchKeyboardSelection;
         int pendingColumn = _pendingSearchKeyboardSelectionColumn;
         long pendingRowOrdinal = _pendingSearchKeyboardSelectionRowOrdinal;
+        int pendingVisibleRowIndex = _pendingSearchKeyboardSelectionVisibleRowIndex;
+        int pendingPageDirection = _pendingSearchKeyboardSelectionPageDirection;
+        ViewportRowSelectionKey? pendingOriginRowKey = _pendingSearchKeyboardSelectionOriginRowKey;
         bool extendSelection = _pendingSearchKeyboardSelectionExtend;
         bool activate = _pendingSearchKeyboardSelectionActivate;
         ClearPendingSearchKeyboardSelection();
@@ -4253,6 +4260,17 @@ internal sealed class ViewportPaneWindow : IDisposable
                 long relativeRow = pendingRowOrdinal - offsetReader.TopRowOrdinal;
                 rowIndex = (int)Math.Clamp(relativeRow, 0, _reader.CurrentRows.Count - 1);
             }
+        }
+        else if (pendingSelection == PendingSearchKeyboardSelection.PageFromSelectedRow)
+        {
+            bool originStillVisible =
+                pendingOriginRowKey is not null &&
+                TryFindCurrentRowIndex(pendingOriginRowKey, out _);
+            rowIndex = ResolvePageSelectionTargetIndex(
+                pendingVisibleRowIndex,
+                _reader.CurrentRows.Count,
+                originStillVisible,
+                pendingPageDirection);
         }
         else
         {
@@ -4294,12 +4312,58 @@ internal sealed class ViewportPaneWindow : IDisposable
         }
     }
 
+    internal static int ResolvePageSelectionTargetIndex(
+        int selectedRowIndex,
+        int rowCount,
+        bool originStillVisible,
+        int direction)
+    {
+        if (rowCount <= 0)
+        {
+            return -1;
+        }
+
+        if (originStillVisible)
+        {
+            return direction < 0 ? 0 : rowCount - 1;
+        }
+
+        return Math.Clamp(selectedRowIndex, 0, rowCount - 1);
+    }
+
+    private bool QueueKeyboardPageSelection(
+        int direction,
+        int selectedRowIndex,
+        ViewportRowSelectionKey originRowKey,
+        int selectedColumn,
+        bool activate)
+    {
+        if (!QueueSearchKeyboardSelectionRequest(
+            ViewportRequestKind.ScrollByLines,
+            PendingSearchKeyboardSelection.PageFromSelectedRow,
+            deltaLines: direction * VisibleDataLineCount,
+            selectedColumn: selectedColumn,
+            extendSelection: true,
+            activate: activate))
+        {
+            return false;
+        }
+
+        _pendingSearchKeyboardSelectionVisibleRowIndex = selectedRowIndex;
+        _pendingSearchKeyboardSelectionPageDirection = direction;
+        _pendingSearchKeyboardSelectionOriginRowKey = originRowKey;
+        return true;
+    }
+
     private void ClearPendingSearchKeyboardSelection()
     {
         _pendingSearchKeyboardSelection = PendingSearchKeyboardSelection.None;
         _pendingSearchKeyboardSelectionRequestId = 0L;
         _pendingSearchKeyboardSelectionColumn = -1;
         _pendingSearchKeyboardSelectionRowOrdinal = -1;
+        _pendingSearchKeyboardSelectionVisibleRowIndex = -1;
+        _pendingSearchKeyboardSelectionPageDirection = 0;
+        _pendingSearchKeyboardSelectionOriginRowKey = null;
         _pendingSearchKeyboardSelectionExtend = false;
         _pendingSearchKeyboardSelectionActivate = true;
     }
@@ -4311,14 +4375,34 @@ internal sealed class ViewportPaneWindow : IDisposable
             return false;
         }
 
+        if (key is NativeMethods.VK_PRIOR or NativeMethods.VK_NEXT)
+        {
+            int pageSelectedRowIndex = ResolveKeyboardSelectionFocusIndex();
+            ViewportRowSelectionKey? originRowKey = GetCurrentRowSelectionKey(pageSelectedRowIndex);
+            if (originRowKey is null)
+            {
+                return false;
+            }
+
+            if (!EnsureRowSelectionAnchorFromCurrentFocus())
+            {
+                return false;
+            }
+
+            return QueueKeyboardPageSelection(
+                key == NativeMethods.VK_PRIOR ? -1 : 1,
+                pageSelectedRowIndex,
+                originRowKey.Value,
+                selectedColumn: -1,
+                activate: false);
+        }
+
         int rowCount = _reader.CurrentRows.Count;
         int current = ResolveKeyboardSelectionFocusIndex();
         int target = key switch
         {
             NativeMethods.VK_UP => FindAdjacentSelectionRowIndex(current, -1),
             NativeMethods.VK_DOWN => FindAdjacentSelectionRowIndex(current, 1),
-            NativeMethods.VK_PRIOR => 0,
-            NativeMethods.VK_NEXT => rowCount - 1,
             NativeMethods.VK_HOME => 0,
             NativeMethods.VK_END => rowCount - 1,
             _ => -1
@@ -4350,6 +4434,27 @@ internal sealed class ViewportPaneWindow : IDisposable
         }
 
         int currentColumn = ResolveKeyboardCellSelectionFocusColumn(columnCount);
+        if (key is NativeMethods.VK_PRIOR or NativeMethods.VK_NEXT)
+        {
+            int pageSelectedRowIndex = ResolveKeyboardCellSelectionFocusRow();
+            if (!TryGetCurrentRowSelection(pageSelectedRowIndex, out ViewportRowSelectionKey originRowKey, out _))
+            {
+                return false;
+            }
+
+            if (!EnsureCellSelectionAnchorFromCurrentFocus(currentColumn))
+            {
+                return false;
+            }
+
+            return QueueKeyboardPageSelection(
+                key == NativeMethods.VK_PRIOR ? -1 : 1,
+                pageSelectedRowIndex,
+                originRowKey,
+                selectedColumn: currentColumn,
+                activate: true);
+        }
+
         if (TryGetOffscreenGridCellFocusOrdinal(out long currentRowOrdinal))
         {
             long targetRowOrdinal = currentRowOrdinal;

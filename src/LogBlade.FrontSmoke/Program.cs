@@ -40,6 +40,7 @@ internal static class Program
             Run("parser stage sample preservation", RunParserStageSamplePreservation);
             Run("parser processing equivalence", RunParserProcessingEquivalence);
             Run("search input visibility", RunSearchInputVisibility);
+            Run("shift page selection", RunShiftPageSelection);
             Run("panel divider resize", RunPanelDividerResize);
             Run("viewport minimum height", RunViewportMinimumHeight);
             Run("undersized layout clipping", RunUndersizedLayoutClipping);
@@ -421,6 +422,42 @@ internal static class Program
             "manual searches start expanded",
             ViewerWindow.GetDefaultSearchInputVisibility(isParserFilter: false),
             true);
+    }
+
+    private static void RunShiftPageSelection()
+    {
+        AssertEqual(
+            "shift page preserves selected row position",
+            ViewportPaneWindow.ResolvePageSelectionTargetIndex(
+                selectedRowIndex: 7,
+                rowCount: 20,
+                originStillVisible: false,
+                direction: 1),
+            7);
+        AssertEqual(
+            "shift page clamps selected row after resize",
+            ViewportPaneWindow.ResolvePageSelectionTargetIndex(
+                selectedRowIndex: 19,
+                rowCount: 8,
+                originStillVisible: false,
+                direction: 1),
+            7);
+        AssertEqual(
+            "shift page up reaches first row at file boundary",
+            ViewportPaneWindow.ResolvePageSelectionTargetIndex(
+                selectedRowIndex: 7,
+                rowCount: 20,
+                originStillVisible: true,
+                direction: -1),
+            0);
+        AssertEqual(
+            "shift page down reaches last row at file boundary",
+            ViewportPaneWindow.ResolvePageSelectionTargetIndex(
+                selectedRowIndex: 7,
+                rowCount: 20,
+                originStillVisible: true,
+                direction: 1),
+            19);
     }
 
     private static void RunViewportFocusRestore()
