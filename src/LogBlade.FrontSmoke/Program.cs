@@ -36,6 +36,7 @@ internal static class Program
             Run("multiline edit normalization", RunMultilineEditNormalization);
             Run("clipboard headers", RunClipboardHeaders);
             Run("cascaded filter stage preview", RunCascadedFilterStagePreview);
+            Run("parser rule sample bounds", RunParserRuleSampleBounds);
             Run("parser stage sample preservation", RunParserStageSamplePreservation);
             Run("parser processing equivalence", RunParserProcessingEquivalence);
             Run("search input visibility", RunSearchInputVisibility);
@@ -221,6 +222,63 @@ internal static class Program
             ParserStageEditorWindow.EvaluatePreviousStages(ruleSample, previousStages),
             "cc");
         AssertEqual("undo restores preserved sample", ruleSample, editedSample);
+    }
+
+    private static void RunParserRuleSampleBounds()
+    {
+        string multiline = "first\r\nsecond\nthird\rfourth";
+        using (var stream = new MemoryStream(Encoding.UTF8.GetBytes(multiline), writable: false))
+        {
+            string sample = ViewerWindow.ReadBoundedParserRuleSample(
+                stream,
+                Encoding.UTF8,
+                maxCharacters: 1024,
+                maxLines: 3);
+            AssertEqual(
+                "parser sample keeps only the first three lines",
+                sample,
+                string.Join(Environment.NewLine, "first", "second", "third"));
+        }
+
+        string oversizedLine = new(
+            'x',
+            ViewerWindow.DefaultParserRuleSampleCharacterLimit + 4096);
+        using (var stream = new MemoryStream(Encoding.UTF8.GetBytes(oversizedLine), writable: false))
+        {
+            string sample = ViewerWindow.ReadBoundedParserRuleSample(
+                stream,
+                Encoding.UTF8,
+                ViewerWindow.DefaultParserRuleSampleCharacterLimit,
+                maxLines: 3);
+            AssertEqual(
+                "parser sample caps a single oversized line",
+                sample.Length,
+                ViewerWindow.DefaultParserRuleSampleCharacterLimit);
+            AssertEqual(
+                "parser sample preserves the bounded line prefix",
+                sample,
+                oversizedLine[..ViewerWindow.DefaultParserRuleSampleCharacterLimit]);
+        }
+
+        string surrogateBoundary = new string(
+            'x',
+            ViewerWindow.DefaultParserRuleSampleCharacterLimit - 1) + "\U0001F600";
+        using (var stream = new MemoryStream(Encoding.UTF8.GetBytes(surrogateBoundary), writable: false))
+        {
+            string sample = ViewerWindow.ReadBoundedParserRuleSample(
+                stream,
+                Encoding.UTF8,
+                ViewerWindow.DefaultParserRuleSampleCharacterLimit,
+                maxLines: 3);
+            AssertEqual(
+                "parser sample removes a split surrogate pair",
+                sample.Length,
+                ViewerWindow.DefaultParserRuleSampleCharacterLimit - 1);
+            AssertEqual(
+                "parser sample remains valid at a surrogate boundary",
+                sample,
+                new string('x', ViewerWindow.DefaultParserRuleSampleCharacterLimit - 1));
+        }
     }
 
     private static void RunParserProcessingEquivalence()

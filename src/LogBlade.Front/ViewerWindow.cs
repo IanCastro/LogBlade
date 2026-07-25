@@ -78,6 +78,8 @@ internal sealed class ViewerWindow
     private const string ConfigureParserText = "Configure parsers...";
     private const int DefaultWindowWidth = 1100;
     private const int DefaultWindowHeight = 760;
+    internal const int DefaultParserRuleSampleCharacterLimit = 64 * 1024;
+    private const int DefaultParserRuleSampleLineLimit = 3;
 
     private LogContentSource _contentSource;
     private IntPtr _hwnd;
@@ -1490,25 +1492,114 @@ internal sealed class ViewerWindow
                 fs.Seek(Math.Min(detected.DataOffset, fs.Length), SeekOrigin.Begin);
             }
 
-            using StreamReader reader = new(fs, detected.Encoding, detectEncodingFromByteOrderMarks: false, bufferSize: 1 << 16);
-            List<string> lines = new(capacity: 3);
-            while (lines.Count < 3)
-            {
-                string? line = reader.ReadLine();
-                if (line is null)
-                {
-                    break;
-                }
-
-                lines.Add(line);
-            }
-
-            return lines.Count == 0 ? string.Empty : string.Join(Environment.NewLine, lines);
+            return ReadBoundedParserRuleSample(
+                fs,
+                detected.Encoding,
+                DefaultParserRuleSampleCharacterLimit,
+                DefaultParserRuleSampleLineLimit);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or DecoderFallbackException)
         {
             return string.Empty;
         }
+    }
+
+    internal static string ReadBoundedParserRuleSample(
+        Stream stream,
+        Encoding encoding,
+        int maxCharacters,
+        int maxLines)
+    {
+        if (maxCharacters <= 0 || maxLines <= 0)
+        {
+            return string.Empty;
+        }
+
+        using var reader = new StreamReader(
+            stream,
+            encoding,
+            detectEncodingFromByteOrderMarks: false,
+            bufferSize: 1 << 12,
+            leaveOpen: true);
+        List<string> lines = new(Math.Min(maxLines, DefaultParserRuleSampleLineLimit));
+        StringBuilder currentLine = new(Math.Min(maxCharacters, 4096));
+        int consumedCharacters = 0;
+        bool endedWithLineTerminator = false;
+
+        while (lines.Count < maxLines && consumedCharacters < maxCharacters)
+        {
+            int value = reader.Read();
+            if (value < 0)
+            {
+                break;
+            }
+
+            consumedCharacters++;
+            char current = (char)value;
+            if (current is '\r' or '\n')
+            {
+                if (current == '\r' &&
+                    consumedCharacters < maxCharacters &&
+                    reader.Peek() == '\n')
+                {
+                    _ = reader.Read();
+                    consumedCharacters++;
+                }
+
+                lines.Add(currentLine.ToString());
+                currentLine.Clear();
+                endedWithLineTerminator = true;
+                continue;
+            }
+
+            currentLine.Append(current);
+            endedWithLineTerminator = false;
+        }
+
+        if (currentLine.Length > 0 || (lines.Count == 0 && !endedWithLineTerminator))
+        {
+            lines.Add(currentLine.ToString());
+        }
+
+        if (lines.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        var sample = new StringBuilder(Math.Min(maxCharacters, 4096));
+        for (int i = 0; i < lines.Count; i++)
+        {
+            if (i > 0)
+            {
+                if (sample.Length + Environment.NewLine.Length > maxCharacters)
+                {
+                    break;
+                }
+
+                sample.Append(Environment.NewLine);
+            }
+
+            int remaining = maxCharacters - sample.Length;
+            if (remaining <= 0)
+            {
+                break;
+            }
+
+            string line = lines[i];
+            int appendLength = Math.Min(line.Length, remaining);
+            sample.Append(line, 0, appendLength);
+            if (appendLength < line.Length)
+            {
+                break;
+            }
+        }
+
+        if (sample.Length > 0 && char.IsHighSurrogate(sample[^1]))
+        {
+            sample.Length--;
+        }
+
+        return sample.ToString();
     }
 
     private void ApplyParserRuleChange()
