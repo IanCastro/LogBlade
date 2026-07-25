@@ -26,7 +26,7 @@ internal sealed class ParserStageEditorWindow
     private readonly IReadOnlyList<DisplayParserRule>? _existingRules;
     private readonly string? _originalRuleName;
     private readonly List<DisplayParserStage> _previousStages;
-    private string _sampleText;
+    private string _ruleSample;
     private readonly string? _initialRuleName;
     private readonly Dictionary<DisplayParserMode, ParserStageDraft> _drafts = new();
     private readonly Action<DisplayParserStage?>? _onPreviewChanged;
@@ -168,7 +168,7 @@ internal sealed class ParserStageEditorWindow
         _mode = initialStage?.Mode ?? DisplayParserMode.Json;
         _existingRules = existingRules;
         _originalRuleName = originalRuleName;
-        _sampleText = sample;
+        _ruleSample = sample;
         _initialRuleName = initialRuleName;
         _previousStages = ClonePreviousStages(stages, stageIndex);
         _onPreviewChanged = onPreviewChanged;
@@ -376,7 +376,7 @@ internal sealed class ParserStageEditorWindow
         _previewEdit = CreateEdit(IdPreviewEdit, multiline: true, readOnly: true);
         if (CanEditStageInput)
         {
-            NativeMethods.SetWindowTextW(_beforeEdit, _sampleText);
+            NativeMethods.SetWindowTextW(_beforeEdit, _ruleSample);
         }
 
         _saveButton = CreateButton("Save", IdSaveButton, isDefault: true);
@@ -529,7 +529,10 @@ internal sealed class ParserStageEditorWindow
             return;
         }
 
-        _sampleText = GetStageInput();
+        _ruleSample = ResolveRuleSampleWhenAddingStage(
+            _ruleSample,
+            GetEditableStageInput(),
+            _previousStages.Count);
         _previousStages.Add(stage!.Clone());
         UpdateBeforeEditReadOnly();
         _drafts.Clear();
@@ -555,7 +558,7 @@ internal sealed class ParserStageEditorWindow
         UpdateBeforeEditReadOnly();
         if (CanEditStageInput)
         {
-            NativeMethods.SetWindowTextW(_beforeEdit, _sampleText);
+            NativeMethods.SetWindowTextW(_beforeEdit, _ruleSample);
         }
 
         LoadStageIntoControls(stage);
@@ -957,6 +960,23 @@ internal sealed class ParserStageEditorWindow
             : EvaluateLines(input, previewRule);
     }
 
+    internal static string ResolveRuleSampleWhenAddingStage(
+        string currentSample,
+        string currentStageInput,
+        int previousStageCount)
+    {
+        return previousStageCount == 0 ? currentStageInput : currentSample;
+    }
+
+    internal static string EvaluatePreviousStages(
+        string ruleSample,
+        IReadOnlyList<DisplayParserStage> previousStages)
+    {
+        return EvaluateLines(
+            ruleSample,
+            new DisplayParserRule { Stages = CloneStages(previousStages) });
+    }
+
     private bool HasPreviousFilter
     {
         get
@@ -976,13 +996,13 @@ internal sealed class ParserStageEditorWindow
     private string GetStageInput() =>
         CanEditStageInput
             ? GetEditableStageInput()
-            : EvaluateLines(_sampleText, new DisplayParserRule { Stages = CloneStages(_previousStages) });
+            : EvaluatePreviousStages(_ruleSample, _previousStages);
 
     private string GetRuleSample() =>
-        CanEditStageInput ? GetEditableStageInput() : _sampleText;
+        CanEditStageInput ? GetEditableStageInput() : _ruleSample;
 
     private string GetEditableStageInput() =>
-        _beforeEdit == IntPtr.Zero ? _sampleText : GetWindowText(_beforeEdit);
+        _beforeEdit == IntPtr.Zero ? _ruleSample : GetWindowText(_beforeEdit);
 
     private static DisplayParserStage? GetInitialStage(IReadOnlyList<DisplayParserStage> stages, int stageIndex)
     {

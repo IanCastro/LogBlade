@@ -9,6 +9,17 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+function Clear-OutputDirectoryPreservingLocal {
+    param([Parameter(Mandatory = $true)][string]$Path)
+
+    New-Item -ItemType Directory -Force -Path $Path | Out-Null
+    Get-ChildItem -LiteralPath $Path -Force |
+        Where-Object { $_.Name -ne '.local' } |
+        ForEach-Object {
+            Remove-Item -LiteralPath ("\\?\" + $_.FullName) -Recurse -Force
+        }
+}
+
 $semanticVersionPattern = '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$'
 if ($Version -notmatch $semanticVersionPattern) {
     throw "Version must be a valid semantic version without a leading v: $Version"
@@ -43,15 +54,14 @@ $env:TEMP = $processTemp
 $env:TMP = $processTemp
 
 Remove-Item -Recurse -Force $aotPublish -ErrorAction SilentlyContinue
-Remove-Item -Recurse -Force $publish -ErrorAction SilentlyContinue
-New-Item -ItemType Directory -Force -Path $aotPublish, $publish | Out-Null
+Clear-OutputDirectoryPreservingLocal -Path $publish
+New-Item -ItemType Directory -Force -Path $aotPublish | Out-Null
 
 $nativeAotSucceeded = $false
 & dotnet publish $project -c Release -r win-x64 -o $aotPublish --nologo -p:RestoreIgnoreFailedSources=true -p:PublishAot=true -p:SelfContained=true -p:Version=$Version -p:InformationalVersion=$Version -p:DebugType=None -p:DebugSymbols=false
 if ($LASTEXITCODE -eq 0) {
     $nativeAotSucceeded = $true
-    Remove-Item -Recurse -Force $publish -ErrorAction SilentlyContinue
-    New-Item -ItemType Directory -Force -Path $publish | Out-Null
+    Clear-OutputDirectoryPreservingLocal -Path $publish
     Move-Item -Force -Path (Join-Path $aotPublish '*') -Destination $publish
     Remove-Item -Recurse -Force $aotPublish -ErrorAction SilentlyContinue
 }
@@ -62,8 +72,7 @@ if (-not $nativeAotSucceeded) {
     }
 
     Write-Warning 'NativeAOT publish failed or was unavailable; falling back to a self-contained direct-Win32 publish.'
-    Remove-Item -Recurse -Force $publish -ErrorAction SilentlyContinue
-    New-Item -ItemType Directory -Force -Path $publish | Out-Null
+    Clear-OutputDirectoryPreservingLocal -Path $publish
     & dotnet publish $project -c Release -r win-x64 -o $publish --nologo -p:RestoreIgnoreFailedSources=true -p:PublishAot=false -p:SelfContained=true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:UseAppHost=true -p:Version=$Version -p:InformationalVersion=$Version -p:DebugType=None -p:DebugSymbols=false
     if ($LASTEXITCODE -ne 0) {
         throw "dotnet publish fallback failed with exit code $LASTEXITCODE"

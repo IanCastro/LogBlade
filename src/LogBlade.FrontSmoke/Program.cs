@@ -36,6 +36,7 @@ internal static class Program
             Run("multiline edit normalization", RunMultilineEditNormalization);
             Run("clipboard headers", RunClipboardHeaders);
             Run("cascaded filter stage preview", RunCascadedFilterStagePreview);
+            Run("parser stage sample preservation", RunParserStageSamplePreservation);
             Run("parser processing equivalence", RunParserProcessingEquivalence);
             Run("search input visibility", RunSearchInputVisibility);
             Run("panel divider resize", RunPanelDividerResize);
@@ -44,6 +45,7 @@ internal static class Program
             Run("viewport focus restore", RunViewportFocusRestore);
             Run("output export", () => RunOutputExport(tempRoot));
             Run("window state store", () => RunWindowStateStore(tempRoot));
+            Run("portable configuration paths", () => RunPortableConfigurationPaths(tempRoot));
             Run("regex reference content", RunRegexReferenceContent);
             Console.WriteLine("Front smoke tests passed.");
             return 0;
@@ -163,6 +165,62 @@ internal static class Program
             "stage after cascaded filter preview",
             replaced,
             "148|Cross asset volumes remain elevated after macro releases");
+    }
+
+    private static void RunParserStageSamplePreservation()
+    {
+        const string initialSample = "original";
+        const string editedSample = "a";
+        string ruleSample = ParserStageEditorWindow.ResolveRuleSampleWhenAddingStage(
+            initialSample,
+            editedSample,
+            previousStageCount: 0);
+        AssertEqual("first stage captures edited sample", ruleSample, editedSample);
+
+        var previousStages = new List<DisplayParserStage>
+        {
+            new()
+            {
+                Mode = DisplayParserMode.RegexReplace,
+                Rule = "a",
+                Template = "aa"
+            }
+        };
+        string secondStageInput = ParserStageEditorWindow.EvaluatePreviousStages(ruleSample, previousStages);
+        AssertEqual("second stage receives first output", secondStageInput, "aa");
+
+        ruleSample = ParserStageEditorWindow.ResolveRuleSampleWhenAddingStage(
+            ruleSample,
+            secondStageInput,
+            previousStages.Count);
+        AssertEqual("second stage preserves original sample", ruleSample, editedSample);
+
+        previousStages.Add(new DisplayParserStage
+        {
+            Mode = DisplayParserMode.RegexReplace,
+            Rule = "a",
+            Template = "b"
+        });
+        string thirdStageInput = ParserStageEditorWindow.EvaluatePreviousStages(ruleSample, previousStages);
+        AssertEqual("third stage applies previous stages once", thirdStageInput, "bb");
+
+        ruleSample = ParserStageEditorWindow.ResolveRuleSampleWhenAddingStage(
+            ruleSample,
+            thirdStageInput,
+            previousStages.Count);
+        AssertEqual("third stage preserves original sample", ruleSample, editedSample);
+
+        previousStages.Add(new DisplayParserStage
+        {
+            Mode = DisplayParserMode.RegexReplace,
+            Rule = "b",
+            Template = "c"
+        });
+        AssertEqual(
+            "later stages continue from original sample",
+            ParserStageEditorWindow.EvaluatePreviousStages(ruleSample, previousStages),
+            "cc");
+        AssertEqual("undo restores preserved sample", ruleSample, editedSample);
     }
 
     private static void RunParserProcessingEquivalence()
@@ -1811,6 +1869,61 @@ internal static class Program
 
         File.WriteAllText(path, "{not-json", Encoding.UTF8);
         AssertEqual("window state corrupt json", WindowStateStore.Load(path, _ => true) is null, true);
+    }
+
+    private static void RunPortableConfigurationPaths(string tempRoot)
+    {
+        string portableParent = Path.Combine(tempRoot, "portable-parent");
+        string portableRoot = Path.Combine(portableParent, "app");
+        string logRoot = Path.Combine(tempRoot, "logs");
+        string legacyDirectory = Path.Combine(logRoot, ".local");
+        Directory.CreateDirectory(portableRoot);
+        Directory.CreateDirectory(legacyDirectory);
+        File.WriteAllText(Path.Combine(portableParent, "build.ps1"), string.Empty);
+        File.WriteAllText(Path.Combine(legacyDirectory, "parser-rules.json"), "legacy");
+        File.WriteAllText(Path.Combine(legacyDirectory, "highlighting-rules.json"), "legacy");
+
+        string previousWorkingDirectory = Directory.GetCurrentDirectory();
+        string parserPath;
+        string highlightPath;
+        try
+        {
+            Directory.SetCurrentDirectory(logRoot);
+            parserPath = PortableConfigurationPaths.ResolveParserRulesPath(portableRoot);
+            highlightPath = PortableConfigurationPaths.ResolveHighlightRulesPath(portableRoot);
+        }
+        finally
+        {
+            Directory.SetCurrentDirectory(previousWorkingDirectory);
+        }
+
+        string expectedPortableDirectory = Path.Combine(portableRoot, ".local");
+        AssertEqual(
+            "portable parser path ignores log working directory",
+            parserPath,
+            Path.Combine(expectedPortableDirectory, "parser-rules.json"));
+        AssertEqual(
+            "portable highlighting path ignores log working directory",
+            highlightPath,
+            Path.Combine(expectedPortableDirectory, "highlighting-rules.json"));
+        AssertEqual(
+            "portable configuration files share directory",
+            Path.GetDirectoryName(parserPath),
+            Path.GetDirectoryName(highlightPath));
+
+        string repoRoot = Path.Combine(tempRoot, "repo");
+        string developmentBase = Path.Combine(repoRoot, "artifacts", "build");
+        Directory.CreateDirectory(developmentBase);
+        File.WriteAllText(Path.Combine(repoRoot, "build.ps1"), string.Empty);
+
+        AssertEqual(
+            "development parser path stays beside executable",
+            PortableConfigurationPaths.ResolveParserRulesPath(developmentBase),
+            Path.Combine(developmentBase, ".local", "parser-rules.json"));
+        AssertEqual(
+            "development highlighting path stays beside executable",
+            PortableConfigurationPaths.ResolveHighlightRulesPath(developmentBase),
+            Path.Combine(developmentBase, ".local", "highlighting-rules.json"));
     }
 
     private static DisplayParserRule JsonParser(string template) => new()

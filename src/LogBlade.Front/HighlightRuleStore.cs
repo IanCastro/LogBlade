@@ -6,7 +6,7 @@ using System.Text.Json;
 
 internal static class HighlightRuleStore
 {
-    public static string StorePath => Path.Combine(FindRepoRoot(), ".local", "highlighting-rules.json");
+    public static string StorePath => PortableConfigurationPaths.HighlightRulesPath;
 
     public static List<HighlightRule> Load()
     {
@@ -35,30 +35,4 @@ internal static class HighlightRuleStore
         File.WriteAllText(path, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
     }
 
-    private static string FindRepoRoot()
-    {
-        string? current = AppContext.BaseDirectory;
-        while (!string.IsNullOrEmpty(current))
-        {
-            if (File.Exists(Path.Combine(current, "build.ps1")))
-            {
-                return current;
-            }
-
-            current = Directory.GetParent(current)?.FullName;
-        }
-
-        current = Directory.GetCurrentDirectory();
-        while (!string.IsNullOrEmpty(current))
-        {
-            if (File.Exists(Path.Combine(current, "build.ps1")))
-            {
-                return current;
-            }
-
-            current = Directory.GetParent(current)?.FullName;
-        }
-
-        return Directory.GetCurrentDirectory();
-    }
 }

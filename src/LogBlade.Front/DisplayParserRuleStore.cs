@@ -6,7 +6,7 @@ using System.Text.Json;
 
 internal static class DisplayParserRuleStore
 {
-    public static string StorePath => Path.Combine(FindRepoRoot(), ".local", "parser-rules.json");
+    public static string StorePath => PortableConfigurationPaths.ParserRulesPath;
 
     public static List<DisplayParserRule> Load()
     {
@@ -37,32 +37,4 @@ internal static class DisplayParserRuleStore
         File.WriteAllText(path, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
     }
 
-    private static string FindRepoRoot()
-    {
-        string? current = AppContext.BaseDirectory;
-        while (!string.IsNullOrEmpty(current))
-        {
-            if (File.Exists(Path.Combine(current, "build.ps1")))
-            {
-                return current;
-            }
-
-            DirectoryInfo? parent = Directory.GetParent(current);
-            current = parent?.FullName;
-        }
-
-        current = Directory.GetCurrentDirectory();
-        while (!string.IsNullOrEmpty(current))
-        {
-            if (File.Exists(Path.Combine(current, "build.ps1")))
-            {
-                return current;
-            }
-
-            DirectoryInfo? parent = Directory.GetParent(current);
-            current = parent?.FullName;
-        }
-
-        return Directory.GetCurrentDirectory();
-    }
 }

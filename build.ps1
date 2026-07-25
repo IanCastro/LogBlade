@@ -1,5 +1,16 @@
 $ErrorActionPreference = 'Stop'
 
+function Clear-OutputDirectoryPreservingLocal {
+    param([Parameter(Mandatory = $true)][string]$Path)
+
+    New-Item -ItemType Directory -Force -Path $Path | Out-Null
+    Get-ChildItem -LiteralPath $Path -Force |
+        Where-Object { $_.Name -ne '.local' } |
+        ForEach-Object {
+            Remove-Item -LiteralPath ("\\?\" + $_.FullName) -Recurse -Force
+        }
+}
+
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $local = Join-Path $root '.local'
 $dotnetHome = Join-Path $local 'dotnet-home'
@@ -19,8 +30,7 @@ $env:APPDATA = $appData
 $env:NUGET_PACKAGES = $nugetPackages
 $env:NUGET_HTTP_CACHE_PATH = $nugetHttpCache
 
-Remove-Item -Recurse -Force $build -ErrorAction SilentlyContinue
-New-Item -ItemType Directory -Force -Path $build | Out-Null
+Clear-OutputDirectoryPreservingLocal -Path $build
 
 & dotnet build $project -c Release -o $build --nologo -p:RestoreIgnoreFailedSources=true -p:UseAppHost=true
 if ($LASTEXITCODE -ne 0) {
