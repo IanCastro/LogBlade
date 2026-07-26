@@ -34,6 +34,7 @@ internal static class Program
             Run("non-word double click", RunNonWordDoubleClickSelection);
             Run("display text normalization", RunDisplayTextNormalization);
             Run("text truncation", RunTextTruncation);
+            Run("file size formatting", RunFileSizeFormatting);
             Run("multiline edit normalization", RunMultilineEditNormalization);
             Run("clipboard headers", RunClipboardHeaders);
             Run("cascaded filter stage preview", RunCascadedFilterStagePreview);
@@ -129,6 +130,83 @@ internal static class Program
             "emoji after boundary is excluded cleanly",
             TextTruncation.WithEllipsis(afterBoundaryEmoji, 64),
             new string('a', 61) + "...");
+    }
+
+    private static void RunFileSizeFormatting()
+    {
+        AssertEqual("zero file size", FileSizeFormatter.Format(0).Compact, "0 B");
+        AssertEqual("single byte detail", FileSizeFormatter.Format(1).Detailed, "1 B (1 byte)");
+        AssertEqual("byte file size", FileSizeFormatter.Format(512).Compact, "512 B");
+        AssertEqual("kilobyte file size", FileSizeFormatter.Format(1024).Compact, "1 KB");
+        AssertEqual("megabyte file size", FileSizeFormatter.Format(13_002_321).Compact, "12.4 MB");
+        AssertEqual("gigabyte file size", FileSizeFormatter.Format(3L * 1024 * 1024 * 1024).Compact, "3 GB");
+        AssertEqual("terabyte file size", FileSizeFormatter.Format(2L * 1024 * 1024 * 1024 * 1024).Compact, "2 TB");
+        AssertEqual(
+            "detailed file size",
+            FileSizeFormatter.Format(13_002_321).Detailed,
+            "12.4 MB (13,002,321 bytes)");
+        AssertEqual(
+            "detailed file size fits",
+            FileSizeFormatter.SelectForWidth(13_002_321, 240, text => text.Length * 8),
+            "12.4 MB (13,002,321 bytes)");
+        AssertEqual(
+            "compact file size when narrow",
+            FileSizeFormatter.SelectForWidth(13_002_321, 80, text => text.Length * 8),
+            "12.4 MB");
+
+        ContentFileSizeState sizeState = ContentFileSizeState.Known(13_002_321);
+        sizeState = sizeState.Observe(0);
+        AssertEqual("zero observation preserves confirmed size", sizeState.ConfirmedSize, 13_002_321L);
+        AssertEqual("zero observation updates displayed size", sizeState.ObservedSize, 0L);
+        AssertEqual("zero observation is known", sizeState.IsObservedKnown, true);
+        sizeState = sizeState.Observe(2048);
+        AssertEqual("nonzero observation updates confirmed size", sizeState.ConfirmedSize, 2048L);
+        AssertEqual("nonzero observation updates displayed size", sizeState.ObservedSize, 2048L);
+
+        NativeMethods.RECT statusRow = new()
+        {
+            left = 0,
+            top = 0,
+            right = 1000,
+            bottom = 24
+        };
+        FooterStatusRects split = ViewerWindow.CalculateFooterStatusRects(
+            statusRow,
+            showSearchStatus: true,
+            showFileSize: true,
+            preferredFileSizeWidth: 200);
+        AssertEqual("progress and file size do not overlap", split.ProgressRect.right < split.FileSizeRect.left, true);
+        AssertEqual("file size cell width", split.FileSizeRect.right - split.FileSizeRect.left, 200);
+        AssertEqual(
+            "file size cell uses at most half the row",
+            split.FileSizeRect.right - split.FileSizeRect.left <= 500,
+            true);
+
+        FooterStatusRects sizeOnly = ViewerWindow.CalculateFooterStatusRects(
+            statusRow,
+            showSearchStatus: false,
+            showFileSize: true,
+            preferredFileSizeWidth: 200);
+        AssertEqual("size-only row starts at left", sizeOnly.FileSizeRect.left, statusRow.left);
+        AssertEqual("size-only row ends at right", sizeOnly.FileSizeRect.right, statusRow.right);
+
+        FooterStatusRects progressOnly = ViewerWindow.CalculateFooterStatusRects(
+            statusRow,
+            showSearchStatus: true,
+            showFileSize: false,
+            preferredFileSizeWidth: 0);
+        AssertEqual("progress-only row starts at left", progressOnly.ProgressRect.left, statusRow.left);
+        AssertEqual("progress-only row ends at right", progressOnly.ProgressRect.right, statusRow.right);
+
+        NativeMethods.RECT narrowRow = statusRow;
+        narrowRow.right = 100;
+        FooterStatusRects narrow = ViewerWindow.CalculateFooterStatusRects(
+            narrowRow,
+            showSearchStatus: true,
+            showFileSize: true,
+            preferredFileSizeWidth: 200);
+        AssertEqual("narrow file size cell is limited", narrow.FileSizeRect.right - narrow.FileSizeRect.left, 50);
+        AssertEqual("narrow progress and file size do not overlap", narrow.ProgressRect.right < narrow.FileSizeRect.left, true);
     }
 
     private static void AssertReferenceContains(string reference, string expected)

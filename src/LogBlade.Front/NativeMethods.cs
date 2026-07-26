@@ -160,6 +160,7 @@ internal static class NativeMethods
     public const int FW_BOLD = 700;
     public const int SYSTEM_FIXED_FONT = 16;
     public const int DT_LEFT = 0x0000;
+    public const int DT_RIGHT = 0x0002;
     public const int DT_VCENTER = 0x0004;
     public const int DT_SINGLELINE = 0x0020;
     public const int DT_END_ELLIPSIS = 0x8000;
@@ -337,6 +338,13 @@ internal static class NativeMethods
         public byte tmStruckOut;
         public byte tmPitchAndFamily;
         public byte tmCharSet;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SIZE
+    {
+        public int cx;
+        public int cy;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -602,6 +610,10 @@ internal static class NativeMethods
 
     [DllImport("gdi32.dll", CharSet = CharSet.Unicode)]
     public static extern int TextOutW(IntPtr hdc, int x, int y, string lpString, int c);
+
+    [DllImport("gdi32.dll", CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetTextExtentPoint32W(IntPtr hdc, string lpString, int c, out SIZE size);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern int DrawTextW(IntPtr hdc, string lpchText, int cchText, ref RECT lprc, int format);

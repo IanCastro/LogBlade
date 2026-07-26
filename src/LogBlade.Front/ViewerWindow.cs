@@ -43,6 +43,10 @@ internal sealed class SearchWorkerResult
     public long TargetFileSize { get; set; }
 }
 
+internal readonly record struct FooterStatusRects(
+    NativeMethods.RECT ProgressRect,
+    NativeMethods.RECT FileSizeRect);
+
 internal sealed class ViewerWindow
 {
     private enum LayoutRedrawMode
@@ -82,6 +86,7 @@ internal sealed class ViewerWindow
     private const int DefaultParserRuleSampleLineLimit = 3;
 
     private LogContentSource _contentSource;
+    private ContentFileSizeState _contentFileSize;
     private IntPtr _hwnd;
     private IntPtr _font;
     private IntPtr _boldFont;
@@ -109,7 +114,6 @@ internal sealed class ViewerWindow
     private ViewportPaneWindow? _viewportPanePendingFocusRestore;
     private bool _updatingParserCombo;
     private bool _updatingSearchControls;
-    private long _knownContentFileSize;
     private long _nextOpenRequestId;
     private long _latestOpenRequestId;
     private List<DisplayParserRule> _parserRules = new();
@@ -236,7 +240,9 @@ internal sealed class ViewerWindow
     public ViewerWindow(LogContentSource contentSource)
     {
         _contentSource = contentSource;
-        _knownContentFileSize = contentSource.IsFile ? 0 : contentSource.Length;
+        _contentFileSize = contentSource.IsFile
+            ? default
+            : ContentFileSizeState.Known(contentSource.Length);
     }
 
     public void Run()
@@ -2028,7 +2034,9 @@ internal sealed class ViewerWindow
     private void LoadContentSource(LogContentSource contentSource)
     {
         _contentSource = contentSource;
-        _knownContentFileSize = contentSource.IsFile ? 0 : contentSource.Length;
+        _contentFileSize = contentSource.IsFile
+            ? default
+            : ContentFileSizeState.Known(contentSource.Length);
         if (_hwnd != IntPtr.Zero)
         {
             NativeMethods.SetWindowTextW(_hwnd, ComposeWindowTitle());
@@ -2258,6 +2266,7 @@ internal sealed class ViewerWindow
             return;
         }
 
+        TryGetCurrentFileSize(out _);
         _mainPane?.QueueTailRefreshIfAtEnd();
         QueueAppendSearchIfNeeded();
         QueueSearchReloadAfterSameSizeChange();
@@ -4714,15 +4723,18 @@ internal sealed class ViewerWindow
 
     private void RememberObservedContentFileSize(long fileSize)
     {
-        if (fileSize > 0 || _knownContentFileSize == 0)
+        ContentFileSizeState previous = _contentFileSize;
+        _contentFileSize = previous.Observe(fileSize);
+        if (!previous.IsObservedKnown ||
+            previous.ObservedSize != _contentFileSize.ObservedSize)
         {
-            _knownContentFileSize = Math.Max(0, fileSize);
+            InvalidateSearchBar();
         }
     }
 
     private long GetKnownContentFileSize(long dataOffset)
     {
-        long fileSize = _knownContentFileSize;
+        long fileSize = _contentFileSize.ConfirmedSize;
         if (_mainPane?.Reader is ProjectedViewport mainReader)
         {
             fileSize = Math.Max(fileSize, mainReader.ConfirmedFileSize);
@@ -6665,41 +6677,125 @@ internal sealed class ViewerWindow
 
     private void PaintSearchProgress(IntPtr hdc)
     {
-        if ((!_searchDisplayActive && string.IsNullOrEmpty(_searchErrorText)) || IsZeroRect(_layout.SearchProgressRect))
+        bool showSearchStatus = _searchDisplayActive || !string.IsNullOrEmpty(_searchErrorText);
+        bool showFileSize = _contentFileSize.IsObservedKnown;
+        if ((!showSearchStatus && !showFileSize) || IsZeroRect(_layout.SearchProgressRect))
         {
             return;
         }
 
-        NativeMethods.RECT frameRect = _layout.SearchProgressRect;
-        NativeMethods.RECT fillRect = frameRect;
-        NativeMethods.FrameRect(hdc, ref frameRect, NativeMethods.GetSysColorBrush(NativeMethods.COLOR_BTNSHADOW));
+        int statusWidth = GetRectWidth(_layout.SearchProgressRect);
+        int maximumFileSizeWidth = showSearchStatus ? statusWidth / 2 : statusWidth;
+        string fileSizeText = showFileSize
+            ? FileSizeFormatter.SelectForWidth(
+                _contentFileSize.ObservedSize,
+                Math.Max(0, maximumFileSizeWidth - 10),
+                text => MeasureStatusTextWidth(hdc, text))
+            : string.Empty;
+        int preferredFileSizeWidth = showFileSize
+            ? MeasureStatusTextWidth(hdc, fileSizeText) + 10
+            : 0;
+        FooterStatusRects statusRects = CalculateFooterStatusRects(
+            _layout.SearchProgressRect,
+            showSearchStatus,
+            showFileSize,
+            preferredFileSizeWidth);
 
-        fillRect.left += 1;
-        fillRect.top += 1;
-        fillRect.right = Math.Max(fillRect.left, fillRect.right - 1);
-        fillRect.bottom = Math.Max(fillRect.top, fillRect.bottom - 1);
-        NativeMethods.FillRect(hdc, ref fillRect, NativeMethods.GetSysColorBrush(NativeMethods.COLOR_WINDOW));
-
-        int innerWidth = GetRectWidth(fillRect);
-        if (innerWidth > 0 && string.IsNullOrEmpty(_searchErrorText))
+        if (!IsZeroRect(statusRects.ProgressRect))
         {
-            int filledWidth = (int)Math.Round(innerWidth * Math.Clamp(_searchProgressPercentage, 0d, 100d) / 100d);
-            if (filledWidth > 0)
+            NativeMethods.RECT progressInnerRect = PaintFooterStatusFrame(hdc, statusRects.ProgressRect);
+            int progressWidth = GetRectWidth(progressInnerRect);
+            if (progressWidth > 0 && string.IsNullOrEmpty(_searchErrorText))
             {
-                NativeMethods.RECT progressFill = fillRect;
-                progressFill.right = Math.Min(progressFill.right, progressFill.left + filledWidth);
-                NativeMethods.FillRect(hdc, ref progressFill, NativeMethods.GetSysColorBrush(NativeMethods.COLOR_HIGHLIGHT));
+                int filledWidth = (int)Math.Round(progressWidth * Math.Clamp(_searchProgressPercentage, 0d, 100d) / 100d);
+                if (filledWidth > 0)
+                {
+                    NativeMethods.RECT progressFill = progressInnerRect;
+                    progressFill.right = Math.Min(progressFill.right, progressFill.left + filledWidth);
+                    NativeMethods.FillRect(hdc, ref progressFill, NativeMethods.GetSysColorBrush(NativeMethods.COLOR_HIGHLIGHT));
+                }
             }
+
+            string progressText = string.IsNullOrEmpty(_searchErrorText) ? FormatSearchProgressText() : _searchErrorText;
+            NativeMethods.SetTextColor(hdc, NativeMethods.RGB(0, 0, 0));
+            NativeMethods.DrawTextW(
+                hdc,
+                progressText,
+                progressText.Length,
+                ref progressInnerRect,
+                NativeMethods.DT_LEFT | NativeMethods.DT_VCENTER | NativeMethods.DT_SINGLELINE | NativeMethods.DT_END_ELLIPSIS | NativeMethods.DT_NOPREFIX);
         }
 
-        string progressText = string.IsNullOrEmpty(_searchErrorText) ? FormatSearchProgressText() : _searchErrorText;
-        NativeMethods.SetTextColor(hdc, NativeMethods.RGB(0, 0, 0));
-        NativeMethods.DrawTextW(
-            hdc,
-            progressText,
-            progressText.Length,
-            ref fillRect,
-            NativeMethods.DT_LEFT | NativeMethods.DT_VCENTER | NativeMethods.DT_SINGLELINE | NativeMethods.DT_END_ELLIPSIS | NativeMethods.DT_NOPREFIX);
+        if (!IsZeroRect(statusRects.FileSizeRect))
+        {
+            NativeMethods.RECT fileSizeInnerRect = PaintFooterStatusFrame(hdc, statusRects.FileSizeRect);
+            NativeMethods.SetTextColor(hdc, NativeMethods.RGB(0, 0, 0));
+            NativeMethods.DrawTextW(
+                hdc,
+                fileSizeText,
+                fileSizeText.Length,
+                ref fileSizeInnerRect,
+                NativeMethods.DT_RIGHT | NativeMethods.DT_VCENTER | NativeMethods.DT_SINGLELINE | NativeMethods.DT_END_ELLIPSIS | NativeMethods.DT_NOPREFIX);
+        }
+    }
+
+    internal static FooterStatusRects CalculateFooterStatusRects(
+        NativeMethods.RECT rowRect,
+        bool showSearchStatus,
+        bool showFileSize,
+        int preferredFileSizeWidth)
+    {
+        if (IsZeroRect(rowRect))
+        {
+            return new FooterStatusRects(CreateZeroRect(), CreateZeroRect());
+        }
+
+        if (!showSearchStatus)
+        {
+            return new FooterStatusRects(
+                CreateZeroRect(),
+                showFileSize ? rowRect : CreateZeroRect());
+        }
+
+        if (!showFileSize)
+        {
+            return new FooterStatusRects(rowRect, CreateZeroRect());
+        }
+
+        const int statusCellGap = 4;
+        int rowWidth = GetRectWidth(rowRect);
+        int fileSizeWidth = Math.Clamp(preferredFileSizeWidth, 0, rowWidth / 2);
+        if (fileSizeWidth == 0)
+        {
+            return new FooterStatusRects(rowRect, CreateZeroRect());
+        }
+
+        NativeMethods.RECT fileSizeRect = rowRect;
+        fileSizeRect.left = fileSizeRect.right - fileSizeWidth;
+        NativeMethods.RECT progressRect = rowRect;
+        progressRect.right = Math.Max(
+            progressRect.left,
+            fileSizeRect.left - Math.Min(statusCellGap, rowWidth - fileSizeWidth));
+        return new FooterStatusRects(progressRect, fileSizeRect);
+    }
+
+    private static NativeMethods.RECT PaintFooterStatusFrame(IntPtr hdc, NativeMethods.RECT frameRect)
+    {
+        NativeMethods.FrameRect(hdc, ref frameRect, NativeMethods.GetSysColorBrush(NativeMethods.COLOR_BTNSHADOW));
+        NativeMethods.RECT innerRect = frameRect;
+        innerRect.left += 1;
+        innerRect.top += 1;
+        innerRect.right = Math.Max(innerRect.left, innerRect.right - 1);
+        innerRect.bottom = Math.Max(innerRect.top, innerRect.bottom - 1);
+        NativeMethods.FillRect(hdc, ref innerRect, NativeMethods.GetSysColorBrush(NativeMethods.COLOR_WINDOW));
+        return innerRect;
+    }
+
+    private int MeasureStatusTextWidth(IntPtr hdc, string text)
+    {
+        return NativeMethods.GetTextExtentPoint32W(hdc, text, text.Length, out NativeMethods.SIZE size)
+            ? Math.Max(0, size.cx)
+            : text.Length * Math.Max(1, _charWidth);
     }
 
     private string FormatSearchProgressText()
