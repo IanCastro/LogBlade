@@ -793,11 +793,18 @@ internal sealed class ViewerWindow
         lpszText = text
     };
 
-    private void ReloadHighlightRules()
+    private bool ReloadHighlightRules()
     {
-        _highlightRules = HighlightRuleStore.Load();
+        if (!HighlightRuleStore.TryLoad(out List<HighlightRule> rules, out Exception? error))
+        {
+            LogConfigurationReloadFailure("highlighting", HighlightRuleStore.StorePath, error);
+            return false;
+        }
+
+        _highlightRules = rules;
         _compiledHighlightRules = HighlightRuleCompiler.Compile(_highlightRules);
         ApplyHighlightRulesToPanes();
+        return true;
     }
 
     private void ApplyHighlightRulesToPanes()
@@ -816,6 +823,7 @@ internal sealed class ViewerWindow
             return;
         }
 
+        ReloadHighlightRules();
         HighlightRuleManagerWindow manager = new(_highlightRules, ApplyHighlightRulePreview);
         bool saved;
         _configurationWindowOpen = true;
@@ -876,14 +884,20 @@ internal sealed class ViewerWindow
         ApplyHighlightRulesToPanes();
     }
 
-    private void ReloadParserRules(string? selectRuleName)
+    private bool ReloadParserRules(string? selectRuleName)
     {
         if (_parserCombo == IntPtr.Zero)
         {
-            return;
+            return false;
         }
 
-        _parserRules = DisplayParserRuleStore.Load();
+        if (!DisplayParserRuleStore.TryLoad(out List<DisplayParserRule> rules, out Exception? error))
+        {
+            LogConfigurationReloadFailure("parser", DisplayParserRuleStore.StorePath, error);
+            return false;
+        }
+
+        _parserRules = rules;
         _updatingParserCombo = true;
         NativeMethods.SendMessageW(_parserCombo, NativeMethods.CB_RESETCONTENT, IntPtr.Zero, IntPtr.Zero);
         NativeMethods.SendMessageW(_parserCombo, NativeMethods.CB_ADDSTRING, IntPtr.Zero, NoParserText);
@@ -896,6 +910,40 @@ internal sealed class ViewerWindow
         _selectedParserRuleIndex = FindParserRuleIndex(selectRuleName);
         SetParserComboSelection(_selectedParserRuleIndex);
         _updatingParserCombo = false;
+        return true;
+    }
+
+    private static void LogConfigurationReloadFailure(string configuration, string path, Exception? error)
+    {
+        AppLog.Instance.Error(
+            "configuration.reload_failed",
+            "failed",
+            new LogField("configuration", configuration),
+            new LogField("path", path),
+            new LogField("type", error?.GetType().FullName),
+            new LogField("reason", error?.Message));
+    }
+
+    private void ReloadParserRulesForDropdown()
+    {
+        if (_configurationWindowOpen)
+        {
+            return;
+        }
+
+        DisplayParserRule? previousRule = GetValidEffectiveParserRule();
+        string? selectedRuleName = GetSelectedParserRule()?.Name;
+        if (!ReloadParserRules(selectedRuleName))
+        {
+            return;
+        }
+
+        if (selectedRuleName is not null && _selectedParserRuleIndex < 0)
+        {
+            _resetParserFilterInputVisibilityOnNextApply = true;
+        }
+
+        ApplyParserRuleChangeIfNeeded(previousRule);
     }
 
     private void SetParserComboSelection(int ruleIndex)
@@ -971,6 +1019,13 @@ internal sealed class ViewerWindow
         if (_configurationWindowOpen)
         {
             return;
+        }
+
+        DisplayParserRule? ruleBeforeReload = GetValidEffectiveParserRule();
+        string? ruleNameBeforeReload = GetSelectedParserRule()?.Name;
+        if (ReloadParserRules(ruleNameBeforeReload))
+        {
+            ApplyParserRuleChangeIfNeeded(ruleBeforeReload);
         }
 
         string? activeRuleName = GetSelectedParserRule()?.Name;
@@ -3931,6 +3986,12 @@ internal sealed class ViewerWindow
         if (lParam == _parserCombo && notification == NativeMethods.CBN_SELCHANGE && !_updatingParserCombo)
         {
             OnParserSelectionChanged();
+            return;
+        }
+
+        if (lParam == _parserCombo && notification == NativeMethods.CBN_DROPDOWN && !_updatingParserCombo)
+        {
+            ReloadParserRulesForDropdown();
             return;
         }
 

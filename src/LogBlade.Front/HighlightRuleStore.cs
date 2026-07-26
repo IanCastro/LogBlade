@@ -10,20 +10,35 @@ internal static class HighlightRuleStore
 
     public static List<HighlightRule> Load()
     {
-        string path = StorePath;
+        return TryLoad(StorePath, out List<HighlightRule> rules, out _)
+            ? rules
+            : new List<HighlightRule>();
+    }
+
+    public static bool TryLoad(out List<HighlightRule> rules, out Exception? error) =>
+        TryLoad(StorePath, out rules, out error);
+
+    internal static bool TryLoad(string path, out List<HighlightRule> rules, out Exception? error)
+    {
         if (!File.Exists(path))
         {
-            return new List<HighlightRule>();
+            rules = new List<HighlightRule>();
+            error = null;
+            return true;
         }
 
         try
         {
             string json = File.ReadAllText(path, Encoding.UTF8);
-            return JsonSerializer.Deserialize(json, LogBladeJsonSerializerContext.Default.ListHighlightRule) ?? new List<HighlightRule>();
+            rules = JsonSerializer.Deserialize(json, LogBladeJsonSerializerContext.Default.ListHighlightRule) ?? new List<HighlightRule>();
+            error = null;
+            return true;
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
         {
-            return new List<HighlightRule>();
+            rules = new List<HighlightRule>();
+            error = ex;
+            return false;
         }
     }
 

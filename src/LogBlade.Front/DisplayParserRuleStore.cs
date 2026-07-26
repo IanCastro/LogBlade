@@ -10,22 +10,36 @@ internal static class DisplayParserRuleStore
 
     public static List<DisplayParserRule> Load()
     {
-        string path = StorePath;
+        return TryLoad(StorePath, out List<DisplayParserRule> rules, out _)
+            ? rules
+            : new List<DisplayParserRule>();
+    }
+
+    public static bool TryLoad(out List<DisplayParserRule> rules, out Exception? error) =>
+        TryLoad(StorePath, out rules, out error);
+
+    internal static bool TryLoad(string path, out List<DisplayParserRule> rules, out Exception? error)
+    {
         if (!File.Exists(path))
         {
-            return new List<DisplayParserRule>();
+            rules = new List<DisplayParserRule>();
+            error = null;
+            return true;
         }
 
         try
         {
             string json = File.ReadAllText(path, Encoding.UTF8);
-            List<DisplayParserRule> rules = JsonSerializer.Deserialize(json, LogBladeJsonSerializerContext.Default.ListDisplayParserRule) ?? new List<DisplayParserRule>();
+            rules = JsonSerializer.Deserialize(json, LogBladeJsonSerializerContext.Default.ListDisplayParserRule) ?? new List<DisplayParserRule>();
             rules.RemoveAll(rule => rule.Stages is null || rule.Stages.Count == 0);
-            return rules;
+            error = null;
+            return true;
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
         {
-            return new List<DisplayParserRule>();
+            rules = new List<DisplayParserRule>();
+            error = ex;
+            return false;
         }
     }
 

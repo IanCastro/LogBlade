@@ -100,6 +100,7 @@ internal static class NativeMethods
     public const int BM_GETCHECK = 0x00F0;
     public const int BM_SETCHECK = 0x00F1;
     public const int CBN_SELCHANGE = 1;
+    public const int CBN_DROPDOWN = 7;
     public const int CB_ADDSTRING = 0x0143;
     public const int CB_RESETCONTENT = 0x014B;
     public const int CB_GETCURSEL = 0x0147;

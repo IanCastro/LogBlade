@@ -49,6 +49,7 @@ internal static class Program
             Run("output export", () => RunOutputExport(tempRoot));
             Run("window state store", () => RunWindowStateStore(tempRoot));
             Run("application settings store", () => RunApplicationSettingsStore(tempRoot));
+            Run("configuration rule stores", () => RunConfigurationRuleStores(tempRoot));
             Run("portable configuration paths", () => RunPortableConfigurationPaths(tempRoot));
             Run("regex reference content", RunRegexReferenceContent);
             Console.WriteLine("Front smoke tests passed.");
@@ -2349,6 +2350,89 @@ internal static class Program
             "development highlighting path stays beside executable",
             PortableConfigurationPaths.ResolveHighlightRulesPath(developmentBase),
             Path.Combine(developmentBase, ".local", "highlighting-rules.json"));
+    }
+
+    private static void RunConfigurationRuleStores(string tempRoot)
+    {
+        string storeDirectory = Path.Combine(tempRoot, "configuration-rule-stores");
+        Directory.CreateDirectory(storeDirectory);
+        string parserPath = Path.Combine(storeDirectory, "parser-rules.json");
+        string highlightPath = Path.Combine(storeDirectory, "highlighting-rules.json");
+
+        AssertEqual(
+            "missing parser rules load",
+            DisplayParserRuleStore.TryLoad(parserPath, out List<DisplayParserRule> missingParserRules, out Exception? missingParserError),
+            true);
+        AssertEqual("missing parser rules are empty", missingParserRules.Count, 0);
+        AssertEqual("missing parser rules have no error", missingParserError is null, true);
+
+        var parserRules = new List<DisplayParserRule>
+        {
+            new()
+            {
+                Name = "Current",
+                Stages = new List<DisplayParserStage>
+                {
+                    new()
+                    {
+                        Mode = DisplayParserMode.Regex,
+                        Rule = "(.*)",
+                        Template = "$0"
+                    }
+                }
+            }
+        };
+        File.WriteAllText(
+            parserPath,
+            System.Text.Json.JsonSerializer.Serialize(
+                parserRules,
+                LogBladeJsonSerializerContext.Default.ListDisplayParserRule),
+            new UTF8Encoding(false));
+        AssertEqual(
+            "valid parser rules load",
+            DisplayParserRuleStore.TryLoad(parserPath, out List<DisplayParserRule> loadedParserRules, out Exception? parserError),
+            true);
+        AssertEqual("valid parser rule count", loadedParserRules.Count, 1);
+        AssertEqual("valid parser rule name", loadedParserRules[0].Name, "Current");
+        AssertEqual("valid parser rules have no error", parserError is null, true);
+
+        File.WriteAllText(parserPath, "{broken", new UTF8Encoding(false));
+        AssertEqual(
+            "corrupt parser rules fail",
+            DisplayParserRuleStore.TryLoad(parserPath, out _, out Exception? corruptParserError),
+            false);
+        AssertEqual("corrupt parser rules report error", corruptParserError is not null, true);
+
+        var highlightRules = new List<HighlightRule>
+        {
+            new()
+            {
+                Pattern = "ERROR",
+                Bold = true
+            }
+        };
+        File.WriteAllText(
+            highlightPath,
+            System.Text.Json.JsonSerializer.Serialize(
+                highlightRules,
+                LogBladeJsonSerializerContext.Default.ListHighlightRule),
+            new UTF8Encoding(false));
+        AssertEqual(
+            "valid highlighting rules load",
+            HighlightRuleStore.TryLoad(highlightPath, out List<HighlightRule> loadedHighlightRules, out Exception? highlightError),
+            true);
+        AssertEqual("valid highlighting rule count", loadedHighlightRules.Count, 1);
+        AssertEqual("valid highlighting pattern", loadedHighlightRules[0].Pattern, "ERROR");
+        AssertEqual("valid highlighting rules have no error", highlightError is null, true);
+
+        using (var locked = new FileStream(highlightPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            AssertEqual(
+                "locked highlighting rules fail",
+                HighlightRuleStore.TryLoad(highlightPath, out _, out Exception? lockedHighlightError),
+                false);
+            AssertEqual("locked highlighting rules report error", lockedHighlightError is IOException, true);
+        }
     }
 
     private static DisplayParserRule JsonParser(string template) => new()
