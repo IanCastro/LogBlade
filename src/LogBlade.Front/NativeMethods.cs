@@ -32,6 +32,7 @@ internal static class NativeMethods
     public const int BS_PUSHBUTTON = 0x00000000;
     public const int BS_DEFPUSHBUTTON = 0x00000001;
     public const int BS_PUSHLIKE = 0x00001000;
+    public const int SS_NOTIFY = 0x00000100;
     public const int CBS_DROPDOWNLIST = 0x0003;
     public const int CBS_OWNERDRAWFIXED = 0x0010;
     public const int CBS_HASSTRINGS = 0x0200;
@@ -113,6 +114,13 @@ internal static class NativeMethods
     public const int LB_SETITEMHEIGHT = 0x01A0;
     public const int LB_ERR = -1;
     public const int EM_SETSEL = 0x00B1;
+    public const int EM_SETCHARFORMAT = WM_USER + 68;
+    public const int EM_FINDTEXTEXW = WM_USER + 124;
+    public const int SCF_SELECTION = 0x0001;
+    public const int FR_DOWN = 0x00000001;
+    public const uint CFM_BOLD = 0x00000001;
+    public const uint CFM_SIZE = 0x80000000;
+    public const uint CFE_BOLD = 0x00000001;
     public const int WM_APP = 0x8000;
     public const int WM_USER = 0x0400;
     public const int WM_APP_BEGIN_OPEN = WM_APP + 1;
@@ -206,6 +214,7 @@ internal static class NativeMethods
     public const int VK_TAB = 0x09;
     public const int VK_RETURN = 0x0D;
     public const int VK_ESCAPE = 0x1B;
+    public const int VK_SPACE = 0x20;
     public const int CF_UNICODETEXT = 13;
     public const int ICON_SMALL = 0;
     public const int ICON_BIG = 1;
@@ -221,6 +230,7 @@ internal static class NativeMethods
     public const int OFN_OVERWRITEPROMPT = 0x00000002;
     public const uint GMEM_MOVEABLE = 0x0002;
     public static readonly IntPtr IDC_ARROW = new(32512);
+    public static readonly IntPtr IDC_HAND = new(32649);
     public static readonly IntPtr IDC_SIZENS = new(32645);
     public static readonly IntPtr IDC_SIZEWE = new(32644);
     public static readonly IntPtr HWND_TOP = IntPtr.Zero;
@@ -244,6 +254,37 @@ internal static class NativeMethods
         [MarshalAs(UnmanagedType.LPWStr)]
         public string? lpszClassName;
         public IntPtr hIconSm;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct CHARFORMATW
+    {
+        public uint cbSize;
+        public uint dwMask;
+        public uint dwEffects;
+        public int yHeight;
+        public int yOffset;
+        public int crTextColor;
+        public byte bCharSet;
+        public byte bPitchAndFamily;
+
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string szFaceName;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct CHARRANGE
+    {
+        public int cpMin;
+        public int cpMax;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct FINDTEXTEXW
+    {
+        public CHARRANGE chrg;
+        public IntPtr lpstrText;
+        public CHARRANGE chrgText;
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -752,6 +793,9 @@ internal static class NativeMethods
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     public static extern IntPtr GetModuleHandleW(string? lpModuleName);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern IntPtr LoadLibraryW(string lpLibFileName);
 
     [DllImport("user32.dll")]
     public static extern void PostQuitMessage(int nExitCode);

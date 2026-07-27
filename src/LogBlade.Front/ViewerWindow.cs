@@ -61,7 +61,7 @@ internal sealed class ViewerWindow
     private const int PasteButtonWidth = 64;
     private const int ParserComboWidth = 360;
     private const int HighlightingButtonWidth = 110;
-    private const int RegexReferenceButtonWidth = 36;
+    private const int ReferenceButtonWidth = 36;
     private const int SearchInputRowHeight = 24;
     private const int SearchProgressRowHeight = 24;
     private const int SearchDebounceMs = 200;
@@ -97,10 +97,13 @@ internal sealed class ViewerWindow
     private IntPtr _parserCombo;
     private IntPtr _highlightingButton;
     private IntPtr _regexReferenceButton;
+    private IntPtr _guideButton;
     private IntPtr _regexReferenceTooltipText;
+    private IntPtr _guideTooltipText;
     private IntPtr _searchInputVisibilityFont;
     private IntPtr _tooltipWindow;
-    private RegexReferenceWindow? _regexReferenceWindow;
+    private TextReferenceWindow? _regexReferenceWindow;
+    private LogBladeGuideWindow? _guideWindow;
     private FileSystemWatcher? _fileWatcher;
     private GCHandle _selfHandle;
     private int _lineHeight = 16;
@@ -227,6 +230,7 @@ internal sealed class ViewerWindow
         NativeMethods.RECT ParserComboRect,
         NativeMethods.RECT HighlightingButtonRect,
         NativeMethods.RECT RegexReferenceButtonRect,
+        NativeMethods.RECT GuideButtonRect,
         NativeMethods.RECT ViewerRect,
         NativeMethods.RECT SearchAreaRect,
         SearchLevelLayout[] SearchLevelLayouts,
@@ -541,7 +545,8 @@ internal sealed class ViewerWindow
         IntPtr hInstance = NativeMethods.GetModuleHandleW(null);
         CreateParserControls(hInstance);
         CreateTooltipWindow(hInstance);
-        AddRegexReferenceTooltip();
+        _regexReferenceTooltipText = AddToolbarTooltip(_regexReferenceButton, "Regex reference");
+        _guideTooltipText = AddToolbarTooltip(_guideButton, "LogBlade guide");
         ReloadParserRules(selectRuleName: null);
         ReloadHighlightRules();
 
@@ -664,6 +669,25 @@ internal sealed class ViewerWindow
 
         NativeMethods.SendMessageW(_regexReferenceButton, NativeMethods.WM_SETFONT, _font, new IntPtr(1));
 
+        _guideButton = NativeMethods.CreateWindowExW(
+            0,
+            "BUTTON",
+            "?",
+            NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_TABSTOP | NativeMethods.BS_PUSHBUTTON,
+            0,
+            0,
+            1,
+            1,
+            _hwnd,
+            IntPtr.Zero,
+            hInstance,
+            IntPtr.Zero);
+        if (_guideButton == IntPtr.Zero)
+        {
+            throw new InvalidOperationException("CreateWindowExW failed for LogBlade guide button.");
+        }
+
+        NativeMethods.SendMessageW(_guideButton, NativeMethods.WM_SETFONT, _font, new IntPtr(1));
     }
 
     private void CreateTooltipWindow(IntPtr hInstance)
@@ -689,21 +713,21 @@ internal sealed class ViewerWindow
             IntPtr.Zero);
     }
 
-    private void AddRegexReferenceTooltip()
+    private IntPtr AddToolbarTooltip(IntPtr button, string text)
     {
-        if (_tooltipWindow == IntPtr.Zero || _regexReferenceButton == IntPtr.Zero)
+        if (_tooltipWindow == IntPtr.Zero || button == IntPtr.Zero)
         {
-            return;
+            return IntPtr.Zero;
         }
 
-        _regexReferenceTooltipText = Marshal.StringToHGlobalUni("Regex reference");
+        IntPtr tooltipText = Marshal.StringToHGlobalUni(text);
         NativeMethods.TOOLINFOW toolInfo = new()
         {
             cbSize = (uint)Marshal.SizeOf<NativeMethods.TOOLINFOW>(),
             uFlags = NativeMethods.TTF_IDISHWND | NativeMethods.TTF_SUBCLASS,
             hwnd = _hwnd,
-            uId = (nuint)_regexReferenceButton,
-            lpszText = _regexReferenceTooltipText
+            uId = (nuint)button,
+            lpszText = tooltipText
         };
         IntPtr toolInfoPointer = Marshal.AllocHGlobal(Marshal.SizeOf<NativeMethods.TOOLINFOW>());
         try
@@ -719,6 +743,8 @@ internal sealed class ViewerWindow
         {
             Marshal.FreeHGlobal(toolInfoPointer);
         }
+
+        return tooltipText;
     }
 
     private void AddSearchInputTooltip(SearchLevelState level)
@@ -739,7 +765,7 @@ internal sealed class ViewerWindow
         }
 
         IntPtr nextText = Marshal.StringToHGlobalUni(
-            level.ShowInputPane ? "Hide input pane" : "Show input pane");
+            level.ShowInputPane ? "Hide input view" : "Show input view");
         NativeMethods.TOOLINFOW toolInfo = CreateSearchInputToolInfo(level, nextText);
         IntPtr toolInfoPointer = Marshal.AllocHGlobal(Marshal.SizeOf<NativeMethods.TOOLINFOW>());
         try
@@ -865,7 +891,10 @@ internal sealed class ViewerWindow
             return;
         }
 
-        RegexReferenceWindow window = new(() => _regexReferenceWindow = null);
+        TextReferenceWindow window = new(
+            "Regex reference",
+            RegexReferenceContent.Text,
+            () => _regexReferenceWindow = null);
         _regexReferenceWindow = window;
         try
         {
@@ -874,6 +903,28 @@ internal sealed class ViewerWindow
         catch
         {
             _regexReferenceWindow = null;
+            window.Dispose();
+            throw;
+        }
+    }
+
+    private void OpenGuide()
+    {
+        if (_guideWindow is not null)
+        {
+            _guideWindow.Activate();
+            return;
+        }
+
+        LogBladeGuideWindow window = new(() => _guideWindow = null);
+        _guideWindow = window;
+        try
+        {
+            window.Show(_hwnd);
+        }
+        catch
+        {
+            _guideWindow = null;
             window.Dispose();
             throw;
         }
@@ -1223,8 +1274,8 @@ internal sealed class ViewerWindow
                 int displayNumber = level.IsParserFilter
                     ? i + 1
                     : i - _parserFilterLevelCount + 1;
-                string sourceKind = level.IsParserFilter ? "Parser filter" : "Search";
-                string fileNameKind = level.IsParserFilter ? "filter" : "search";
+                string sourceKind = level.IsParserFilter ? "Parser Filter" : "Session Filter";
+                string fileNameKind = level.IsParserFilter ? "parser-filter" : "session-filter";
                 sources.Add(new LogExportSource(
                     CreateExportSourceLabel(sourceKind, displayNumber, level.Query),
                     fileNameKind + "-" + displayNumber,
@@ -1294,7 +1345,7 @@ internal sealed class ViewerWindow
         int activeResultCount = GetActiveSearchResultCount();
         if (activeResultCount == 0 ||
             _searchStale ||
-            string.Equals(_searchErrorText, "Search stale", StringComparison.Ordinal) ||
+            string.Equals(_searchErrorText, "Filter stale", StringComparison.Ordinal) ||
             _appendSearchPending ||
             _appendSearchInProgress ||
             _waitingForPausedSearchRequestId != 0)
@@ -1375,7 +1426,7 @@ internal sealed class ViewerWindow
         {
             if (IsSearchSaveBlocked())
             {
-                ShowSaveError("Wait for the search to finish before saving its results.");
+                ShowSaveError("Wait for the Filter to finish before saving its results.");
                 return;
             }
 
@@ -1383,14 +1434,14 @@ internal sealed class ViewerWindow
             if (resultIndex < 0 ||
                 _searchLevels[resultIndex].ResultsPane?.Reader is not ProjectedViewport { Source: FilteredLogRecordSource filteredSource })
             {
-                ShowSaveError("Search results are not ready to be saved.");
+                ShowSaveError("Filter results are not ready to be saved.");
                 return;
             }
 
             source = filteredSource;
             defaultExtension = "tsv";
-            defaultName = GetOutputBaseName() + "-search-results.tsv";
-            dialogTitle = "Save search results";
+            defaultName = GetOutputBaseName() + "-filter-results.tsv";
+            dialogTitle = "Save Filter results";
             filter = "Tab-separated values (*.tsv)\0*.tsv\0All files\0*.*\0\0";
         }
         else
@@ -1432,7 +1483,7 @@ internal sealed class ViewerWindow
         _appendSearchInProgress ||
         _waitingForPausedSearchRequestId != 0 ||
         _searchStale ||
-        string.Equals(_searchErrorText, "Search stale", StringComparison.Ordinal);
+        string.Equals(_searchErrorText, "Filter stale", StringComparison.Ordinal);
 
     private string GetOutputBaseName()
     {
@@ -3476,7 +3527,7 @@ internal sealed class ViewerWindow
         _appendSearchInProgress = false;
         _appendSearchPending = false;
         _searchDisplayActive = true;
-        _searchErrorText = "Search stale";
+        _searchErrorText = "Filter stale";
         _mainPane?.MarkReaderObservedZero();
         ApplySearchResultReaders(result, markObservedZero: true);
         UpdateLayout();
@@ -3506,7 +3557,7 @@ internal sealed class ViewerWindow
         }
 
         _searchDisplayActive = true;
-        _searchErrorText = "Search stale";
+        _searchErrorText = "Filter stale";
         _searchInProgress = false;
         _appendSearchInProgress = false;
         _appendSearchPending = false;
@@ -4013,6 +4064,12 @@ internal sealed class ViewerWindow
         if (lParam == _regexReferenceButton && notification == NativeMethods.BN_CLICKED)
         {
             OpenRegexReference();
+            return;
+        }
+
+        if (lParam == _guideButton && notification == NativeMethods.BN_CLICKED)
+        {
+            OpenGuide();
             return;
         }
 
@@ -4604,7 +4661,7 @@ internal sealed class ViewerWindow
             return;
         }
 
-        bool wasObservedZeroSearchStale = !_searchStale && _searchErrorText == "Search stale";
+        bool wasObservedZeroSearchStale = !_searchStale && _searchErrorText == "Filter stale";
         if (wasObservedZeroSearchStale)
         {
             _mainPane?.ClearReaderObservedZero();
@@ -5091,7 +5148,7 @@ internal sealed class ViewerWindow
         _searchDisplayActive = true;
         _searchProgressPercentage = 0d;
         _searchMatchedLineCount = 0;
-        _searchErrorText = "Search stale";
+        _searchErrorText = "Filter stale";
         SetActiveSearchResultStatus(string.Empty);
         UpdateLayout();
     }
@@ -5311,7 +5368,7 @@ internal sealed class ViewerWindow
 
             _searchInProgress = false;
             _searchDisplayActive = true;
-            _searchErrorText = result.UseRegex ? "Regex error" : "Search error";
+            _searchErrorText = result.UseRegex ? "Regex error" : "Filter error";
             DisposeReaders(result.Readers);
             SetActiveSearchResultStatus(string.Empty, disposeReader: false, preserveColumnWidths: true);
             InvalidateSearchBar();
@@ -6253,8 +6310,14 @@ internal sealed class ViewerWindow
 
         int parserComboLeft = controlCursor;
         int availableControlsWidth = Math.Max(0, controlsRight - parserComboLeft);
-        int regexReferenceWidth = Math.Min(RegexReferenceButtonWidth, availableControlsWidth);
-        int remainingBeforeRegexReference = Math.Max(0, availableControlsWidth - regexReferenceWidth);
+        int guideWidth = Math.Min(ReferenceButtonWidth, availableControlsWidth);
+        int remainingBeforeGuide = Math.Max(0, availableControlsWidth - guideWidth);
+        int guideGap = guideWidth > 0 && remainingBeforeGuide > 0
+            ? Math.Min(SearchToggleGap, remainingBeforeGuide)
+            : 0;
+        remainingBeforeGuide -= guideGap;
+        int regexReferenceWidth = Math.Min(ReferenceButtonWidth, remainingBeforeGuide);
+        int remainingBeforeRegexReference = Math.Max(0, remainingBeforeGuide - regexReferenceWidth);
         int regexReferenceGap = regexReferenceWidth > 0 && remainingBeforeRegexReference > 0
             ? Math.Min(SearchToggleGap, remainingBeforeRegexReference)
             : 0;
@@ -6281,13 +6344,21 @@ internal sealed class ViewerWindow
             right = Math.Min(controlsRight, parserComboRect.right + highlightingGap + highlightingWidth),
             bottom = controlBottom
         };
+        int guideLeft = Math.Max(parserComboLeft, controlsRight - guideWidth);
+        NativeMethods.RECT guideButtonRect = new()
+        {
+            left = guideLeft,
+            top = controlTop,
+            right = controlsRight,
+            bottom = controlBottom
+        };
+        int regexReferenceRight = Math.Max(parserComboLeft, guideButtonRect.left - guideGap);
+        int regexReferenceLeft = Math.Max(parserComboLeft, regexReferenceRight - regexReferenceWidth);
         NativeMethods.RECT regexReferenceButtonRect = new()
         {
-            left = highlightingButtonRect.right + regexReferenceGap,
+            left = regexReferenceLeft,
             top = controlTop,
-            right = Math.Min(
-                controlsRight,
-                highlightingButtonRect.right + regexReferenceGap + regexReferenceWidth),
+            right = regexReferenceRight,
             bottom = controlBottom
         };
         int viewerBottom = Math.Max(topBarBottom, clientRect.bottom - searchAreaHeight);
@@ -6434,6 +6505,7 @@ internal sealed class ViewerWindow
             parserComboRect,
             highlightingButtonRect,
             regexReferenceButtonRect,
+            guideButtonRect,
             viewerRect,
             searchAreaRect,
             searchLevelLayouts,
@@ -6502,6 +6574,22 @@ internal sealed class ViewerWindow
             NativeMethods.ShowWindow(
                 _regexReferenceButton,
                 GetRectWidth(_layout.RegexReferenceButtonRect) > 0
+                    ? NativeMethods.SW_SHOW
+                    : NativeMethods.SW_HIDE);
+        }
+
+        if (_guideButton != IntPtr.Zero)
+        {
+            NativeMethods.MoveWindow(
+                _guideButton,
+                _layout.GuideButtonRect.left,
+                _layout.GuideButtonRect.top,
+                GetRectWidth(_layout.GuideButtonRect),
+                GetRectHeight(_layout.GuideButtonRect),
+                false);
+            NativeMethods.ShowWindow(
+                _guideButton,
+                GetRectWidth(_layout.GuideButtonRect) > 0
                     ? NativeMethods.SW_SHOW
                     : NativeMethods.SW_HIDE);
         }
@@ -6595,9 +6683,13 @@ internal sealed class ViewerWindow
 
         _mainPane?.Dispose();
 
-        RegexReferenceWindow? regexReferenceWindow = _regexReferenceWindow;
+        TextReferenceWindow? regexReferenceWindow = _regexReferenceWindow;
         _regexReferenceWindow = null;
         regexReferenceWindow?.Dispose();
+
+        LogBladeGuideWindow? guideWindow = _guideWindow;
+        _guideWindow = null;
+        guideWindow?.Dispose();
 
         if (_openButton != IntPtr.Zero)
         {
@@ -6629,6 +6721,12 @@ internal sealed class ViewerWindow
             _regexReferenceButton = IntPtr.Zero;
         }
 
+        if (_guideButton != IntPtr.Zero)
+        {
+            NativeMethods.DestroyWindow(_guideButton);
+            _guideButton = IntPtr.Zero;
+        }
+
         foreach (SearchLevelState level in _searchLevels)
         {
             DestroySearchLevel(level);
@@ -6646,6 +6744,12 @@ internal sealed class ViewerWindow
         {
             Marshal.FreeHGlobal(_regexReferenceTooltipText);
             _regexReferenceTooltipText = IntPtr.Zero;
+        }
+
+        if (_guideTooltipText != IntPtr.Zero)
+        {
+            Marshal.FreeHGlobal(_guideTooltipText);
+            _guideTooltipText = IntPtr.Zero;
         }
 
         if (_searchInputVisibilityFont != IntPtr.Zero && _searchInputVisibilityFont != _font)
@@ -6801,8 +6905,8 @@ internal sealed class ViewerWindow
     private string FormatSearchProgressText()
     {
         long matches = Math.Max(0, _searchMatchedLineCount);
-        string label = matches == 1 ? "linha" : "linhas";
-        string filterLabel = _activeSearchLevelCount == 1 ? "filtro" : "filtros";
+        string label = matches == 1 ? "match" : "matches";
+        string filterLabel = _activeSearchLevelCount == 1 ? "filter" : "filters";
         return $"{Math.Round(_searchProgressPercentage):0}% \u2022 {matches} {label} \u2022 {_activeSearchLevelCount} {filterLabel}";
     }
 

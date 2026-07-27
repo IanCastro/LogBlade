@@ -1,0 +1,186 @@
+using System.Collections.Generic;
+
+internal static class LogBladeGuideContent
+{
+    internal const string PageTitle = "Key features";
+    internal const string OpenFullGuideText = "Open full guide";
+
+    internal static IReadOnlyList<LogBladeGuideFeature> Features { get; } =
+    [
+        new(
+            "Build reusable parsers",
+            "Chain Regex, Regex Replace, JSON and Filter stages to transform log entries.",
+            """
+PARSERS
+
+Choose a saved parser from the top bar. Use Configure parsers... to create, edit,
+reorder, import or export parser rules.
+
+A parser runs its stages in order:
+  Regex           Extracts and formats the first Regex match.
+  Regex Replace   Replaces every Regex match using an output template.
+  JSON            Formats JSON properties using an output template.
+  Filter          Keeps only matching lines.
+
+The Before and Preview fields show the input and output of the stage being edited.
+
+Regex Display, Regex Replace and JSON share LogBlade output templates such as
+$0, ${name} and ${upper:name}. Use the .* button for the supported Regex and
+template syntax.
+"""),
+        new(
+            "Filter in stages",
+            "Refine results step by step with saved and temporary Filters.",
+            """
+FILTERING IN STAGES
+
+Each Filter keeps matching lines and passes them to the next stage.
+
+Filters saved in a parser run automatically and appear locked in the viewer.
+Later parser stages receive only the lines kept by the previous Filter.
+
+Filters added while viewing a log are temporary and editable. They refine the
+result immediately above them without changing the saved parser.
+
+The view button at the start of an active Filter row shows or hides that Filter's
+input view. Hiding an input view does not discard its results.
+"""),
+        new(
+            "Navigate large and changing logs",
+            "Start viewing large files quickly, follow changes and inspect very long lines.",
+            """
+LARGE AND CHANGING LOGS
+
+Large files start displaying quickly. The view updates when a file grows, is
+cleared, reduced or replaced.
+
+Very long lines stay intact when filtered, selected, copied or exported, even when
+they wrap across several rows on screen. Line breaks created by a parser are
+preserved in displayed, copied and exported output.
+"""),
+        new(
+            "Highlight important records",
+            "Apply colors and styles without changing parser output or Filter results.",
+            """
+HIGHLIGHTING
+
+Highlighting applies visual rules to matching lines. Rules are evaluated in order;
+the first matching rule controls background, text color, bold and italic.
+
+Highlighting changes only presentation. It does not alter parser output, Filter
+matches, copied text or exported data.
+"""),
+        new(
+            "Select, synchronize and copy",
+            "Synchronize views and copy rows, cells or selected text with optional headers.",
+            """
+NAVIGATION AND COPY
+
+Clicking a Filter result synchronizes the main viewer and the results above it.
+A single click selects a row or cell. Double-click starts text selection, which can
+be dragged across wrapped or parser-generated lines.
+
+Ctrl+C copies the selection. Ctrl+Shift+C includes column headers when copying
+Filter results.
+"""),
+        new(
+            "Save and export output",
+            "Save the active result directly or choose source, format and columns.",
+            """
+SAVING AND EXPORT
+
+Ctrl+S saves the final filtered result, or the parsed viewer when no Filter is active.
+
+Ctrl+Shift+S opens Export so you can choose the source, Text, TSV or CSV format,
+and the available columns.
+""")
+    ];
+
+    internal static IReadOnlyList<string> FullGuideHeadings { get; } =
+    [
+        "LOGBLADE GUIDE",
+        "OPENING DATA",
+        "PARSERS",
+        "FILTERING IN STAGES",
+        "LARGE AND CHANGING LOGS",
+        "HIGHLIGHTING",
+        "NAVIGATION AND COPY",
+        "SAVING AND EXPORT",
+        "REGEX AND OUTPUT TEMPLATES"
+    ];
+
+    internal const string FullText = """
+LOGBLADE GUIDE
+
+OPENING DATA
+
+Open... loads a log file in the current window.
+Paste loads clipboard text into memory without creating a temporary file.
+
+PARSERS
+
+Choose a saved parser from the top bar. Use Configure parsers... to create,
+edit, reorder, import or export parser rules.
+
+A parser runs its stages in order:
+  Regex           Extracts and formats the first Regex match.
+  Regex Replace   Replaces every Regex match using an output template.
+  JSON            Formats JSON properties using an output template.
+  Filter          Keeps only matching lines.
+
+Regex Display, Regex Replace and JSON share LogBlade output templates such as
+$0, ${name} and ${upper:name}.
+
+FILTERING IN STAGES
+
+Each Filter keeps matching lines and passes them to the next stage.
+
+Filters saved in a parser run automatically and appear locked in the viewer.
+Later parser stages receive only the lines kept by the previous Filter.
+
+Filters added while viewing a log are temporary and editable. They refine the
+result immediately above them without changing the saved parser.
+
+The view button at the start of an active Filter row shows or hides that Filter's
+input view. Hiding an input view does not discard its results.
+
+LARGE AND CHANGING LOGS
+
+Large files start displaying quickly. The view updates when a file grows, is
+cleared, reduced or replaced.
+
+Very long lines stay intact when filtered, selected, copied or exported, even when
+they wrap across several rows on screen. Line breaks created by a parser are
+preserved in displayed, copied and exported output.
+
+HIGHLIGHTING
+
+Highlighting applies visual rules to matching lines. Rules are evaluated in order;
+the first matching rule controls background, text color, bold and italic.
+Highlighting does not change parser or Filter results.
+
+NAVIGATION AND COPY
+
+Clicking a Filter result synchronizes the main viewer and the results above it.
+A single click selects a row or cell. Double-click starts text selection, which can
+be dragged across wrapped or parser-generated lines.
+
+Ctrl+C copies the selection. Ctrl+Shift+C includes column headers when copying
+Filter results.
+
+SAVING AND EXPORT
+
+Ctrl+S saves the final filtered result, or the parsed viewer when no Filter is active.
+Ctrl+Shift+S opens Export so you can choose the source, format and columns.
+
+REGEX AND OUTPUT TEMPLATES
+
+Parser output fields use LogBlade templates such as $0, ${name} and ${upper:name}.
+Use the .* button for supported Regex and output template syntax.
+""";
+}
+
+internal sealed record LogBladeGuideFeature(
+    string Title,
+    string Summary,
+    string Details);

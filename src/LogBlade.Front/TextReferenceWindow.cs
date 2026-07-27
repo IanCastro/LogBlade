@@ -2,93 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 
-internal sealed class RegexReferenceWindow : IDisposable
+internal sealed class TextReferenceWindow : IDisposable
 {
     private const int MinimumWidth = 520;
     private const int MinimumHeight = 420;
-
-    internal const string ReferenceText = """
-.NET REGEX PATTERNS
-
-This syntax belongs to .NET Regex. LogBlade uses it in Search Regex, Filter Regex,
-parser Regex patterns and Regex Replace patterns.
-
-Characters and classes
-  .                 Any character except a newline
-  \d  \D             Digit / non-digit
-  \w  \W             Word character / non-word character
-  \s  \S             Whitespace / non-whitespace
-  [abc]             One listed character
-  [^abc]            One character not listed
-  [a-z]             Character range
-  \p{L}              Unicode letter
-  \.                 Literal dot
-  \\                 Literal backslash
-
-Anchors and alternation
-  ^                 Start of the current input
-  $                 End of the current input
-  \b                Word boundary
-  a|b               Either a or b
-
-Groups
-  (...)             Numbered capture group
-  (?<name>...)      Named capture group
-  (?:...)           Non-capturing group
-
-Quantifiers
-  *                 Zero or more
-  +                 One or more
-  ?                 Zero or one
-  {n}               Exactly n
-  {n,}              At least n
-  {n,m}             Between n and m
-  *?  +?  ??        Lazy quantifiers
-
-Examples
-  ^ERROR\s+(?<message>.*)$
-  user=(?<user>[^\s,]+)
-  (?<timestamp>\d{4}-\d{2}-\d{2}T\S+)
-
-LOGBLADE REGEX EXECUTION
-
-These are LogBlade rules, not Regex syntax.
-  Engine                    .NET Regex with NonBacktracking and CultureInvariant
-  Ignore case               Controlled by the Search or Filter option
-  Search / Filter input     One explicit parser line at a time
-  Search captures           Displayed as result columns
-
-Lookarounds and backreferences in patterns are not supported by NonBacktracking.
-
-LOGBLADE OUTPUT TEMPLATES
-
-This is LogBlade syntax, not Regex pattern syntax or the full .NET replacement language.
-It is used by Regex Display, Regex Replace and JSON Template output fields.
-
-Regex Display and Regex Replace selectors
-  $0                      Entire Regex match
-  $1                      Numbered Regex group
-  ${name}                 Named Regex group
-
-JSON Template selectors
-  ${name}                 JSON property
-  ${State.Message}        Nested JSON path
-
-LogBlade template operations
-  ${upper:name}           Uppercase value
-  ${lower:name}           Lowercase value
-  $$                      Literal dollar sign
-  \n  \r  \t  \\  \uFFFF   Output escapes
-
-Regex Display renders the first match. Regex Replace renders the template for every match.
-JSON Template resolves selectors from the parsed JSON value.
-
-Complete parser example
-  Input             12:34:56 error Disk full
-  Regex pattern     ^(?<time>\S+)\s+(?<level>\w+)\s+(?<message>.*)$
-  Display template  ${time} [${upper:level}] ${message}
-  Result            12:34:56 [ERROR] Disk full
-""";
+    private const string WindowClassName = "LogBladeTextReferenceWindow";
 
     private static readonly NativeMethods.WindowProc s_wndProc = WindowProc;
     private static readonly NativeMethods.WindowProc s_childProc = ChildProc;
@@ -96,6 +14,8 @@ Complete parser example
     private static readonly Dictionary<IntPtr, ChildSubclass> s_childSubclasses = new();
     private static bool s_registered;
 
+    private readonly string _title;
+    private readonly string _text;
     private readonly Action _onClosed;
     private IntPtr _hwnd;
     private IntPtr _referenceEdit;
@@ -103,8 +23,10 @@ Complete parser example
     private GCHandle _selfHandle;
     private bool _registeredAuxiliary;
 
-    public RegexReferenceWindow(Action onClosed)
+    public TextReferenceWindow(string title, string text, Action onClosed)
     {
+        _title = title;
+        _text = text;
         _onClosed = onClosed;
     }
 
@@ -160,13 +82,13 @@ Complete parser example
             hIcon = AppIcon.Big,
             hCursor = NativeMethods.LoadCursorW(IntPtr.Zero, NativeMethods.IDC_ARROW),
             hbrBackground = NativeMethods.GetSysColorBrush(NativeMethods.COLOR_3DFACE),
-            lpszClassName = "LogBladeRegexReferenceWindow",
+            lpszClassName = WindowClassName,
             hIconSm = AppIcon.Small
         };
 
         if (NativeMethods.RegisterClassExW(ref wc) == 0)
         {
-            throw new InvalidOperationException("RegisterClassExW failed for Regex reference window.");
+            throw new InvalidOperationException("RegisterClassExW failed for text reference window.");
         }
 
         s_registered = true;
@@ -177,8 +99,8 @@ Complete parser example
         _selfHandle = GCHandle.Alloc(this);
         _hwnd = NativeMethods.CreateWindowExW(
             0,
-            "LogBladeRegexReferenceWindow",
-            "Regex reference",
+            WindowClassName,
+            _title,
             (NativeMethods.WS_OVERLAPPEDWINDOW & ~NativeMethods.WS_MINIMIZEBOX) | NativeMethods.WS_CLIPCHILDREN,
             NativeMethods.CW_USEDEFAULT,
             NativeMethods.CW_USEDEFAULT,
@@ -200,15 +122,15 @@ Complete parser example
             _selfHandle.Free();
         }
 
-        throw new InvalidOperationException("CreateWindowExW failed for Regex reference window.");
+        throw new InvalidOperationException("CreateWindowExW failed for text reference window.");
     }
 
-    private static RegexReferenceWindow? FromHandle(IntPtr hwnd)
+    private static TextReferenceWindow? FromHandle(IntPtr hwnd)
     {
         IntPtr pointer = NativeMethods.GetWindowLongPtrW(hwnd, NativeMethods.GWLP_USERDATA);
         return pointer == IntPtr.Zero
             ? null
-            : (RegexReferenceWindow?)GCHandle.FromIntPtr(pointer).Target;
+            : (TextReferenceWindow?)GCHandle.FromIntPtr(pointer).Target;
     }
 
     private static IntPtr WindowProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
@@ -219,7 +141,7 @@ Complete parser example
             NativeMethods.SetWindowLongPtrW(hwnd, NativeMethods.GWLP_USERDATA, create.lpCreateParams);
         }
 
-        RegexReferenceWindow? self = FromHandle(hwnd);
+        TextReferenceWindow? self = FromHandle(hwnd);
         if (self is not null)
         {
             switch (msg)
@@ -264,7 +186,7 @@ Complete parser example
         _referenceEdit = NativeMethods.CreateWindowExW(
             0,
             "EDIT",
-            MultilineEditText.Normalize(ReferenceText),
+            MultilineEditText.Normalize(_text),
             NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_TABSTOP |
             NativeMethods.WS_BORDER | NativeMethods.WS_HSCROLL | NativeMethods.WS_VSCROLL |
             NativeMethods.ES_MULTILINE | NativeMethods.ES_READONLY |
@@ -293,7 +215,7 @@ Complete parser example
 
         if (_referenceEdit == IntPtr.Zero || _closeButton == IntPtr.Zero)
         {
-            throw new InvalidOperationException("CreateWindowExW failed for Regex reference controls.");
+            throw new InvalidOperationException("CreateWindowExW failed for text reference controls.");
         }
 
         NativeMethods.SendMessageW(_referenceEdit, NativeMethods.WM_SETFONT, font, new IntPtr(1));

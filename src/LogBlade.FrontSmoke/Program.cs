@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading;
 
@@ -53,6 +54,7 @@ internal static class Program
             Run("configuration rule stores", () => RunConfigurationRuleStores(tempRoot));
             Run("portable configuration paths", () => RunPortableConfigurationPaths(tempRoot));
             Run("regex reference content", RunRegexReferenceContent);
+            Run("LogBlade guide content", RunLogBladeGuideContent);
             Console.WriteLine("Front smoke tests passed.");
             return 0;
         }
@@ -82,29 +84,97 @@ internal static class Program
 
     private static void RunRegexReferenceContent()
     {
-        string reference = RegexReferenceWindow.ReferenceText;
-        AssertReferenceContains(reference, ".NET REGEX PATTERNS");
-        AssertReferenceContains(reference, "This syntax belongs to .NET Regex.");
-        AssertReferenceContains(reference, "LOGBLADE REGEX EXECUTION");
-        AssertReferenceContains(reference, "These are LogBlade rules, not Regex syntax.");
-        AssertReferenceContains(reference, "LOGBLADE OUTPUT TEMPLATES");
-        AssertReferenceContains(reference, "This is LogBlade syntax, not Regex pattern syntax");
-        AssertReferenceContains(reference, "$1");
-        AssertReferenceContains(reference, "${State.Message}");
-        AssertReferenceContains(reference, "${upper:name}");
-        AssertReferenceContains(reference, @"\b");
-        AssertReferenceContains(reference, @"\.");
-        AssertReferenceContains(reference, @"\\");
-        AssertReferenceContains(reference, "Anchors and alternation");
-        AssertReferenceContains(reference, "Start of the current input");
-        AssertReferenceContains(reference, "End of the current input");
-        AssertReferenceContains(reference, "Complete parser example");
-        AssertReferenceContains(reference, "Display template");
-        AssertReferenceContains(reference, "Input             12:34:56 error Disk full");
-        AssertReferenceContains(reference, "Result            12:34:56 [ERROR] Disk full");
-        AssertReferenceContains(reference, "Regex Replace renders the template for every match.");
-        AssertReferenceContains(reference, "Lookarounds and backreferences in patterns are not supported by NonBacktracking.");
-        AssertReferenceContains(reference, "Displayed as result columns");
+        string reference = RegexReferenceContent.Text;
+        AssertContentContains("Regex reference", reference, ".NET REGEX PATTERNS");
+        AssertContentContains("Regex reference", reference, "This syntax belongs to .NET Regex.");
+        AssertContentContains("Regex reference", reference, "LOGBLADE REGEX EXECUTION");
+        AssertContentContains("Regex reference", reference, "These are LogBlade rules, not Regex syntax.");
+        AssertContentContains("Regex reference", reference, "LOGBLADE OUTPUT TEMPLATES");
+        AssertContentContains("Regex reference", reference, "This is LogBlade syntax, not Regex pattern syntax");
+        AssertContentContains("Regex reference", reference, "$1");
+        AssertContentContains("Regex reference", reference, "${State.Message}");
+        AssertContentContains("Regex reference", reference, "${upper:name}");
+        AssertContentContains("Regex reference", reference, @"\b");
+        AssertContentContains("Regex reference", reference, @"\.");
+        AssertContentContains("Regex reference", reference, @"\\");
+        AssertContentContains("Regex reference", reference, "Anchors and alternation");
+        AssertContentContains("Regex reference", reference, "Start of the current input");
+        AssertContentContains("Regex reference", reference, "End of the current input");
+        AssertContentContains("Regex reference", reference, "Complete parser example");
+        AssertContentContains("Regex reference", reference, "Display template");
+        AssertContentContains("Regex reference", reference, "Input             12:34:56 error Disk full");
+        AssertContentContains("Regex reference", reference, "Result            12:34:56 [ERROR] Disk full");
+        AssertContentContains("Regex reference", reference, "Regex Replace renders the template for every match.");
+        AssertContentContains("Regex reference", reference, "Lookarounds and backreferences in patterns are not supported by NonBacktracking.");
+        AssertContentContains("Regex reference", reference, "Filter captures");
+        AssertContentContains("Regex reference", reference, "Displayed as result columns");
+    }
+
+    private static void RunLogBladeGuideContent()
+    {
+        AssertEqual("guide page title", LogBladeGuideContent.PageTitle, "Key features");
+        AssertEqual("guide feature count", LogBladeGuideContent.Features.Count, 6);
+        AssertEqual("guide full action", LogBladeGuideContent.OpenFullGuideText, "Open full guide");
+        AssertEqual("first guide feature", LogBladeGuideContent.Features[0].Title, "Build reusable parsers");
+        AssertEqual("second guide feature", LogBladeGuideContent.Features[1].Title, "Filter in stages");
+        AssertEqual("third guide feature", LogBladeGuideContent.Features[2].Title, "Navigate large and changing logs");
+        AssertEqual("last guide feature", LogBladeGuideContent.Features[^1].Title, "Save and export output");
+
+        string featureText = string.Join(
+            "\n",
+            LogBladeGuideContent.Features.Select(feature =>
+                feature.Title + "\n" + feature.Summary + "\n" + feature.Details));
+        AssertContentContains("LogBlade guide features", featureText, "Build reusable parsers");
+        AssertContentContains("LogBlade guide features", featureText, "Filters saved in a parser");
+        AssertContentContains("LogBlade guide features", featureText, "Filters added while viewing a log");
+        AssertContentContains("LogBlade guide features", featureText, "Later parser stages receive only the lines kept");
+        AssertContentContains("LogBlade guide features", featureText, "Highlight important records");
+        AssertContentContains("LogBlade guide features", featureText, "Ctrl+Shift+C");
+        AssertContentContains("LogBlade guide features", featureText, "Ctrl+Shift+S");
+        AssertContentContains("LogBlade guide features", featureText, "Use the .* button");
+        AssertEqual(
+            "opening data is not a key feature",
+            featureText.Contains("OPENING DATA", StringComparison.Ordinal),
+            false);
+
+        string guide = LogBladeGuideContent.FullText;
+        AssertContentContains("LogBlade full guide", guide, "OPENING DATA");
+        AssertContentContains("LogBlade full guide", guide, "Open... loads a log file");
+        AssertContentContains("LogBlade full guide", guide, "Configure parsers...");
+        AssertContentContains("LogBlade full guide", guide, "FILTERING IN STAGES");
+        AssertContentContains("LogBlade full guide", guide, "LARGE AND CHANGING LOGS");
+        AssertContentContains("LogBlade full guide", guide, "HIGHLIGHTING");
+        AssertEqual(
+            "full guide heading count",
+            LogBladeGuideContent.FullGuideHeadings.Count,
+            9);
+
+        string[] implementationTerms =
+        [
+            "global line index",
+            "file-backed sources",
+            "logical records",
+            "explicit lines",
+            "NonBacktracking engine",
+            "persisted parser stage",
+            "configured position",
+            "MANUAL SEARCHES",
+            "search"
+        ];
+        foreach (string implementationTerm in implementationTerms)
+        {
+            AssertEqual(
+                $"guide omits implementation term {implementationTerm}",
+                featureText.Contains(implementationTerm, StringComparison.OrdinalIgnoreCase) ||
+                    guide.Contains(implementationTerm, StringComparison.OrdinalIgnoreCase),
+                false);
+        }
+
+        if (featureText.Contains("LogBlade highlights", StringComparison.OrdinalIgnoreCase) ||
+            guide.Contains("LogBlade highlights", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("Guide must not use the ambiguous LogBlade highlights title.");
+        }
     }
 
     private static void RunTextTruncation()
@@ -209,11 +279,11 @@ internal static class Program
         AssertEqual("narrow progress and file size do not overlap", narrow.ProgressRect.right < narrow.FileSizeRect.left, true);
     }
 
-    private static void AssertReferenceContains(string reference, string expected)
+    private static void AssertContentContains(string contentName, string content, string expected)
     {
-        if (!reference.Contains(expected, StringComparison.Ordinal))
+        if (!content.Contains(expected, StringComparison.Ordinal))
         {
-            throw new InvalidOperationException("Regex reference is missing: " + expected);
+            throw new InvalidOperationException(contentName + " is missing: " + expected);
         }
     }
 
