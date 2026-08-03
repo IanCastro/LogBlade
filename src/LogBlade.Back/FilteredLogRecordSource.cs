@@ -104,6 +104,29 @@ public sealed class FilteredLogRecordSource : ILogRecordSource
         }
     }
 
+    private FilteredLogRecordSource(FilteredLogRecordSource source)
+    {
+        _contentSource = source._contentSource;
+        _kind = source._kind;
+        _encoding = source._encoding;
+        _dataOffset = source._dataOffset;
+        _fileSize = source._fileSize;
+        _parserRuntime = source._parserRuntime;
+        _descriptors = source._descriptors;
+        _columnHeaders = (string[])source._columnHeaders.Clone();
+        _observedZeroFileSize = source._observedZeroFileSize;
+        _captureGroupCount = source._captureGroupCount;
+        _captureGroupHeaders = (string[])source._captureGroupHeaders.Clone();
+        _topRecordOrdinal = source._topRecordOrdinal;
+        _viewportBytes = source._viewportBytes;
+        _recordWindowCount = source._recordWindowCount;
+        _totalLineCount = source._totalLineCount;
+        _parserRescanOffset = source._parserRescanOffset;
+        _parserRescanLineNumber = source._parserRescanLineNumber;
+        _viewportLoaded = source._viewportLoaded;
+        _currentRecords.AddRange(source._currentRecords);
+    }
+
     public string SourceName => _contentSource.DisplayName;
     public string EncodingName => LogFileUtilities.DescribeEncoding(_kind);
     public long DataOffset => _dataOffset;
@@ -192,6 +215,14 @@ public sealed class FilteredLogRecordSource : ILogRecordSource
     internal long ParserRescanOffset => _parserRescanOffset;
     internal long ParserRescanLineNumber => _parserRescanLineNumber;
     internal DisplayParserRuntime ParserRuntime => _parserRuntime;
+    internal ReadOnlyMemory<FilteredLineDescriptor> DescriptorSnapshot
+    {
+        get
+        {
+            ThrowIfDisposed();
+            return _descriptors;
+        }
+    }
 
     public IReadOnlyList<LogViewportRecord> ReadNextRecords(int count)
     {
@@ -366,67 +397,66 @@ public sealed class FilteredLogRecordSource : ILogRecordSource
     public IEnumerable<LogViewportRecord> EnumerateRecords(LogRecordKey? start, LogRecordKey? end)
     {
         ThrowIfDisposed();
-        using Stream stream = LogFileUtilities.OpenSourceStream(_contentSource);
-        byte[] scanBuffer = new byte[SearchRealLineScanner.RequiredBufferBytes];
-        DisplayParserRecordSequence? sequence = _parserRuntime.FilterCount == 0
-            ? new DisplayParserRecordSequence(_parserRuntime)
-            : null;
-        DisplayParserFilterPipelineSequence? filterSequence = sequence is null
-            ? new DisplayParserFilterPipelineSequence(_parserRuntime)
-            : null;
+        if (!HasContent)
+        {
+            yield break;
+        }
+
+        Stream? stream = null;
+        byte[]? scanBuffer = null;
+        DisplayParserRecordSequence? sequence = null;
+        DisplayParserFilterPipelineSequence? filterSequence = null;
         string? cachedLogicalText = null;
         long cachedStart = -1;
         long cachedEnd = -1;
-        for (int i = 0; i < _descriptors.Length; i++)
+        try
         {
-            FilteredLineDescriptor descriptor = _descriptors[i];
-            LogRecordKey key = ToRecordKey(descriptor);
-            if (start.HasValue && key.CompareTo(start.Value) < 0)
+            for (int i = 0; i < _descriptors.Length; i++)
             {
-                continue;
-            }
+                FilteredLineDescriptor descriptor = _descriptors[i];
+                LogRecordKey key = ToRecordKey(descriptor);
+                if (start.HasValue && key.CompareTo(start.Value) < 0)
+                {
+                    continue;
+                }
 
-            if (end.HasValue && key.CompareTo(end.Value) > 0)
-            {
-                yield break;
-            }
+                if (end.HasValue && key.CompareTo(end.Value) > 0)
+                {
+                    yield break;
+                }
 
-            string logicalText = cachedLogicalText is not null &&
-                cachedStart == descriptor.StartOffset &&
-                cachedEnd == descriptor.EndOffset
-                ? cachedLogicalText
-                : ReadDescriptorText(stream, descriptor, sequence, filterSequence, scanBuffer);
-            cachedLogicalText = logicalText;
-            cachedStart = descriptor.StartOffset;
-            cachedEnd = descriptor.EndOffset;
-            yield return CreateRecord(descriptor, logicalText);
+                stream ??= LogFileUtilities.OpenSourceStream(_contentSource);
+                scanBuffer ??= new byte[SearchRealLineScanner.RequiredBufferBytes];
+                if (_parserRuntime.FilterCount > 0)
+                {
+                    filterSequence ??= new DisplayParserFilterPipelineSequence(_parserRuntime);
+                }
+                else
+                {
+                    sequence ??= new DisplayParserRecordSequence(_parserRuntime);
+                }
+
+                string logicalText = cachedLogicalText is not null &&
+                    cachedStart == descriptor.StartOffset &&
+                    cachedEnd == descriptor.EndOffset
+                    ? cachedLogicalText
+                    : ReadDescriptorText(stream, descriptor, sequence, filterSequence, scanBuffer);
+                cachedLogicalText = logicalText;
+                cachedStart = descriptor.StartOffset;
+                cachedEnd = descriptor.EndOffset;
+                yield return CreateRecord(descriptor, logicalText);
+            }
+        }
+        finally
+        {
+            stream?.Dispose();
         }
     }
 
     public FilteredLogRecordSource CloneForWorker()
     {
         ThrowIfDisposed();
-        var clone = new FilteredLogRecordSource(
-            _contentSource,
-            _kind,
-            _encoding,
-            _dataOffset,
-            _fileSize,
-            _descriptors,
-            _totalLineCount,
-            _parserRuntime,
-            _parserRescanOffset,
-            _parserRescanLineNumber,
-            _columnHeaders)
-        {
-            _observedZeroFileSize = _observedZeroFileSize,
-            _topRecordOrdinal = _topRecordOrdinal,
-            _viewportBytes = _viewportBytes,
-            _recordWindowCount = _recordWindowCount,
-            _viewportLoaded = _viewportLoaded
-        };
-        clone._currentRecords.AddRange(_currentRecords);
-        return clone;
+        return new FilteredLogRecordSource(this);
     }
 
     ILogRecordSource ILogRecordSource.CloneForWorker() => CloneForWorker();
@@ -443,12 +473,6 @@ public sealed class FilteredLogRecordSource : ILogRecordSource
         FilteredLineDescriptor[] copy = new FilteredLineDescriptor[count];
         Array.Copy(_descriptors, copy, count);
         return copy;
-    }
-
-    internal FilteredLineDescriptor[] CopyDescriptors()
-    {
-        ThrowIfDisposed();
-        return (FilteredLineDescriptor[])_descriptors.Clone();
     }
 
     public void Dispose()

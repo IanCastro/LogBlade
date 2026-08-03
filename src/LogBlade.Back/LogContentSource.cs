@@ -54,7 +54,7 @@ public sealed class LogContentSource
             _filePath!,
             FileMode.Open,
             FileAccess.Read,
-            FileShare.ReadWrite,
+            FileShare.ReadWrite | FileShare.Delete,
             1 << 16,
             FileOptions.SequentialScan);
     }

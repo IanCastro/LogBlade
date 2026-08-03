@@ -2406,6 +2406,7 @@ internal sealed class ViewerWindow
             };
             watcher.Changed += OnWatchedFileChanged;
             watcher.Created += OnWatchedFileChanged;
+            watcher.Deleted += OnWatchedFileChanged;
             watcher.Renamed += OnWatchedFileRenamed;
             watcher.EnableRaisingEvents = true;
             _fileWatcher = watcher;
@@ -2435,6 +2436,7 @@ internal sealed class ViewerWindow
             watcher.EnableRaisingEvents = false;
             watcher.Changed -= OnWatchedFileChanged;
             watcher.Created -= OnWatchedFileChanged;
+            watcher.Deleted -= OnWatchedFileChanged;
             watcher.Renamed -= OnWatchedFileRenamed;
             watcher.Dispose();
         }

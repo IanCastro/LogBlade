@@ -1449,6 +1449,26 @@ internal static class Program
             "empty configured export can omit headers",
             File.ReadAllText(emptyWithoutHeadersPath, Encoding.UTF8),
             string.Empty);
+
+        string deletedEmptySourcePath = WriteLog(
+            tempRoot,
+            "output-export-deleted-empty-source.log",
+            "present\r\n");
+        string deletedEmptyOutputPath = Path.Combine(tempRoot, "output-export-deleted-empty.tsv");
+        using (FilteredLogRecordSource source = LogSearchBuilder.BuildFilteredReader(
+            deletedEmptySourcePath,
+            Encoding.UTF8,
+            0,
+            new SearchOptions("missing", UseRegex: false, IgnoreCase: false)))
+        {
+            File.Delete(deletedEmptySourcePath);
+            LogOutputExporter.SaveSearchResults(source, deletedEmptyOutputPath);
+        }
+
+        AssertEqual(
+            "empty search export skips deleted source",
+            File.ReadAllText(deletedEmptyOutputPath, Encoding.UTF8),
+            "Text");
         AssertEqual(
             "output export leaves no temporary files",
             Directory.GetFiles(tempRoot, ".*.tmp").Length,

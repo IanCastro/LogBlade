@@ -68,6 +68,7 @@ internal static class Program
             RunDisplayParserCreatesMainRuleBeforeFirstFilter();
             RunParserFiltersProduceSegmentedSearchLevels(tempRoot);
             RunParserFilterScrollReusesCompiledRuntime(tempRoot);
+            RunFilteredWorkerCloneSharesDescriptors(tempRoot);
             RunParserFilterPreservesRegexCaptures(tempRoot);
             RunParserFilterEmptyReaderPreservesCaptureHeaders(tempRoot);
             RunParserFilterAllowsMultilineJsonBeforeFilter(tempRoot);
@@ -79,6 +80,7 @@ internal static class Program
             RunPausedParserFilterSearchResumesFromCheckpoint(tempRoot);
             RunParserFilterAppendAfterObservedZeroUsesConfirmedSize(tempRoot);
             RunMemoryContentSource();
+            RunFileContentSourceAllowsExternalChanges(tempRoot);
             RunSearchUsesDisplayParserLiteral(tempRoot);
             RunSearchUsesDisplayParserRegexCaptures(tempRoot);
             RunAppendSearchUsesDisplayParser(tempRoot);
@@ -98,6 +100,7 @@ internal static class Program
             RunLiteralSearchUsesPlainRows(tempRoot);
             RunSearchColumnHeadersFromOptions();
             RunEmptySearchReaderUsesProvidedFileSize(tempRoot);
+            RunFilteredEnumerationOpensLazily(tempRoot);
             RunLiteralInvertMatch(tempRoot);
             RunRegexInvertMatch(tempRoot);
             RunRegexCaptureGroupsInvertUsesPlainRows(tempRoot);
@@ -126,6 +129,10 @@ internal static class Program
             RunNonBacktrackingRegexLeadingDotStarMatchesLongLine(tempRoot);
             RunCascadedLiteralSearchFiltersPrevious(tempRoot);
             RunChangedCascadedSearchFiltersPreviousReader(tempRoot);
+            RunChangedCascadedSearchCapturesAndInvert(tempRoot);
+            RunChangedCascadedSearchAllocationBound();
+            RunChangedCascadedSearchSkipsMissingFileWhenSourceIsEmpty(tempRoot);
+            RunChangedCascadedSearchCancellationPrecedesMissingFile(tempRoot);
             RunCascadedInvertMatch(tempRoot);
             RunCascadedInvalidRegexValidation();
             RunCascadedCaptureGroupsUseLastCapturingRegex(tempRoot);
@@ -1162,6 +1169,58 @@ internal static class Program
         AssertSequence("empty search reader headers", reader.ColumnHeaders, "#", "Text", "code");
         reader.ReadFromPercentage(0d, 10);
         AssertEqual("empty search reader rows", reader.CurrentDisplayTexts.Count, 0);
+        AssertEqual("empty search reader enumeration", ReadAllRecords(reader).Count, 0);
+    }
+
+    private static void RunFilteredEnumerationOpensLazily(string tempRoot)
+    {
+        string outsideRangePath = WriteLog(
+            tempRoot,
+            "filtered-enumeration-outside-range.log",
+            "match-0\r\nmatch-1\r\n");
+        using (FilteredLogRecordSource reader = LogSearchBuilder.BuildFilteredReader(
+            outsideRangePath,
+            Encoding.UTF8,
+            dataOffset: 0,
+            new SearchOptions("match", UseRegex: false, IgnoreCase: false)))
+        {
+            File.Delete(outsideRangePath);
+            int enumerated = 0;
+            foreach (LogViewportRecord _ in reader.EnumerateRecords(
+                new LogRecordKey(long.MaxValue, long.MaxValue),
+                end: null))
+            {
+                enumerated++;
+            }
+
+            AssertEqual("filtered enumeration outside range", enumerated, 0);
+        }
+
+        string earlyBreakPath = WriteLog(
+            tempRoot,
+            "filtered-enumeration-early-break.log",
+            "match-0\r\nmatch-1\r\n");
+        using (FilteredLogRecordSource reader = LogSearchBuilder.BuildFilteredReader(
+            earlyBreakPath,
+            Encoding.UTF8,
+            dataOffset: 0,
+            new SearchOptions("match", UseRegex: false, IgnoreCase: false)))
+        {
+            int enumerated = 0;
+            foreach (LogViewportRecord record in reader.EnumerateRecords(null, null))
+            {
+                AssertEqual("filtered enumeration early break row", record.DisplayText, "match-0");
+                enumerated++;
+                break;
+            }
+
+            AssertEqual("filtered enumeration early break count", enumerated, 1);
+            using var exclusive = new FileStream(
+                earlyBreakPath,
+                FileMode.Open,
+                FileAccess.ReadWrite,
+                FileShare.None);
+        }
     }
 
     private static void RunLiteralInvertMatch(string tempRoot)
@@ -1704,6 +1763,279 @@ internal static class Program
                 reader.Dispose();
             }
         }
+    }
+
+    private static void RunChangedCascadedSearchCapturesAndInvert(string tempRoot)
+    {
+        string path = WriteLog(
+            tempRoot,
+            "changed-cascade-captures.log",
+            "prefix code-42\r\nprefix code-7\r\nprefix drop\r\nother code-9\r\n");
+        SearchOptions[] initialOptions =
+        {
+            new("prefix", UseRegex: false, IgnoreCase: false),
+            new("not-present", UseRegex: false, IgnoreCase: false)
+        };
+
+        FilteredLogRecordSource[] initialReaders = LogSearchBuilder.BuildStagedFilteredReaders(
+            path,
+            Encoding.UTF8,
+            dataOffset: 0,
+            initialOptions);
+        try
+        {
+            SearchOptions[] captureOptions =
+            {
+                initialOptions[0],
+                new(@"code-(?<code>\d+)", UseRegex: true, IgnoreCase: false)
+            };
+            StagedSearchProgressUpdate captureUpdate = BuildChangedSearch(
+                initialReaders,
+                captureOptions);
+            try
+            {
+                AssertEqual("changed capture count", captureUpdate.MatchedLineCounts[1], 2L);
+                FilteredLogRecordSource captureReader = captureUpdate.Readers[1]
+                    ?? throw new InvalidOperationException("Changed capture reader missing.");
+                captureReader.ReadFromPercentage(0d, 10);
+                AssertSequence("changed capture headers", captureReader.ColumnHeaders, "#", "Text", "code");
+                AssertSequence("changed capture first row", captureReader.CurrentCells[0], "1", "prefix code-42", "42");
+                AssertSequence("changed capture second row", captureReader.CurrentCells[1], "2", "prefix code-7", "7");
+            }
+            finally
+            {
+                DisposeNullableReaders(captureUpdate.Readers);
+            }
+
+            SearchOptions[] invertOptions =
+            {
+                initialOptions[0],
+                new("drop", UseRegex: false, IgnoreCase: false, InvertMatch: true)
+            };
+            StagedSearchProgressUpdate invertUpdate = BuildChangedSearch(
+                initialReaders,
+                invertOptions);
+            try
+            {
+                AssertEqual("changed invert count", invertUpdate.MatchedLineCounts[1], 2L);
+                FilteredLogRecordSource invertReader = invertUpdate.Readers[1]
+                    ?? throw new InvalidOperationException("Changed invert reader missing.");
+                invertReader.ReadFromPercentage(0d, 10);
+                AssertSequence(
+                    "changed invert rows",
+                    invertReader.CurrentDisplayTexts,
+                    "prefix code-42",
+                    "prefix code-7");
+            }
+            finally
+            {
+                DisposeNullableReaders(invertUpdate.Readers);
+            }
+        }
+        finally
+        {
+            DisposeReaders(initialReaders);
+        }
+    }
+
+    private static void RunChangedCascadedSearchAllocationBound()
+    {
+        const int lineCount = 2000;
+        var text = new StringBuilder();
+        for (int i = 0; i < lineCount; i++)
+        {
+            text.Append("match value-");
+            text.Append(i.ToString("D4"));
+            text.Append("\r\n");
+        }
+
+        LogContentSource content = LogContentSource.FromMemory(
+            "changed-search-allocation.log",
+            Encoding.UTF8.GetBytes(text.ToString()));
+        SearchOptions[] initialOptions =
+        {
+            new("match", UseRegex: false, IgnoreCase: false),
+            new("not-present", UseRegex: false, IgnoreCase: false)
+        };
+        FilteredLogRecordSource[] initialReaders = LogSearchBuilder.BuildStagedFilteredReaders(
+            content,
+            Encoding.UTF8,
+            dataOffset: 0,
+            initialOptions);
+        try
+        {
+            SearchOptions[] changedOptions =
+            {
+                initialOptions[0],
+                new("value-", UseRegex: false, IgnoreCase: false)
+            };
+            GC.Collect();
+            long allocationStart = GC.GetAllocatedBytesForCurrentThread();
+            StagedSearchProgressUpdate finalUpdate = BuildChangedSearch(
+                initialReaders,
+                changedOptions);
+            long allocatedBytes = GC.GetAllocatedBytesForCurrentThread() - allocationStart;
+            try
+            {
+                AssertEqual("changed allocation result count", finalUpdate.MatchedLineCounts[1], (long)lineCount);
+                AssertEqual(
+                    "changed allocation remains below 64 MiB (actual " + allocatedBytes + ")",
+                    allocatedBytes < 64L * 1024 * 1024,
+                    true);
+            }
+            finally
+            {
+                DisposeNullableReaders(finalUpdate.Readers);
+            }
+
+            SearchOptions[] nextOptions =
+            {
+                initialOptions[0],
+                new("value-1999", UseRegex: false, IgnoreCase: false)
+            };
+            StagedSearchProgressUpdate nextUpdate = BuildChangedSearch(
+                initialReaders,
+                nextOptions);
+            try
+            {
+                AssertEqual("successive changed search count", nextUpdate.MatchedLineCounts[1], 1L);
+            }
+            finally
+            {
+                DisposeNullableReaders(nextUpdate.Readers);
+            }
+
+            using var cancellation = new CancellationTokenSource();
+            cancellation.Cancel();
+            AssertThrows<OperationCanceledException>(
+                "changed search cancellation",
+                () => LogSearchBuilder.BuildChangedStagedFilteredReadersIncremental(
+                    initialReaders,
+                    changedStageIndex: 1,
+                    changedOptions,
+                    new[] { 10, 10 },
+                    update => DisposeNullableReaders(update.Readers),
+                    cancellation.Token));
+        }
+        finally
+        {
+            DisposeReaders(initialReaders);
+        }
+    }
+
+    private static void RunChangedCascadedSearchSkipsMissingFileWhenSourceIsEmpty(string tempRoot)
+    {
+        string path = WriteLog(tempRoot, "changed-empty-missing.log", "alpha\r\n");
+        SearchOptions[] initialOptions =
+        {
+            new("not-present", UseRegex: false, IgnoreCase: false),
+            new("anything", UseRegex: false, IgnoreCase: false)
+        };
+        FilteredLogRecordSource[] initialReaders = LogSearchBuilder.BuildStagedFilteredReaders(
+            path,
+            Encoding.UTF8,
+            dataOffset: 0,
+            initialOptions);
+        try
+        {
+            AssertEqual("changed empty source initial count", initialReaders[0].MatchedLineCount, 0L);
+            File.Delete(path);
+
+            SearchOptions[] changedOptions =
+            {
+                initialOptions[0],
+                new("changed", UseRegex: false, IgnoreCase: false)
+            };
+            StagedSearchProgressUpdate finalUpdate = BuildChangedSearch(initialReaders, changedOptions);
+            try
+            {
+                AssertEqual("changed empty source completes", finalUpdate.IsFinal, true);
+                AssertEqual("changed empty source progress", finalUpdate.ProgressPercentage, 100d);
+                AssertEqual("changed empty source first count", finalUpdate.MatchedLineCounts[0], 0L);
+                AssertEqual("changed empty source second count", finalUpdate.MatchedLineCounts[1], 0L);
+                FilteredLogRecordSource changedReader = finalUpdate.Readers[1]
+                    ?? throw new InvalidOperationException("Changed empty source reader missing.");
+                AssertEqual("changed empty source reader count", changedReader.MatchedLineCount, 0L);
+            }
+            finally
+            {
+                DisposeNullableReaders(finalUpdate.Readers);
+            }
+        }
+        finally
+        {
+            DisposeReaders(initialReaders);
+        }
+    }
+
+    private static void RunChangedCascadedSearchCancellationPrecedesMissingFile(string tempRoot)
+    {
+        string path = WriteLog(
+            tempRoot,
+            "changed-cancelled-missing.log",
+            "match-0\r\nmatch-1\r\n");
+        SearchOptions[] options =
+        {
+            new("match", UseRegex: false, IgnoreCase: false),
+            new("changed", UseRegex: false, IgnoreCase: false)
+        };
+        FilteredLogRecordSource[] initialReaders = LogSearchBuilder.BuildStagedFilteredReaders(
+            path,
+            Encoding.UTF8,
+            dataOffset: 0,
+            options);
+        try
+        {
+            AssertEqual("changed cancellation source has results", initialReaders[0].MatchedLineCount, 2L);
+            File.Delete(path);
+            using var cancellation = new CancellationTokenSource();
+            cancellation.Cancel();
+            int progressUpdateCount = 0;
+
+            AssertThrows<OperationCanceledException>(
+                "changed cancellation precedes missing file",
+                () => LogSearchBuilder.BuildChangedStagedFilteredReadersIncremental(
+                    initialReaders,
+                    changedStageIndex: 1,
+                    options,
+                    new[] { 10, 10 },
+                    update =>
+                    {
+                        progressUpdateCount++;
+                        DisposeNullableReaders(update.Readers);
+                    },
+                    cancellation.Token));
+            AssertEqual("changed cancellation publishes no progress", progressUpdateCount, 0);
+        }
+        finally
+        {
+            DisposeReaders(initialReaders);
+        }
+    }
+
+    private static StagedSearchProgressUpdate BuildChangedSearch(
+        IReadOnlyList<FilteredLogRecordSource> initialReaders,
+        SearchOptions[] options)
+    {
+        StagedSearchProgressUpdate finalUpdate = default;
+        LogSearchBuilder.BuildChangedStagedFilteredReadersIncremental(
+            initialReaders,
+            changedStageIndex: 1,
+            options,
+            new[] { 10, 10 },
+            update =>
+            {
+                if (update.IsFinal)
+                {
+                    finalUpdate = update;
+                }
+                else
+                {
+                    DisposeNullableReaders(update.Readers);
+                }
+            },
+            CancellationToken.None);
+        return finalUpdate;
     }
 
     private static void RunCascadedInvertMatch(string tempRoot)
@@ -3086,6 +3418,9 @@ internal static class Program
         reader.MarkObservedZeroFileSize();
         AssertEqual("filtered observed zero preserve hidden rows", reader.CurrentDisplayTexts.Count, 0);
         AssertEqual("filtered observed zero preserve hidden cells", reader.CurrentCells.Count, 0);
+        File.Delete(path);
+        AssertEqual("filtered observed zero preserve enumeration", ReadAllRecords(reader).Count, 0);
+        File.WriteAllText(path, "line-0\r\nline-1\r\n", new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         reader.ClearObservedZeroFileSize();
 
         AssertSequence("filtered observed zero preserve restored rows", reader.CurrentDisplayTexts, "line-0", "line-1");
@@ -3537,6 +3872,54 @@ internal static class Program
         {
             DisposeReaders(readers);
         }
+    }
+
+    private static void RunFilteredWorkerCloneSharesDescriptors(string tempRoot)
+    {
+        string path = WriteFile(
+            tempRoot,
+            "filtered-worker-clone.log",
+            "match first\r\nmatch second\r\nother\r\n");
+        FilteredLogRecordSource original = LogSearchBuilder.BuildFilteredReader(
+            path,
+            Encoding.UTF8,
+            dataOffset: 0,
+            new SearchOptions("match", UseRegex: false, IgnoreCase: false));
+        original.ReadFromPercentage(0d, 2);
+        FilteredLogRecordSource clone = original.CloneForWorker();
+        try
+        {
+            AssertEqual(
+                "worker clone shares descriptor snapshot",
+                original.DescriptorSnapshot.Equals(clone.DescriptorSnapshot),
+                true);
+            original.Dispose();
+            clone.ReadFromPercentage(0d, 2);
+            AssertSequence(
+                "worker clone survives original disposal",
+                clone.CurrentDisplayTexts,
+                "match first",
+                "match second");
+        }
+        finally
+        {
+            clone.Dispose();
+            original.Dispose();
+        }
+
+        using FilteredLogRecordSource secondOriginal = LogSearchBuilder.BuildFilteredReader(
+            path,
+            Encoding.UTF8,
+            dataOffset: 0,
+            new SearchOptions("match", UseRegex: false, IgnoreCase: false));
+        FilteredLogRecordSource secondClone = secondOriginal.CloneForWorker();
+        secondClone.Dispose();
+        secondOriginal.ReadFromPercentage(0d, 2);
+        AssertSequence(
+            "original survives worker clone disposal",
+            secondOriginal.CurrentDisplayTexts,
+            "match first",
+            "match second");
     }
 
     private static void RunParserFilterPreservesRegexCaptures(string tempRoot)
@@ -4049,6 +4432,50 @@ internal static class Program
                 }
             }
         }
+    }
+
+    private static void RunFileContentSourceAllowsExternalChanges(string tempRoot)
+    {
+        string directory = Path.Combine(tempRoot, "shared-file-source");
+        Directory.CreateDirectory(directory);
+        string path = Path.Combine(directory, "active.log");
+        string replacementPath = Path.Combine(directory, "replacement.tmp");
+        string renamedPath = Path.Combine(directory, "renamed.log");
+        File.WriteAllText(path, "original\n", new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+
+        LogContentSource content = LogContentSource.FromFile(path);
+        using Stream originalStream = content.OpenRead();
+
+        File.WriteAllText(path, "overwritten\n", new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        AssertEqual("file source allows overwrite", File.ReadAllText(path), "overwritten\n");
+
+        File.WriteAllText(replacementPath, "replacement\n", new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        File.Replace(replacementPath, path, destinationBackupFileName: null);
+        using (var replacementReader = new StreamReader(content.OpenRead(), Encoding.UTF8))
+        {
+            AssertEqual("file source reopens atomic replacement", replacementReader.ReadToEnd(), "replacement\n");
+        }
+
+        File.Move(path, renamedPath);
+        AssertEqual("file source allows rename", File.Exists(renamedPath), true);
+
+        File.WriteAllText(path, "recreated\n", new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        using (var recreatedReader = new StreamReader(content.OpenRead(), Encoding.UTF8))
+        {
+            AssertEqual("file source reopens recreated path", recreatedReader.ReadToEnd(), "recreated\n");
+        }
+
+        File.Delete(renamedPath);
+        AssertEqual("file source allows deleting renamed open file", File.Exists(renamedPath), false);
+
+        using Stream recreatedStream = content.OpenRead();
+        File.Delete(path);
+        AssertEqual("file source allows delete", File.Exists(path), false);
+
+        originalStream.Position = 0;
+        _ = originalStream.ReadByte();
+        recreatedStream.Position = 0;
+        AssertEqual("open stream remains readable after delete", recreatedStream.ReadByte() >= 0, true);
     }
 
     private static byte[] CreateUtf8BomContent(string text)

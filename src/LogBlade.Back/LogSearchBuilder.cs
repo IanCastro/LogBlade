@@ -508,7 +508,7 @@ public static class LogSearchBuilder
         long dataOffset = sourceReader.DataOffset;
         long fileSize = sourceReader.ConfirmedFileSize;
         long totalLineCount = sourceReader.TotalLineCount;
-        FilteredLineDescriptor[] sourceDescriptors = sourceReader.CopyDescriptors();
+        ReadOnlyMemory<FilteredLineDescriptor> sourceDescriptors = sourceReader.DescriptorSnapshot;
         List<FilteredLineDescriptor>[] descriptors = CreateDescriptorLists(effectiveOptions.Length);
         int changedManualIndex = changedStageIndex - parserFilterCount;
         SearchOptions[] changedManualOptions = new SearchOptions[options.Count - changedManualIndex];
@@ -519,6 +519,12 @@ public static class LogSearchBuilder
 
         SearchMatcherCascade matcher = SearchMatcherCascade.Create(changedManualOptions);
         DisplayParserRule? parserRule = DisplayParserEvaluator.CloneRule(displayParserRule);
+        DisplayParserRecordSequence recordSequence = new(parserRule);
+        DisplayParserFilterPipelineSequence? filterSequence = parserFilterCount > 0
+            ? new DisplayParserFilterPipelineSequence(parserRule!)
+            : null;
+        FilteredCaptureGroups?[] captureGroupsByStage =
+            new FilteredCaptureGroups?[effectiveOptions.Length - changedStageIndex];
         long[] previousMatchedCounts = CopyExistingMatchedLineCounts(previousReaders, changedStageIndex, effectiveOptions.Length);
         long lastPublishedTick = Environment.TickCount64;
         int[] lastPublishedDescriptorCounts = CreateFilledArray(effectiveOptions.Length, -1);
@@ -528,12 +534,24 @@ public static class LogSearchBuilder
         FilteredLineDescriptor? cachedDescriptor = null;
         string cachedRecordText = string.Empty;
 
+        if (sourceReader.MatchedLineCount == 0)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            PublishSnapshot(isFinal: true, isPaused: false);
+            return;
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        using Stream sourceStream = LogFileUtilities.OpenSourceStream(contentSource);
+        byte[] scanBuffer = new byte[SearchRealLineScanner.RequiredBufferBytes];
+
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            foreach (FilteredLineDescriptor sourceDescriptor in sourceDescriptors)
+            for (int sourceIndex = 0; sourceIndex < sourceDescriptors.Length; sourceIndex++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                FilteredLineDescriptor sourceDescriptor = sourceDescriptors.Span[sourceIndex];
                 processedDescriptorCount++;
                 processedOffset = sourceDescriptor.EndOffset;
                 string recordText;
@@ -545,15 +563,28 @@ public static class LogSearchBuilder
                 }
                 else
                 {
-                    recordText = DisplayParserRecordEvaluator.ReadRecordText(
-                        contentSource,
-                        encoding,
-                        kind,
-                        sourceDescriptor.StartOffset,
-                        sourceDescriptor.EndOffset,
-                        sourceDescriptor.LineNumber,
-                        parserRule,
-                        sourceDescriptor.ParserOutputLevel);
+                    recordText = sourceDescriptor.ParserOutputLevel >= 0 && filterSequence is not null
+                        ? DisplayParserRecordEvaluator.ReadPipelineRecordText(
+                            sourceStream,
+                            encoding,
+                            kind,
+                            sourceDescriptor.StartOffset,
+                            sourceDescriptor.EndOffset,
+                            sourceDescriptor.LineNumber,
+                            filterSequence,
+                            sourceDescriptor.ParserOutputLevel,
+                            scanBuffer,
+                            cancellationToken)
+                        : DisplayParserRecordEvaluator.ReadRecordText(
+                            sourceStream,
+                            encoding,
+                            kind,
+                            sourceDescriptor.StartOffset,
+                            sourceDescriptor.EndOffset,
+                            sourceDescriptor.LineNumber,
+                            recordSequence,
+                            scanBuffer,
+                            cancellationToken);
                     cachedDescriptor = sourceDescriptor;
                     cachedRecordText = recordText;
                 }
@@ -566,7 +597,8 @@ public static class LogSearchBuilder
                     changedStageIndex,
                     sourceDescriptor,
                     lineText,
-                    matcher);
+                    matcher,
+                    captureGroupsByStage);
 
                 long now = Environment.TickCount64;
                 if (now - lastPublishedTick >= ProgressPublishIntervalMs)
@@ -1282,15 +1314,14 @@ public static class LogSearchBuilder
         int changedStageIndex,
         FilteredLineDescriptor sourceDescriptor,
         string lineText,
-        SearchMatcherCascade matcher)
+        SearchMatcherCascade matcher,
+        FilteredCaptureGroups?[] captureGroupsByStage)
     {
         if (changedStageIndex < 0 || changedStageIndex >= descriptors.Length)
         {
             return;
         }
 
-        int remainingStageCount = descriptors.Length - changedStageIndex;
-        FilteredCaptureGroups?[] captureGroupsByStage = new FilteredCaptureGroups?[remainingStageCount];
         int includedStages = matcher.MatchStages(
             lineText,
             captureGroupsByStage,

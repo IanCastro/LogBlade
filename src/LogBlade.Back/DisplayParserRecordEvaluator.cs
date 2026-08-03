@@ -403,8 +403,10 @@ internal static class DisplayParserRecordEvaluator
         long endOffset,
         long lineNumber,
         DisplayParserRecordSequence sequence,
-        byte[] scanBuffer)
+        byte[] scanBuffer,
+        CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         FilteredLineUtilities.ValidateLineRange(stream, encoding, startOffset, endOffset);
         foreach (DisplayParserRecord record in sequence.Enumerate(
             SearchRealLineScanner.Enumerate(
@@ -414,9 +416,11 @@ internal static class DisplayParserRecordEvaluator
                 startOffset,
                 endOffset,
                 scanBuffer,
-                CancellationToken.None,
-                Math.Max(1, lineNumber))))
+                cancellationToken,
+                Math.Max(1, lineNumber)),
+            cancellationToken))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (record.StartOffset == startOffset && record.EndOffset == endOffset)
             {
                 return record.Text;
@@ -440,8 +444,10 @@ internal static class DisplayParserRecordEvaluator
         long lineNumber,
         DisplayParserFilterPipelineSequence sequence,
         int parserOutputLevel,
-        byte[] scanBuffer)
+        byte[] scanBuffer,
+        CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         FilteredLineUtilities.ValidateLineRange(stream, encoding, startOffset, endOffset);
         foreach (DisplayParserPipelineRecord record in sequence.Enumerate(
             SearchRealLineScanner.Enumerate(
@@ -451,9 +457,11 @@ internal static class DisplayParserRecordEvaluator
                 startOffset,
                 endOffset,
                 scanBuffer,
-                CancellationToken.None,
-                Math.Max(1, lineNumber))))
+                cancellationToken,
+                Math.Max(1, lineNumber)),
+            cancellationToken))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             DisplayParserRecord source = record.SourceRecord;
             if (source.StartOffset != startOffset)
             {
