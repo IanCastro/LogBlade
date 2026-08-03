@@ -485,6 +485,9 @@ internal sealed class ViewerWindow
                 case NativeMethods.WM_LBUTTONUP:
                     self.OnLButtonUp();
                     return IntPtr.Zero;
+                case NativeMethods.WM_DROPFILES:
+                    self.OnFilesDropped(wParam);
+                    return IntPtr.Zero;
                 case NativeMethods.WM_APP_BEGIN_OPEN:
                     self.BeginBackgroundOpen();
                     return IntPtr.Zero;
@@ -515,6 +518,7 @@ internal sealed class ViewerWindow
                     return NativeMethods.DefWindowProcW(hwnd, msg, wParam, lParam);
                 case NativeMethods.WM_DESTROY:
                     self._closing = true;
+                    NativeMethods.DragAcceptFiles(hwnd, false);
                     self.SaveWindowState();
                     self.DisposeResources();
                     NativeMethods.PostQuitMessage(0);
@@ -592,6 +596,7 @@ internal sealed class ViewerWindow
         CreateSearchLevel(hInstance);
 
         UpdateLayout();
+        NativeMethods.DragAcceptFiles(_hwnd, true);
     }
 
     private void CreateParserControls(IntPtr hInstance)
@@ -1633,14 +1638,113 @@ internal sealed class ViewerWindow
             return;
         }
 
+        string? error = TryOpenFileInCurrentWindow(selectedPath);
+        if (error is not null)
+        {
+            NativeMethods.MessageBoxW(
+                _hwnd,
+                "Failed to open file: " + error,
+                Program.AppTitle,
+                NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
+        }
+    }
+
+    private string? TryOpenFileInCurrentWindow(string path)
+    {
         try
         {
-            LoadContentSource(LogContentSource.FromFile(selectedPath));
+            LoadContentSource(LogContentSource.FromFile(path));
+            return null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
-            NativeMethods.MessageBoxW(_hwnd, "Failed to open file: " + ex.Message, Program.AppTitle, NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
+            return ex.Message;
         }
+    }
+
+    private void OnFilesDropped(IntPtr dropHandle)
+    {
+        List<string> paths;
+        try
+        {
+            paths = ReadDroppedFilePaths(dropHandle);
+        }
+        finally
+        {
+            NativeMethods.DragFinish(dropHandle);
+        }
+
+        IReadOnlyList<DroppedFileOpenFailure> failures = DroppedFileOpening.Open(
+            paths,
+            TryOpenFileInCurrentWindow,
+            OpenFileInNewWindow);
+        if (failures.Count == 0)
+        {
+            return;
+        }
+
+        var message = new StringBuilder("Some dropped files could not be opened:");
+        for (int i = 0; i < failures.Count; i++)
+        {
+            DroppedFileOpenFailure failure = failures[i];
+            message.AppendLine();
+            message.AppendLine();
+            message.Append(string.IsNullOrEmpty(failure.Path) ? "(empty path)" : failure.Path);
+            message.AppendLine();
+            message.Append("  ");
+            message.Append(failure.Message);
+        }
+
+        NativeMethods.MessageBoxW(
+            _hwnd,
+            message.ToString(),
+            Program.AppTitle,
+            NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
+    }
+
+    private static List<string> ReadDroppedFilePaths(IntPtr dropHandle)
+    {
+        uint count = NativeMethods.DragQueryFileW(dropHandle, uint.MaxValue, null, 0);
+        var paths = new List<string>(checked((int)count));
+        for (uint i = 0; i < count; i++)
+        {
+            uint length = NativeMethods.DragQueryFileW(dropHandle, i, null, 0);
+            var buffer = new StringBuilder(checked((int)length + 1));
+            if (NativeMethods.DragQueryFileW(dropHandle, i, buffer, length + 1) > 0)
+            {
+                paths.Add(buffer.ToString());
+            }
+        }
+
+        return paths;
+    }
+
+    private static string? OpenFileInNewWindow(string path)
+    {
+        string? executable = Environment.ProcessPath;
+        if (string.IsNullOrEmpty(executable))
+        {
+            return "Current executable path is not available.";
+        }
+
+        FileWindowLaunchResult result = FileWindowLauncher.Launch(executable, path);
+        if (result.Success)
+        {
+            AppLog.Instance.Info(
+                "file.drop.open_window",
+                "opened",
+                new LogField("path", path),
+                new LogField("pid", result.ProcessId.ToString()));
+            return null;
+        }
+
+        AppLog.Instance.Error(
+            "file.drop.open_window.failed",
+            "failed",
+            new LogField("path", path),
+            new LogField("type", result.ErrorType ?? "unknown"),
+            new LogField("message", result.ErrorMessage ?? "unknown error"));
+        return result.ErrorMessage ?? "Could not start a new LogBlade window.";
     }
 
     private bool TryShowOpenFileDialog(out string? selectedPath)

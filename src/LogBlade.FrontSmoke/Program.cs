@@ -20,6 +20,7 @@ internal static class Program
             Run("pasted text serialization", RunPastedTextSerialization);
             Run("pasted text launch failure", RunPastedTextLaunchFailure);
             Run("pasted text transfer state", RunPastedTextTransferState);
+            Run("dropped file opening", () => RunDroppedFileOpening(tempRoot));
             Run("combined parser", () => RunCombinedParserProjection(tempRoot));
             Run("search projection", () => RunSearchProjection(tempRoot));
             Run("record navigation", () => RunRecordNavigation(tempRoot));
@@ -1714,6 +1715,113 @@ internal static class Program
             AssertEqual("paste after close is complete", afterState.IsCompleted, true);
             AssertEqual("paste after close does not terminate", terminated, false);
         }
+    }
+
+    private static void RunDroppedFileOpening(string tempRoot)
+    {
+        string dropRoot = Path.Combine(tempRoot, "dropped files ç");
+        string directoryPath = Path.Combine(dropRoot, "directory");
+        string firstPath = Path.Combine(dropRoot, "first file.log");
+        string secondPath = Path.Combine(dropRoot, "segundo 終わり.log");
+        string thirdPath = Path.Combine(dropRoot, "third.log");
+        string missingPath = Path.Combine(dropRoot, "missing.log");
+        Directory.CreateDirectory(directoryPath);
+        File.WriteAllText(firstPath, "first");
+        File.WriteAllText(secondPath, "second");
+        File.WriteAllText(thirdPath, "third");
+
+        var actions = new List<string>();
+        IReadOnlyList<DroppedFileOpenFailure> noFileFailures = DroppedFileOpening.Open(
+            Array.Empty<string>(),
+            path =>
+            {
+                actions.Add("current:" + path);
+                return null;
+            },
+            path =>
+            {
+                actions.Add("new:" + path);
+                return null;
+            });
+        AssertEqual("empty drop has no actions", actions.Count, 0);
+        AssertEqual("empty drop has no failures", noFileFailures.Count, 0);
+
+        IReadOnlyList<DroppedFileOpenFailure> singleFileFailures = DroppedFileOpening.Open(
+            new[] { firstPath },
+            path =>
+            {
+                actions.Add("current:" + path);
+                return null;
+            },
+            path =>
+            {
+                actions.Add("new:" + path);
+                return null;
+            });
+        AssertSequence("single drop action", actions, "current:" + firstPath);
+        AssertEqual("single drop has no failures", singleFileFailures.Count, 0);
+
+        actions.Clear();
+        IReadOnlyList<DroppedFileOpenFailure> multipleFileFailures = DroppedFileOpening.Open(
+            new[] { missingPath, directoryPath, firstPath, secondPath, thirdPath },
+            path =>
+            {
+                actions.Add("current:" + path);
+                return null;
+            },
+            path =>
+            {
+                actions.Add("new:" + path);
+                return null;
+            });
+        AssertSequence(
+            "multiple drop actions",
+            actions,
+            "current:" + firstPath,
+            "new:" + secondPath,
+            "new:" + thirdPath);
+        AssertEqual("multiple drop failure count", multipleFileFailures.Count, 2);
+        AssertEqual("missing drop path", multipleFileFailures[0].Path, missingPath);
+        AssertEqual("missing drop target", multipleFileFailures[0].Target, null);
+        AssertEqual("missing drop error", multipleFileFailures[0].Message, "File not found.");
+        AssertEqual("directory drop path", multipleFileFailures[1].Path, directoryPath);
+        AssertEqual("directory drop target", multipleFileFailures[1].Target, null);
+        AssertEqual("directory drop error", multipleFileFailures[1].Message, "Directories are not supported.");
+
+        actions.Clear();
+        IReadOnlyList<DroppedFileOpenFailure> actionFailures = DroppedFileOpening.Open(
+            new[] { firstPath, secondPath, thirdPath },
+            path =>
+            {
+                actions.Add("current:" + path);
+                return "current failure";
+            },
+            path =>
+            {
+                actions.Add("new:" + path);
+                return path == secondPath ? "new failure" : null;
+            });
+        AssertSequence(
+            "failed drop continues",
+            actions,
+            "current:" + firstPath,
+            "new:" + secondPath,
+            "new:" + thirdPath);
+        AssertEqual("drop action failure count", actionFailures.Count, 2);
+        AssertEqual("current drop failure target", actionFailures[0].Target, DroppedFileOpenTarget.CurrentWindow);
+        AssertEqual("new drop failure target", actionFailures[1].Target, DroppedFileOpenTarget.NewWindow);
+
+        var startInfo = FileWindowLauncher.CreateStartInfo("C:\\Program Files\\LogBlade\\LogBlade.exe", secondPath);
+        AssertEqual("drop launch executable", startInfo.FileName, "C:\\Program Files\\LogBlade\\LogBlade.exe");
+        AssertEqual("drop launch shell execution", startInfo.UseShellExecute, false);
+        AssertEqual("drop launch argument count", startInfo.ArgumentList.Count, 1);
+        AssertEqual("drop launch preserves path", startInfo.ArgumentList[0], secondPath);
+
+        string missingExecutable = Path.Combine(dropRoot, "missing-logblade.exe");
+        FileWindowLaunchResult launchFailure = FileWindowLauncher.Launch(missingExecutable, firstPath);
+        AssertEqual("drop missing executable fails", launchFailure.Success, false);
+        AssertEqual("drop missing executable has no process", launchFailure.ProcessId, 0);
+        AssertEqual("drop missing executable has error", string.IsNullOrEmpty(launchFailure.ErrorMessage), false);
     }
 
     private static void RunSearchProjection(string tempRoot)
