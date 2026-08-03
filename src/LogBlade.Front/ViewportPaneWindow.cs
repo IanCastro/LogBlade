@@ -67,7 +67,6 @@ internal sealed class ViewportPaneWindow : IDisposable
     private const int GridCellPaddingPx = 4;
     private const int GridDividerThicknessPx = 1;
     private const int MaximumHighlightStyleCacheEntries = 2048;
-    private const int InactiveSelectionColor = 0x00FAF0E8;
     private const int WindowStyle =
         NativeMethods.WS_CHILD |
         NativeMethods.WS_VISIBLE |
@@ -75,7 +74,6 @@ internal sealed class ViewportPaneWindow : IDisposable
         NativeMethods.WS_BORDER |
         NativeMethods.WS_VSCROLL |
         NativeMethods.WS_HSCROLL;
-    private static readonly int EmptyTrailingAreaColor = NativeMethods.RGB(200, 200, 200);
     private const string WindowClassName = "LogBladeViewportPaneWindow";
 
     private static readonly object s_registrationSync = new();
@@ -96,8 +94,6 @@ internal sealed class ViewportPaneWindow : IDisposable
     private readonly Func<ViewportPaneWindow, int, bool>? _onHostVerticalResizeBegin;
 
     private IntPtr _hwnd;
-    private IntPtr _inactiveSelectionBrush;
-    private IntPtr _emptyTrailingAreaBrush;
     private readonly Dictionary<int, IntPtr> _highlightBrushes = new();
     private readonly Dictionary<ViewportHighlightGroupKey, HighlightStyle?> _highlightStyleCache = new();
     private IReadOnlyList<CompiledHighlightRule> _highlightRules = Array.Empty<CompiledHighlightRule>();
@@ -207,8 +203,6 @@ internal sealed class ViewportPaneWindow : IDisposable
         _boldItalicFont = boldItalicFont != IntPtr.Zero ? boldItalicFont : font;
         _lineHeight = Math.Max(1, lineHeight);
         _charWidth = Math.Max(1, charWidth);
-        _inactiveSelectionBrush = NativeMethods.CreateSolidBrush(InactiveSelectionColor);
-        _emptyTrailingAreaBrush = NativeMethods.CreateSolidBrush(EmptyTrailingAreaColor);
         _onUsefulPaint = onUsefulPaint;
         _onStale = onStale;
         _onRowActivated = onRowActivated;
@@ -290,6 +284,8 @@ internal sealed class ViewportPaneWindow : IDisposable
 
             throw new InvalidOperationException("CreateWindowExW failed for viewport pane.");
         }
+
+        AppTheme.ApplyControl(_hwnd);
     }
 
     public void SetBounds(NativeMethods.RECT rect, bool visible)
@@ -543,18 +539,6 @@ internal sealed class ViewportPaneWindow : IDisposable
         _reader?.Dispose();
         _reader = null;
         _pendingViewportRequest = null;
-        if (_inactiveSelectionBrush != IntPtr.Zero)
-        {
-            NativeMethods.DeleteObject(_inactiveSelectionBrush);
-            _inactiveSelectionBrush = IntPtr.Zero;
-        }
-
-        if (_emptyTrailingAreaBrush != IntPtr.Zero)
-        {
-            NativeMethods.DeleteObject(_emptyTrailingAreaBrush);
-            _emptyTrailingAreaBrush = IntPtr.Zero;
-        }
-
         ClearHighlightBrushes();
         _highlightStyleCache.Clear();
     }
@@ -575,7 +559,7 @@ internal sealed class ViewportPaneWindow : IDisposable
                 lpfnWndProc = s_wndProc,
                 hInstance = hInstance,
                 hCursor = NativeMethods.LoadCursorW(IntPtr.Zero, NativeMethods.IDC_ARROW),
-                hbrBackground = NativeMethods.GetSysColorBrush(NativeMethods.COLOR_WINDOW),
+                hbrBackground = AppTheme.BackgroundBrush,
                 lpszClassName = WindowClassName
             };
 
@@ -3122,10 +3106,7 @@ internal sealed class ViewportPaneWindow : IDisposable
     private bool IsSelectionKeySelected(ViewportRowSelectionKey key) =>
         IsSelectionKeySelected(_selectionSelectAllRows, _selectionRanges, _selectionExcludedRows, key);
 
-    private IntPtr GetInactiveSelectionBrush() =>
-        _inactiveSelectionBrush != IntPtr.Zero
-            ? _inactiveSelectionBrush
-            : NativeMethods.GetSysColorBrush(NativeMethods.COLOR_3DFACE);
+    private static IntPtr GetInactiveSelectionBrush() => AppTheme.InactiveSelectionBrush;
 
     private HighlightStyle? TryGetGridRowHighlight(IReadOnlyList<string> rows, int dataRowIndex)
     {
@@ -3242,7 +3223,7 @@ internal sealed class ViewportPaneWindow : IDisposable
         brush = NativeMethods.CreateSolidBrush(color);
         if (brush == IntPtr.Zero)
         {
-            return NativeMethods.GetSysColorBrush(NativeMethods.COLOR_WINDOW);
+            return AppTheme.BackgroundBrush;
         }
 
         _highlightBrushes.Add(color, brush);
@@ -5211,8 +5192,8 @@ internal sealed class ViewportPaneWindow : IDisposable
         try
         {
             NativeMethods.SetBkMode(hdc, NativeMethods.TRANSPARENT);
-            NativeMethods.SetTextColor(hdc, NativeMethods.RGB(0, 0, 0));
-            NativeMethods.FillRect(hdc, ref clientRect, NativeMethods.GetSysColorBrush(NativeMethods.COLOR_WINDOW));
+            NativeMethods.SetTextColor(hdc, AppTheme.TextColor);
+            NativeMethods.FillRect(hdc, ref clientRect, AppTheme.BackgroundBrush);
             return PaintContent(hdc);
         }
         finally
@@ -5263,41 +5244,35 @@ internal sealed class ViewportPaneWindow : IDisposable
             HighlightStyle? highlight = !selected && TryGetHighlightStyle(rowIndex, displayRow, out HighlightStyle matchedStyle)
                 ? matchedStyle
                 : null;
+            NativeMethods.RECT rowRect = new()
+            {
+                left = 0,
+                top = y,
+                right = clientRect.right,
+                bottom = Math.Min(y + _lineHeight, clientRect.bottom)
+            };
             if (selected)
             {
-                NativeMethods.RECT rowRect = new()
-                {
-                    left = 0,
-                    top = y,
-                    right = clientRect.right,
-                    bottom = y + _lineHeight
-                };
                 if (_hasFocus)
                 {
-                    NativeMethods.FillRect(hdc, ref rowRect, NativeMethods.GetSysColorBrush(NativeMethods.COLOR_HIGHLIGHT));
-                    NativeMethods.SetTextColor(hdc, NativeMethods.GetSysColor(NativeMethods.COLOR_HIGHLIGHTTEXT));
+                    NativeMethods.FillRect(hdc, ref rowRect, AppTheme.SelectionBrush);
+                    NativeMethods.SetTextColor(hdc, AppTheme.SelectionTextColor);
                 }
                 else
                 {
                     NativeMethods.FillRect(hdc, ref rowRect, GetInactiveSelectionBrush());
-                    NativeMethods.SetTextColor(hdc, NativeMethods.GetSysColor(NativeMethods.COLOR_WINDOWTEXT));
+                    NativeMethods.SetTextColor(hdc, AppTheme.TextColor);
                 }
             }
             else if (highlight is HighlightStyle style)
             {
-                NativeMethods.RECT rowRect = new()
-                {
-                    left = 0,
-                    top = y,
-                    right = clientRect.right,
-                    bottom = y + _lineHeight
-                };
                 NativeMethods.FillRect(hdc, ref rowRect, GetHighlightBrush(style.BackgroundColor));
                 NativeMethods.SetTextColor(hdc, style.ForegroundColor);
             }
             else
             {
-                NativeMethods.SetTextColor(hdc, NativeMethods.RGB(0, 0, 0));
+                NativeMethods.FillRect(hdc, ref rowRect, AppTheme.DataRowBrush);
+                NativeMethods.SetTextColor(hdc, AppTheme.TextColor);
             }
 
             string visibleText = SliceVisibleText(displayRow);
@@ -5402,10 +5377,7 @@ internal sealed class ViewportPaneWindow : IDisposable
             return;
         }
 
-        IntPtr brush = _emptyTrailingAreaBrush != IntPtr.Zero
-            ? _emptyTrailingAreaBrush
-            : NativeMethods.GetSysColorBrush(NativeMethods.COLOR_3DFACE);
-        NativeMethods.FillRect(hdc, ref rect, brush);
+        NativeMethods.FillRect(hdc, ref rect, AppTheme.TrailingAreaBrush);
     }
 
     private void PaintGridRow(IntPtr hdc, NativeMethods.RECT clientRect, IReadOnlyList<string> cells, IReadOnlyList<int> widths, int y, bool isHeader, bool isRowSelected, int dataRowIndex, HighlightStyle? highlight, ref List<NativeMethods.RECT>? textSelectionIndicatorRects)
@@ -5485,16 +5457,18 @@ internal sealed class ViewportPaneWindow : IDisposable
         }
 
         IntPtr backgroundBrush = isSelected
-            ? (_hasFocus ? NativeMethods.GetSysColorBrush(NativeMethods.COLOR_HIGHLIGHT) : GetInactiveSelectionBrush())
+            ? (_hasFocus ? AppTheme.SelectionBrush : GetInactiveSelectionBrush())
             : highlight is HighlightStyle style
                 ? GetHighlightBrush(style.BackgroundColor)
-                : NativeMethods.GetSysColorBrush(isHeader ? NativeMethods.COLOR_3DFACE : NativeMethods.COLOR_WINDOW);
+                : isHeader
+                    ? AppTheme.HeaderBrush
+                    : AppTheme.DataRowBrush;
         NativeMethods.FillRect(hdc, ref visibleRect, backgroundBrush);
         int textColor = isSelected && _hasFocus
-            ? NativeMethods.GetSysColor(NativeMethods.COLOR_HIGHLIGHTTEXT)
+            ? AppTheme.SelectionTextColor
             : !isSelected && highlight is HighlightStyle highlightedStyle
                 ? highlightedStyle.ForegroundColor
-                : NativeMethods.GetSysColor(NativeMethods.COLOR_WINDOWTEXT);
+                : AppTheme.TextColor;
         NativeMethods.SetTextColor(hdc, textColor);
 
         NativeMethods.RECT textRect = cellRect;
@@ -5535,7 +5509,7 @@ internal sealed class ViewportPaneWindow : IDisposable
             }
         }
 
-        NativeMethods.FrameRect(hdc, ref visibleRect, NativeMethods.GetSysColorBrush(NativeMethods.COLOR_3DLIGHT));
+        NativeMethods.FrameRect(hdc, ref visibleRect, AppTheme.GridLineBrush);
         PaintGridDividers(hdc, visibleRect);
     }
 
@@ -5545,14 +5519,14 @@ internal sealed class ViewportPaneWindow : IDisposable
         {
             NativeMethods.RECT rightDivider = visibleRect;
             rightDivider.left = Math.Max(rightDivider.left, rightDivider.right - GridDividerThicknessPx);
-            NativeMethods.FillRect(hdc, ref rightDivider, NativeMethods.GetSysColorBrush(NativeMethods.COLOR_3DLIGHT));
+            NativeMethods.FillRect(hdc, ref rightDivider, AppTheme.GridLineBrush);
         }
 
         if (visibleRect.bottom - visibleRect.top > 1)
         {
             NativeMethods.RECT bottomDivider = visibleRect;
             bottomDivider.top = Math.Max(bottomDivider.top, bottomDivider.bottom - 1);
-            NativeMethods.FillRect(hdc, ref bottomDivider, NativeMethods.GetSysColorBrush(NativeMethods.COLOR_3DLIGHT));
+            NativeMethods.FillRect(hdc, ref bottomDivider, AppTheme.GridLineBrush);
         }
     }
 
@@ -6107,12 +6081,12 @@ internal sealed class ViewportPaneWindow : IDisposable
         }
 
         IntPtr brush = _hasFocus
-            ? NativeMethods.GetSysColorBrush(NativeMethods.COLOR_HIGHLIGHT)
+            ? AppTheme.SelectionBrush
             : GetInactiveSelectionBrush();
         NativeMethods.FillRect(hdc, ref selectedRect, brush);
         NativeMethods.SetTextColor(
             hdc,
-            NativeMethods.GetSysColor(_hasFocus ? NativeMethods.COLOR_HIGHLIGHTTEXT : NativeMethods.COLOR_WINDOWTEXT));
+            _hasFocus ? AppTheme.SelectionTextColor : AppTheme.TextColor);
 
         string displayText = NormalizeDisplayText(text);
         string selectedText = displayText.Substring(paintStart, paintEnd - paintStart);
@@ -6137,8 +6111,8 @@ internal sealed class ViewportPaneWindow : IDisposable
             }
         }
 
-        NativeMethods.SetTextColor(hdc, NativeMethods.RGB(0, 0, 0));
-        NativeMethods.FrameRect(hdc, ref visibleRect, NativeMethods.GetSysColorBrush(NativeMethods.COLOR_3DLIGHT));
+        NativeMethods.SetTextColor(hdc, AppTheme.TextColor);
+        NativeMethods.FrameRect(hdc, ref visibleRect, AppTheme.GridLineBrush);
         PaintGridDividers(hdc, visibleRect);
     }
 
@@ -6220,12 +6194,12 @@ internal sealed class ViewportPaneWindow : IDisposable
         }
 
         IntPtr brush = _hasFocus
-            ? NativeMethods.GetSysColorBrush(NativeMethods.COLOR_HIGHLIGHT)
+            ? AppTheme.SelectionBrush
             : GetInactiveSelectionBrush();
         NativeMethods.FillRect(hdc, ref selectedRect, brush);
         NativeMethods.SetTextColor(
             hdc,
-            NativeMethods.GetSysColor(_hasFocus ? NativeMethods.COLOR_HIGHLIGHTTEXT : NativeMethods.COLOR_WINDOWTEXT));
+            _hasFocus ? AppTheme.SelectionTextColor : AppTheme.TextColor);
 
         string selectedText = row.Substring(paintStart, paintEnd - paintStart);
         if (selectedText.Length > 0)
@@ -6233,7 +6207,7 @@ internal sealed class ViewportPaneWindow : IDisposable
             NativeMethods.TextOutW(hdc, (paintStart - visibleStart) * _charWidth, y, selectedText, selectedText.Length);
         }
 
-        NativeMethods.SetTextColor(hdc, NativeMethods.RGB(0, 0, 0));
+        NativeMethods.SetTextColor(hdc, AppTheme.TextColor);
     }
 
     private static void AddTextSelectionIndicatorRect(ref List<NativeMethods.RECT>? rects, NativeMethods.RECT bounds)
@@ -6268,8 +6242,8 @@ internal sealed class ViewportPaneWindow : IDisposable
         }
 
         IntPtr brush = _hasFocus
-            ? NativeMethods.GetSysColorBrush(NativeMethods.COLOR_HIGHLIGHT)
-            : NativeMethods.GetSysColorBrush(NativeMethods.COLOR_BTNSHADOW);
+            ? AppTheme.AccentBrush
+            : AppTheme.BorderBrush;
         for (int i = 0; i < rects.Count; i++)
         {
             NativeMethods.RECT rect = rects[i];

@@ -51,6 +51,7 @@ internal static class NativeMethods
     public const int SIZE_MINIMIZED = 1;
     public const int SIZE_MAXIMIZED = 2;
     public const int SM_CYHSCROLL = 3;
+    public const int SM_CXVSCROLL = 2;
     public const int SM_CYBORDER = 6;
     public const int SM_CXDRAG = 68;
     public const int SM_CYDRAG = 69;
@@ -69,11 +70,16 @@ internal static class NativeMethods
     public const int GWLP_USERDATA = -21;
     public const int WM_CREATE = 0x0001;
     public const int WM_DESTROY = 0x0002;
+    public const int WM_ENABLE = 0x000A;
+    public const int WM_SHOWWINDOW = 0x0018;
     public const int WM_ACTIVATEAPP = 0x001C;
     public const int WM_CLOSE = 0x0010;
     public const int WM_COMMAND = 0x0111;
     public const int WM_SYSCOMMAND = 0x0112;
     public const int WM_DRAWITEM = 0x002B;
+    public const int WM_CTLCOLOREDIT = 0x0133;
+    public const int WM_CTLCOLORLISTBOX = 0x0134;
+    public const int WM_CTLCOLORBTN = 0x0135;
     public const int WM_CTLCOLORSTATIC = 0x0138;
     public const int WM_SIZE = 0x0005;
     public const int WM_GETMINMAXINFO = 0x0024;
@@ -81,17 +87,24 @@ internal static class NativeMethods
     public const int WM_SETFOCUS = 0x0007;
     public const int WM_KILLFOCUS = 0x0008;
     public const int WM_SETFONT = 0x0030;
+    public const int WM_GETFONT = 0x0031;
     public const int WM_SETICON = 0x0080;
     public const int WM_KEYDOWN = 0x0100;
+    public const int WM_KEYUP = 0x0101;
+    public const int WM_CHANGEUISTATE = 0x0127;
+    public const int WM_UPDATEUISTATE = 0x0128;
+    public const int WM_QUERYUISTATE = 0x0129;
     public const int WM_TIMER = 0x0113;
     public const int WM_HSCROLL = 0x0114;
     public const int WM_VSCROLL = 0x0115;
     public const int WM_SETCURSOR = 0x0020;
     public const int WM_MOUSEMOVE = 0x0200;
+    public const int WM_MOUSELEAVE = 0x02A3;
     public const int WM_LBUTTONDOWN = 0x0201;
     public const int WM_LBUTTONUP = 0x0202;
     public const int WM_LBUTTONDBLCLK = 0x0203;
     public const int WM_MOUSEWHEEL = 0x020A;
+    public const int WM_PRINTCLIENT = 0x0318;
     public const int WM_ERASEBKGND = 0x0014;
     public const int WM_NCCREATE = 0x0081;
     public const int WM_NCDESTROY = 0x0082;
@@ -100,6 +113,8 @@ internal static class NativeMethods
     public const int SC_MINIMIZE = 0xF020;
     public const int BM_GETCHECK = 0x00F0;
     public const int BM_SETCHECK = 0x00F1;
+    public const int BM_GETSTATE = 0x00F2;
+    public const int BM_SETSTATE = 0x00F3;
     public const int CBN_SELCHANGE = 1;
     public const int CBN_DROPDOWN = 7;
     public const int CB_ADDSTRING = 0x0143;
@@ -114,11 +129,14 @@ internal static class NativeMethods
     public const int LB_SETITEMHEIGHT = 0x01A0;
     public const int LB_ERR = -1;
     public const int EM_SETSEL = 0x00B1;
+    public const int EM_SETBKGNDCOLOR = WM_USER + 67;
     public const int EM_SETCHARFORMAT = WM_USER + 68;
     public const int EM_FINDTEXTEXW = WM_USER + 124;
     public const int SCF_SELECTION = 0x0001;
+    public const int SCF_ALL = 0x0004;
     public const int FR_DOWN = 0x00000001;
     public const uint CFM_BOLD = 0x00000001;
+    public const uint CFM_COLOR = 0x40000000;
     public const uint CFM_SIZE = 0x80000000;
     public const uint CFE_BOLD = 0x00000001;
     public const int WM_APP = 0x8000;
@@ -151,13 +169,7 @@ internal static class NativeMethods
     public const int SIF_POS = 0x0004;
     public const int SIF_TRACKPOS = 0x0010;
     public const int TRANSPARENT = 1;
-    public const int COLOR_WINDOW = 5;
-    public const int COLOR_WINDOWTEXT = 8;
-    public const int COLOR_HIGHLIGHT = 13;
-    public const int COLOR_HIGHLIGHTTEXT = 14;
-    public const int COLOR_3DFACE = 15;
-    public const int COLOR_BTNSHADOW = 16;
-    public const int COLOR_3DLIGHT = 22;
+    public const int OPAQUE = 2;
     public const int DEFAULT_CHARSET = 1;
     public const int OUT_DEFAULT_PRECIS = 0;
     public const int OUT_OUTLINE_PRECIS = 8;
@@ -168,6 +180,7 @@ internal static class NativeMethods
     public const int FW_BOLD = 700;
     public const int SYSTEM_FIXED_FONT = 16;
     public const int DT_LEFT = 0x0000;
+    public const int DT_CENTER = 0x0001;
     public const int DT_RIGHT = 0x0002;
     public const int DT_VCENTER = 0x0004;
     public const int DT_SINGLELINE = 0x0020;
@@ -177,7 +190,9 @@ internal static class NativeMethods
     public const int MB_OK = 0x00000000;
     public const int MB_YESNO = 0x00000004;
     public const int MB_ICONERROR = 0x00000010;
+    public const int MB_ICONWARNING = 0x00000030;
     public const int MB_ICONQUESTION = 0x00000020;
+    public const int MB_ICONINFORMATION = 0x00000040;
     public const int IDYES = 6;
     public const int EN_CHANGE = 0x0300;
     public const int LBN_SELCHANGE = 1;
@@ -185,6 +200,11 @@ internal static class NativeMethods
     public const int BN_CLICKED = 0;
     public const int BST_UNCHECKED = 0;
     public const int BST_CHECKED = 1;
+    public const int BST_PUSHED = 0x0004;
+    public const int BS_TYPEMASK = 0x0000000F;
+    public const int BS_RADIOBUTTON = 0x00000004;
+    public const int PS_SOLID = 0;
+    public const uint TME_LEAVE = 0x00000002;
     public const int TTS_ALWAYSTIP = 0x01;
     public const int TTS_NOPREFIX = 0x02;
     public const uint TTF_IDISHWND = 0x0001;
@@ -192,10 +212,15 @@ internal static class NativeMethods
     public const uint TTM_ADDTOOLW = WM_USER + 50;
     public const uint TTM_DELTOOLW = WM_USER + 51;
     public const uint TTM_UPDATETIPTEXTW = WM_USER + 57;
+    public const uint TTM_SETTIPBKCOLOR = WM_USER + 19;
+    public const uint TTM_SETTIPTEXTCOLOR = WM_USER + 20;
     public const uint ICC_WIN95_CLASSES = 0x000000FF;
     public const string TOOLTIPS_CLASS = "tooltips_class32";
     public const int ODS_SELECTED = 0x0001;
     public const int ODS_FOCUS = 0x0010;
+    public const int ODS_COMBOBOXEDIT = 0x1000;
+    public const int UIS_CLEAR = 2;
+    public const int UISF_HIDEFOCUS = 0x0001;
     public const int VK_LEFT = 0x25;
     public const int VK_UP = 0x26;
     public const int VK_RIGHT = 0x27;
@@ -235,6 +260,9 @@ internal static class NativeMethods
     public static readonly IntPtr IDC_SIZEWE = new(32644);
     public static readonly IntPtr HWND_TOP = IntPtr.Zero;
     public const int DEFAULT_GUI_FONT = 17;
+    public const int GWL_STYLE = -16;
+    public const int DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1 = 19;
+    public const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
     public static readonly IntPtr IDI_APPLICATION = new(32512);
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -254,6 +282,15 @@ internal static class NativeMethods
         [MarshalAs(UnmanagedType.LPWStr)]
         public string? lpszClassName;
         public IntPtr hIconSm;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct TRACKMOUSEEVENT
+    {
+        public uint cbSize;
+        public uint dwFlags;
+        public IntPtr hwndTrack;
+        public uint dwHoverTime;
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -313,6 +350,18 @@ internal static class NativeMethods
         public int top;
         public int right;
         public int bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct COMBOBOXINFO
+    {
+        public int cbSize;
+        public RECT rcItem;
+        public RECT rcButton;
+        public int stateButton;
+        public IntPtr hwndCombo;
+        public IntPtr hwndItem;
+        public IntPtr hwndList;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -617,12 +666,6 @@ internal static class NativeMethods
     public static extern bool ScreenToClient(IntPtr hWnd, ref POINT lpPoint);
 
     [DllImport("user32.dll")]
-    public static extern IntPtr GetSysColorBrush(int nIndex);
-
-    [DllImport("user32.dll")]
-    public static extern int GetSysColor(int nIndex);
-
-    [DllImport("user32.dll")]
     public static extern IntPtr GetDC(IntPtr hWnd);
 
     [DllImport("user32.dll")]
@@ -630,6 +673,10 @@ internal static class NativeMethods
 
     [DllImport("user32.dll")]
     public static extern bool GetClientRect(IntPtr hWnd, out RECT lpRect);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetComboBoxInfo(IntPtr hwndCombo, ref COMBOBOXINFO pcbi);
 
     [DllImport("user32.dll")]
     public static extern IntPtr MonitorFromRect(ref RECT lprc, uint dwFlags);
@@ -667,6 +714,25 @@ internal static class NativeMethods
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool TrackMouseEvent(ref TRACKMOUSEEVENT lpEventTrack);
+
+    [DllImport("gdi32.dll")]
+    public static extern IntPtr CreatePen(int fnPenStyle, int nWidth, int crColor);
+
+    [DllImport("gdi32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool MoveToEx(IntPtr hdc, int x, int y, out POINT lppt);
+
+    [DllImport("gdi32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool LineTo(IntPtr hdc, int x, int y);
+
+    [DllImport("gdi32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool Ellipse(IntPtr hdc, int left, int top, int right, int bottom);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool DrawFocusRect(IntPtr hDC, ref RECT lprc);
 
     [DllImport("gdi32.dll")]
@@ -674,6 +740,9 @@ internal static class NativeMethods
 
     [DllImport("gdi32.dll")]
     public static extern int SetTextColor(IntPtr hdc, int color);
+
+    [DllImport("gdi32.dll")]
+    public static extern int SetBkColor(IntPtr hdc, int color);
 
     [DllImport("gdi32.dll")]
     public static extern int SaveDC(IntPtr hdc);
@@ -783,6 +852,45 @@ internal static class NativeMethods
     public static extern bool EnableWindow(IntPtr hWnd, bool bEnable);
 
     [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool IsWindowEnabled(IntPtr hWnd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern int GetClassNameW(IntPtr hWnd, char[] lpClassName, int nMaxCount);
+
+    public delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
+
+    public delegate IntPtr SubclassProc(
+        IntPtr hwnd,
+        uint message,
+        IntPtr wParam,
+        IntPtr lParam,
+        nuint subclassId,
+        nuint referenceData);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+    [DllImport("comctl32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool SetWindowSubclass(
+        IntPtr hwnd,
+        SubclassProc subclassProc,
+        nuint subclassId,
+        nuint referenceData);
+
+    [DllImport("comctl32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool RemoveWindowSubclass(
+        IntPtr hwnd,
+        SubclassProc subclassProc,
+        nuint subclassId);
+
+    [DllImport("comctl32.dll")]
+    public static extern IntPtr DefSubclassProc(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
     public static extern IntPtr SetActiveWindow(IntPtr hWnd);
 
     [DllImport("user32.dll")]
@@ -796,6 +904,22 @@ internal static class NativeMethods
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     public static extern IntPtr LoadLibraryW(string lpLibFileName);
+
+    [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
+    public static extern int SetWindowTheme(IntPtr hwnd, string? pszSubAppName, string? pszSubIdList);
+
+    [DllImport("uxtheme.dll", EntryPoint = "#104")]
+    public static extern void RefreshImmersiveColorPolicyState();
+
+    [DllImport("uxtheme.dll", EntryPoint = "#133")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool AllowDarkModeForWindow(IntPtr hwnd, [MarshalAs(UnmanagedType.Bool)] bool allow);
+
+    [DllImport("uxtheme.dll", EntryPoint = "#135")]
+    public static extern int SetPreferredAppMode(int appMode);
+
+    [DllImport("dwmapi.dll")]
+    public static extern int DwmSetWindowAttribute(IntPtr hwnd, int dwAttribute, ref int pvAttribute, int cbAttribute);
 
     [DllImport("user32.dll")]
     public static extern void PostQuitMessage(int nExitCode);

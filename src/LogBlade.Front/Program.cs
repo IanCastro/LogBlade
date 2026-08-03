@@ -21,6 +21,10 @@ internal static class Program
         try
         {
             ApplicationSettings settings = ApplicationSettingsStore.LoadOrCreate(out string? settingsError);
+            ThemeSettingsStore.EnsureBuiltInThemeFiles(out string? builtInThemeError);
+            string themeName = settings.Theme ?? ThemeSettingsStore.DefaultThemeName;
+            ThemePalette palette = ThemeSettingsStore.LoadOrCreate(themeName, out string? themeError);
+            AppTheme.Initialize(palette);
             RegexRuntimeConfiguration.Apply(settings.RegexNonBacktrackingMaxAutomataSize);
             if (settingsError is not null)
             {
@@ -30,6 +34,43 @@ internal static class Program
                     new LogField("path", ApplicationSettingsStore.StorePath),
                     new LogField("message", settingsError));
             }
+
+            string? themeWarning = null;
+            if (builtInThemeError is not null)
+            {
+                AppLog.Instance.Error(
+                    "startup.builtin_theme_error",
+                    "could_not_create_builtin_themes",
+                    new LogField("message", builtInThemeError));
+                themeWarning = "Could not create one or more built-in theme files:" +
+                    Environment.NewLine + builtInThemeError;
+            }
+
+            if (themeError is not null)
+            {
+                AppLog.Instance.Error(
+                    "startup.theme_error",
+                    "using_default_theme",
+                    new LogField("theme", themeName),
+                    new LogField("message", themeError));
+                string loadWarning = "Could not load theme '" + themeName + "': " + themeError +
+                    Environment.NewLine + Environment.NewLine +
+                    "The built-in dark theme will be used.";
+                themeWarning = themeWarning is null
+                    ? loadWarning
+                    : themeWarning + Environment.NewLine + Environment.NewLine + loadWarning;
+            }
+
+            if (themeWarning is not null)
+            {
+                ShowStartupWarning(themeWarning);
+            }
+
+            AppLog.Instance.Info(
+                "startup.theme_config",
+                "configured",
+                new LogField("theme", themeName),
+                new LogField("nativeMode", palette.NativeMode.ToString()));
 
             AppLog.Instance.Info(
                 "startup.regex_config",
@@ -43,7 +84,7 @@ internal static class Program
                 : string.Equals(args[0], PastedStdinArgument, StringComparison.Ordinal)
                     ? ReadPastedContent()
                     : LogContentSource.FromFile(args[0]);
-            var viewer = new ViewerWindow(contentSource);
+            var viewer = new ViewerWindow(contentSource, themeName);
             viewer.Run();
             return 0;
         }
@@ -59,6 +100,7 @@ internal static class Program
         }
         finally
         {
+            AppTheme.Dispose();
             AppLog.Instance.Flush();
         }
     }
@@ -92,5 +134,11 @@ internal static class Program
     {
         Console.Error.WriteLine(message);
         NativeMethods.MessageBoxW(IntPtr.Zero, message, AppTitle, NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
+    }
+
+    private static void ShowStartupWarning(string message)
+    {
+        Console.Error.WriteLine(message);
+        NativeMethods.MessageBoxW(IntPtr.Zero, message, AppTitle, NativeMethods.MB_OK | NativeMethods.MB_ICONWARNING);
     }
 }

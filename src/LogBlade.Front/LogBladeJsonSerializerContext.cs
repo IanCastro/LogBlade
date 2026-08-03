@@ -8,6 +8,7 @@ using System.Text.Json.Serialization;
 [JsonSerializable(typeof(DisplayParserRulesExportPackage))]
 [JsonSerializable(typeof(HighlightRulesExportPackage))]
 [JsonSerializable(typeof(ApplicationSettings))]
+[JsonSerializable(typeof(ThemeSettings))]
 [JsonSerializable(typeof(WindowStateSettings))]
 internal sealed partial class LogBladeJsonSerializerContext : JsonSerializerContext
 {

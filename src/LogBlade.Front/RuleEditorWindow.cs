@@ -155,7 +155,7 @@ internal sealed class RuleEditorWindow
             hInstance = hInstance,
             hIcon = AppIcon.Big,
             hCursor = NativeMethods.LoadCursorW(IntPtr.Zero, NativeMethods.IDC_ARROW),
-            hbrBackground = NativeMethods.GetSysColorBrush(NativeMethods.COLOR_WINDOW),
+            hbrBackground = AppTheme.BackgroundBrush,
             lpszClassName = className,
             hIconSm = AppIcon.Small
         };
@@ -218,8 +218,15 @@ internal sealed class RuleEditorWindow
             switch (msg)
             {
                 case NativeMethods.WM_CREATE:
+                    AppTheme.ApplyTopLevelWindow(hwnd);
                     self.OnCreate(hwnd);
+                    AppTheme.ApplyChildren(hwnd);
                     return IntPtr.Zero;
+                case NativeMethods.WM_CTLCOLOREDIT:
+                case NativeMethods.WM_CTLCOLORLISTBOX:
+                case NativeMethods.WM_CTLCOLORBTN:
+                case NativeMethods.WM_CTLCOLORSTATIC:
+                    return AppTheme.HandleControlColor(msg, wParam, lParam, AppTheme.SurfaceBrush);
                 case NativeMethods.WM_SIZE:
                     self.Layout();
                     return IntPtr.Zero;

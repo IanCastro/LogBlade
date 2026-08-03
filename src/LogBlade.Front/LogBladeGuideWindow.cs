@@ -86,7 +86,7 @@ internal sealed class LogBladeGuideWindow : IDisposable
             hInstance = NativeMethods.GetModuleHandleW(null),
             hIcon = AppIcon.Big,
             hCursor = NativeMethods.LoadCursorW(IntPtr.Zero, NativeMethods.IDC_ARROW),
-            hbrBackground = NativeMethods.GetSysColorBrush(NativeMethods.COLOR_3DFACE),
+            hbrBackground = AppTheme.SurfaceBrush,
             lpszClassName = WindowClassName,
             hIconSm = AppIcon.Small
         };
@@ -152,7 +152,9 @@ internal sealed class LogBladeGuideWindow : IDisposable
             switch (msg)
             {
                 case NativeMethods.WM_CREATE:
+                    AppTheme.ApplyTopLevelWindow(hwnd);
                     self.OnCreate(hwnd);
+                    AppTheme.ApplyChildren(hwnd);
                     return IntPtr.Zero;
                 case NativeMethods.WM_SIZE:
                     self.Layout();
@@ -163,6 +165,10 @@ internal sealed class LogBladeGuideWindow : IDisposable
                 case NativeMethods.WM_COMMAND:
                     self.OnCommand(lParam, NativeMethods.HighWord(wParam));
                     return IntPtr.Zero;
+                case NativeMethods.WM_CTLCOLOREDIT:
+                case NativeMethods.WM_CTLCOLORLISTBOX:
+                case NativeMethods.WM_CTLCOLORBTN:
+                    return AppTheme.HandleControlColor(msg, wParam, lParam, AppTheme.SurfaceBrush);
                 case NativeMethods.WM_CTLCOLORSTATIC:
                     return self.OnColorStatic(wParam, lParam);
                 case NativeMethods.WM_SYSCOMMAND:
@@ -249,6 +255,7 @@ internal sealed class LogBladeGuideWindow : IDisposable
         }
 
         NativeMethods.SendMessageW(_contentEdit, NativeMethods.WM_SETFONT, font, new IntPtr(1));
+        AppTheme.ApplyRichEditBackground(_contentEdit);
         NativeMethods.SendMessageW(_backButton, NativeMethods.WM_SETFONT, font, new IntPtr(1));
         NativeMethods.SendMessageW(_openFullGuideLink, NativeMethods.WM_SETFONT, _linkFont, new IntPtr(1));
         NativeMethods.SendMessageW(_closeButton, NativeMethods.WM_SETFONT, font, new IntPtr(1));
@@ -379,6 +386,7 @@ internal sealed class LogBladeGuideWindow : IDisposable
     {
         string text = MultilineEditText.Normalize(value);
         NativeMethods.SetWindowTextW(_contentEdit, text);
+        ApplyAllTextColor();
 
         int searchStart = 0;
         for (int i = 0; i < headings.Count; i++)
@@ -450,6 +458,36 @@ internal sealed class LogBladeGuideWindow : IDisposable
             dwMask = NativeMethods.CFM_BOLD | NativeMethods.CFM_SIZE,
             dwEffects = NativeMethods.CFE_BOLD,
             yHeight = heightTwips,
+            szFaceName = string.Empty
+        };
+        IntPtr formatPointer = Marshal.AllocHGlobal(Marshal.SizeOf<NativeMethods.CHARFORMATW>());
+        try
+        {
+            Marshal.StructureToPtr(format, formatPointer, fDeleteOld: false);
+            NativeMethods.SendMessageW(
+                _contentEdit,
+                NativeMethods.EM_SETCHARFORMAT,
+                new IntPtr(NativeMethods.SCF_SELECTION),
+                formatPointer);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(formatPointer);
+        }
+    }
+
+    private void ApplyAllTextColor()
+    {
+        NativeMethods.SendMessageW(
+            _contentEdit,
+            NativeMethods.EM_SETSEL,
+            IntPtr.Zero,
+            new IntPtr(-1));
+        NativeMethods.CHARFORMATW format = new()
+        {
+            cbSize = (uint)Marshal.SizeOf<NativeMethods.CHARFORMATW>(),
+            dwMask = NativeMethods.CFM_COLOR,
+            crTextColor = AppTheme.TextColor,
             szFaceName = string.Empty
         };
         IntPtr formatPointer = Marshal.AllocHGlobal(Marshal.SizeOf<NativeMethods.CHARFORMATW>());
@@ -583,21 +621,21 @@ internal sealed class LogBladeGuideWindow : IDisposable
         NativeMethods.SetBkMode(hdc, NativeMethods.TRANSPARENT);
         if (_featureLinks.Contains(control) || control == _openFullGuideLink)
         {
-            int color = NativeMethods.GetFocus() == control
-                ? NativeMethods.RGB(0, 45, 100)
-                : NativeMethods.RGB(0, 82, 155);
+            int color = AppTheme.IsKeyboardFocusVisible(control)
+                ? AppTheme.LinkFocusColor
+                : AppTheme.LinkColor;
             NativeMethods.SetTextColor(hdc, color);
-            return NativeMethods.GetSysColorBrush(NativeMethods.COLOR_3DFACE);
+            return AppTheme.SurfaceBrush;
         }
 
         if (_featureDescriptions.Contains(control))
         {
-            NativeMethods.SetTextColor(hdc, NativeMethods.RGB(96, 96, 96));
-            return NativeMethods.GetSysColorBrush(NativeMethods.COLOR_3DFACE);
+            NativeMethods.SetTextColor(hdc, AppTheme.SecondaryTextColor);
+            return AppTheme.SurfaceBrush;
         }
 
-        NativeMethods.SetTextColor(hdc, NativeMethods.GetSysColor(NativeMethods.COLOR_WINDOWTEXT));
-        return NativeMethods.GetSysColorBrush(NativeMethods.COLOR_3DFACE);
+        NativeMethods.SetTextColor(hdc, AppTheme.TextColor);
+        return AppTheme.SurfaceBrush;
     }
 
     private void FocusNext(IntPtr current, bool reverse)
@@ -616,6 +654,7 @@ internal sealed class LogBladeGuideWindow : IDisposable
         int nextIndex = currentIndex < 0
             ? 0
             : (currentIndex + (reverse ? -1 : 1) + controls.Count) % controls.Count;
+        AppTheme.ShowKeyboardFocusCues(_hwnd);
         NativeMethods.SetFocus(controls[nextIndex]);
     }
 

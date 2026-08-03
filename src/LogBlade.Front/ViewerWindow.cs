@@ -47,6 +47,15 @@ internal readonly record struct FooterStatusRects(
     NativeMethods.RECT ProgressRect,
     NativeMethods.RECT FileSizeRect);
 
+internal readonly record struct ToolbarLayout(
+    NativeMethods.RECT OpenButtonRect,
+    NativeMethods.RECT PasteButtonRect,
+    NativeMethods.RECT ParserComboRect,
+    NativeMethods.RECT HighlightingButtonRect,
+    NativeMethods.RECT DarkModeToggleRect,
+    NativeMethods.RECT RegexReferenceButtonRect,
+    NativeMethods.RECT GuideButtonRect);
+
 internal sealed class ViewerWindow
 {
     private enum LayoutRedrawMode
@@ -61,6 +70,7 @@ internal sealed class ViewerWindow
     private const int PasteButtonWidth = 64;
     private const int ParserComboWidth = 360;
     private const int HighlightingButtonWidth = 110;
+    private const int DarkModeToggleWidth = 96;
     private const int ReferenceButtonWidth = 36;
     private const int SearchInputRowHeight = 24;
     private const int SearchProgressRowHeight = 24;
@@ -87,6 +97,7 @@ internal sealed class ViewerWindow
 
     private LogContentSource _contentSource;
     private ContentFileSizeState _contentFileSize;
+    private string _configuredThemeName;
     private IntPtr _hwnd;
     private IntPtr _font;
     private IntPtr _boldFont;
@@ -96,6 +107,7 @@ internal sealed class ViewerWindow
     private IntPtr _pasteButton;
     private IntPtr _parserCombo;
     private IntPtr _highlightingButton;
+    private IntPtr _darkModeCheckbox;
     private IntPtr _regexReferenceButton;
     private IntPtr _guideButton;
     private IntPtr _regexReferenceTooltipText;
@@ -229,6 +241,7 @@ internal sealed class ViewerWindow
         NativeMethods.RECT PasteButtonRect,
         NativeMethods.RECT ParserComboRect,
         NativeMethods.RECT HighlightingButtonRect,
+        NativeMethods.RECT DarkModeToggleRect,
         NativeMethods.RECT RegexReferenceButtonRect,
         NativeMethods.RECT GuideButtonRect,
         NativeMethods.RECT ViewerRect,
@@ -237,13 +250,19 @@ internal sealed class ViewerWindow
         NativeMethods.RECT SearchProgressRect);
 
     public ViewerWindow(string path)
-        : this(LogContentSource.FromFile(path))
+        : this(LogContentSource.FromFile(path), ThemeSettingsStore.DefaultThemeName)
     {
     }
 
     public ViewerWindow(LogContentSource contentSource)
+        : this(contentSource, ThemeSettingsStore.DefaultThemeName)
+    {
+    }
+
+    internal ViewerWindow(LogContentSource contentSource, string configuredThemeName)
     {
         _contentSource = contentSource;
+        _configuredThemeName = configuredThemeName;
         _contentFileSize = contentSource.IsFile
             ? default
             : ContentFileSizeState.Known(contentSource.Length);
@@ -264,7 +283,7 @@ internal sealed class ViewerWindow
             hInstance = hInstance,
             hIcon = AppIcon.Big,
             hCursor = NativeMethods.LoadCursorW(IntPtr.Zero, NativeMethods.IDC_ARROW),
-            hbrBackground = NativeMethods.GetSysColorBrush(NativeMethods.COLOR_WINDOW),
+            hbrBackground = AppTheme.BackgroundBrush,
             lpszClassName = className,
             hIconSm = AppIcon.Small
         };
@@ -413,7 +432,9 @@ internal sealed class ViewerWindow
             switch (msg)
             {
                 case NativeMethods.WM_CREATE:
+                    AppTheme.ApplyTopLevelWindow(hwnd);
                     self.OnCreate(hwnd);
+                    AppTheme.ApplyChildren(hwnd);
                     return IntPtr.Zero;
                 case NativeMethods.WM_SIZE:
                     self.OnSize(wParam.ToInt32());
@@ -431,6 +452,11 @@ internal sealed class ViewerWindow
                     }
 
                     return NativeMethods.DefWindowProcW(hwnd, msg, wParam, lParam);
+                case NativeMethods.WM_CTLCOLOREDIT:
+                case NativeMethods.WM_CTLCOLORLISTBOX:
+                case NativeMethods.WM_CTLCOLORBTN:
+                case NativeMethods.WM_CTLCOLORSTATIC:
+                    return AppTheme.HandleControlColor(msg, wParam, lParam, AppTheme.SurfaceBrush);
                 case NativeMethods.WM_TIMER:
                     self.OnTimer((nuint)wParam);
                     return IntPtr.Zero;
@@ -649,6 +675,27 @@ internal sealed class ViewerWindow
 
         NativeMethods.SendMessageW(_highlightingButton, NativeMethods.WM_SETFONT, _font, new IntPtr(1));
 
+        _darkModeCheckbox = NativeMethods.CreateWindowExW(
+            0,
+            "BUTTON",
+            "Dark mode",
+            NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_TABSTOP | NativeMethods.BS_AUTOCHECKBOX,
+            0,
+            0,
+            1,
+            1,
+            _hwnd,
+            IntPtr.Zero,
+            hInstance,
+            IntPtr.Zero);
+        if (_darkModeCheckbox == IntPtr.Zero)
+        {
+            throw new InvalidOperationException("CreateWindowExW failed for dark-mode checkbox.");
+        }
+
+        NativeMethods.SendMessageW(_darkModeCheckbox, NativeMethods.WM_SETFONT, _font, new IntPtr(1));
+        SetButtonChecked(_darkModeCheckbox, IsDarkMode(_configuredThemeName));
+
         _regexReferenceButton = NativeMethods.CreateWindowExW(
             0,
             "BUTTON",
@@ -711,6 +758,7 @@ internal sealed class ViewerWindow
             IntPtr.Zero,
             hInstance,
             IntPtr.Zero);
+        AppTheme.ApplyTooltip(_tooltipWindow);
     }
 
     private IntPtr AddToolbarTooltip(IntPtr button, string text)
@@ -2079,6 +2127,7 @@ internal sealed class ViewerWindow
         level.ResultsPane.SetHighlightRules(_compiledHighlightRules);
         level.ResultsPane.SetStatus(string.Empty);
         _searchLevels.Add(level);
+        AppTheme.ApplyChildren(_hwnd);
         return level;
     }
 
@@ -3953,19 +4002,23 @@ internal sealed class ViewerWindow
 
         string text = GetParserComboItemText(itemIndex);
         bool selected = (item.itemState & NativeMethods.ODS_SELECTED) != 0;
+        bool showKeyboardFocus =
+            (item.itemState & NativeMethods.ODS_FOCUS) != 0 &&
+            (item.itemState & NativeMethods.ODS_COMBOBOXEDIT) != 0 &&
+            AppTheme.IsKeyboardFocusVisible(_parserCombo);
         bool configureItem = itemIndex == _parserRules.Count + 1;
         NativeMethods.RECT rect = item.rcItem;
         IntPtr backgroundBrush = selected
-            ? NativeMethods.GetSysColorBrush(NativeMethods.COLOR_HIGHLIGHT)
+            ? AppTheme.SelectionBrush
             : configureItem
-                ? NativeMethods.GetSysColorBrush(NativeMethods.COLOR_3DFACE)
-            : NativeMethods.GetSysColorBrush(NativeMethods.COLOR_WINDOW);
+                ? AppTheme.SurfaceBrush
+                : AppTheme.DataRowBrush;
         NativeMethods.FillRect(item.hDC, ref rect, backgroundBrush);
         if (configureItem && !selected)
         {
             NativeMethods.RECT separator = rect;
             separator.bottom = Math.Min(separator.bottom, separator.top + 1);
-            NativeMethods.FillRect(item.hDC, ref separator, NativeMethods.GetSysColorBrush(NativeMethods.COLOR_BTNSHADOW));
+            NativeMethods.FillRect(item.hDC, ref separator, AppTheme.BorderBrush);
         }
 
         int savedDc = NativeMethods.SaveDC(item.hDC);
@@ -3973,10 +4026,10 @@ internal sealed class ViewerWindow
         {
             NativeMethods.SetBkMode(item.hDC, NativeMethods.TRANSPARENT);
             int textColor = selected
-                ? NativeMethods.GetSysColor(NativeMethods.COLOR_HIGHLIGHTTEXT)
+                ? AppTheme.SelectionTextColor
                     : itemIndex == 0
-                        ? NativeMethods.RGB(150, 150, 150)
-                    : NativeMethods.GetSysColor(NativeMethods.COLOR_WINDOWTEXT);
+                        ? AppTheme.MutedTextColor
+                    : AppTheme.TextColor;
             NativeMethods.SetTextColor(item.hDC, textColor);
 
             IntPtr font = configureItem && _boldFont != IntPtr.Zero ? _boldFont : _font;
@@ -4009,6 +4062,19 @@ internal sealed class ViewerWindow
             NativeMethods.RestoreDC(item.hDC, savedDc);
         }
 
+        if (showKeyboardFocus)
+        {
+            NativeMethods.RECT focusRect = rect;
+            focusRect.left += 2;
+            focusRect.top += 2;
+            focusRect.right -= 2;
+            focusRect.bottom -= 2;
+            if (focusRect.right > focusRect.left && focusRect.bottom > focusRect.top)
+            {
+                NativeMethods.FrameRect(item.hDC, ref focusRect, AppTheme.FocusBrush);
+            }
+        }
+
         return true;
     }
 
@@ -4026,6 +4092,48 @@ internal sealed class ViewerWindow
         }
 
         return ConfigureParserText;
+    }
+
+    internal static bool IsDarkMode(string? configuredThemeName) =>
+        string.Equals(configuredThemeName, ThemeSettingsStore.DefaultThemeName, StringComparison.Ordinal);
+
+    internal static string GetBuiltInThemeName(bool darkMode) =>
+        darkMode
+            ? ThemeSettingsStore.DefaultThemeName
+            : ThemeSettingsStore.LightThemeName;
+
+    private void OnDarkModeChanged()
+    {
+        bool darkMode = IsButtonChecked(_darkModeCheckbox);
+        string themeName = GetBuiltInThemeName(darkMode);
+        if (!ApplicationSettingsStore.TrySetTheme(themeName, out string? error))
+        {
+            SetButtonChecked(_darkModeCheckbox, !darkMode);
+            AppLog.Instance.Error(
+                "settings.theme_save.failed",
+                "failed",
+                new LogField("theme", themeName),
+                new LogField("path", ApplicationSettingsStore.StorePath),
+                new LogField("message", error ?? "unknown error"));
+            NativeMethods.MessageBoxW(
+                _hwnd,
+                "Could not save theme: " + (error ?? "unknown error"),
+                Program.AppTitle,
+                NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
+            return;
+        }
+
+        AppLog.Instance.Info(
+            "settings.theme_save.succeeded",
+            "saved",
+            new LogField("theme", themeName),
+            new LogField("path", ApplicationSettingsStore.StorePath));
+        _configuredThemeName = themeName;
+        NativeMethods.MessageBoxW(
+            _hwnd,
+            "Theme saved. Restart LogBlade to apply it.",
+            Program.AppTitle,
+            NativeMethods.MB_OK | NativeMethods.MB_ICONINFORMATION);
     }
 
     private void OnCommand(IntPtr wParam, IntPtr lParam)
@@ -4052,12 +4160,19 @@ internal sealed class ViewerWindow
         if (lParam == _parserCombo && notification == NativeMethods.CBN_DROPDOWN && !_updatingParserCombo)
         {
             ReloadParserRulesForDropdown();
+            AppTheme.ApplyComboPopup(_parserCombo);
             return;
         }
 
         if (lParam == _highlightingButton && notification == NativeMethods.BN_CLICKED)
         {
             OpenHighlightRuleManager();
+            return;
+        }
+
+        if (lParam == _darkModeCheckbox && notification == NativeMethods.BN_CLICKED)
+        {
+            OnDarkModeChanged();
             return;
         }
 
@@ -5471,7 +5586,7 @@ internal sealed class ViewerWindow
         }
 
         NativeMethods.GetClientRect(_hwnd, out NativeMethods.RECT clientRect);
-        NativeMethods.FillRect(hdc, ref clientRect, NativeMethods.GetSysColorBrush(NativeMethods.COLOR_3DFACE));
+        NativeMethods.FillRect(hdc, ref clientRect, AppTheme.SurfaceBrush);
         PaintSearchProgress(hdc);
         NativeMethods.EndPaint(_hwnd, ref ps);
     }
@@ -6278,89 +6393,7 @@ internal sealed class ViewerWindow
             right = clientRect.right,
             bottom = topBarBottom
         };
-        int controlTop = topBarRect.top + TopBarPadding;
-        int controlBottom = Math.Min(topBarRect.bottom, controlTop + SearchInputRowHeight);
-        int controlsRight = Math.Max(topBarRect.left + TopBarPadding, topBarRect.right - TopBarPadding);
-        int controlCursor = topBarRect.left + TopBarPadding;
-        int openButtonWidth = Math.Min(OpenButtonWidth, Math.Max(0, controlsRight - controlCursor));
-        NativeMethods.RECT openButtonRect = new()
-        {
-            left = controlCursor,
-            top = controlTop,
-            right = controlCursor + openButtonWidth,
-            bottom = controlBottom
-        };
-        if (openButtonWidth > 0)
-        {
-            controlCursor = openButtonRect.right + SearchToggleGap;
-        }
-
-        int pasteButtonWidth = Math.Min(PasteButtonWidth, Math.Max(0, controlsRight - controlCursor));
-        NativeMethods.RECT pasteButtonRect = new()
-        {
-            left = controlCursor,
-            top = controlTop,
-            right = controlCursor + pasteButtonWidth,
-            bottom = controlBottom
-        };
-        if (pasteButtonWidth > 0)
-        {
-            controlCursor = pasteButtonRect.right + SearchToggleGap;
-        }
-
-        int parserComboLeft = controlCursor;
-        int availableControlsWidth = Math.Max(0, controlsRight - parserComboLeft);
-        int guideWidth = Math.Min(ReferenceButtonWidth, availableControlsWidth);
-        int remainingBeforeGuide = Math.Max(0, availableControlsWidth - guideWidth);
-        int guideGap = guideWidth > 0 && remainingBeforeGuide > 0
-            ? Math.Min(SearchToggleGap, remainingBeforeGuide)
-            : 0;
-        remainingBeforeGuide -= guideGap;
-        int regexReferenceWidth = Math.Min(ReferenceButtonWidth, remainingBeforeGuide);
-        int remainingBeforeRegexReference = Math.Max(0, remainingBeforeGuide - regexReferenceWidth);
-        int regexReferenceGap = regexReferenceWidth > 0 && remainingBeforeRegexReference > 0
-            ? Math.Min(SearchToggleGap, remainingBeforeRegexReference)
-            : 0;
-        remainingBeforeRegexReference -= regexReferenceGap;
-        int highlightingWidth = Math.Min(HighlightingButtonWidth, remainingBeforeRegexReference);
-        int remainingBeforeHighlighting = Math.Max(0, remainingBeforeRegexReference - highlightingWidth);
-        int highlightingGap = highlightingWidth > 0 && remainingBeforeHighlighting > 0
-            ? Math.Min(SearchToggleGap, remainingBeforeHighlighting)
-            : 0;
-        int parserComboWidth = Math.Min(
-            ParserComboWidth,
-            Math.Max(0, remainingBeforeHighlighting - highlightingGap));
-        NativeMethods.RECT parserComboRect = new()
-        {
-            left = parserComboLeft,
-            top = controlTop,
-            right = parserComboLeft + parserComboWidth,
-            bottom = controlTop + 220
-        };
-        NativeMethods.RECT highlightingButtonRect = new()
-        {
-            left = parserComboRect.right + highlightingGap,
-            top = controlTop,
-            right = Math.Min(controlsRight, parserComboRect.right + highlightingGap + highlightingWidth),
-            bottom = controlBottom
-        };
-        int guideLeft = Math.Max(parserComboLeft, controlsRight - guideWidth);
-        NativeMethods.RECT guideButtonRect = new()
-        {
-            left = guideLeft,
-            top = controlTop,
-            right = controlsRight,
-            bottom = controlBottom
-        };
-        int regexReferenceRight = Math.Max(parserComboLeft, guideButtonRect.left - guideGap);
-        int regexReferenceLeft = Math.Max(parserComboLeft, regexReferenceRight - regexReferenceWidth);
-        NativeMethods.RECT regexReferenceButtonRect = new()
-        {
-            left = regexReferenceLeft,
-            top = controlTop,
-            right = regexReferenceRight,
-            bottom = controlBottom
-        };
+        ToolbarLayout toolbarLayout = CalculateToolbarLayout(topBarRect);
         int viewerBottom = Math.Max(topBarBottom, clientRect.bottom - searchAreaHeight);
         int searchAreaTop = viewerBottom;
         int searchAreaBottom = Math.Min(clientRect.bottom, searchAreaTop + searchAreaHeight);
@@ -6500,16 +6533,126 @@ internal sealed class ViewerWindow
         _layout = new WindowLayout(
             clientRect,
             topBarRect,
-            openButtonRect,
-            pasteButtonRect,
-            parserComboRect,
-            highlightingButtonRect,
-            regexReferenceButtonRect,
-            guideButtonRect,
+            toolbarLayout.OpenButtonRect,
+            toolbarLayout.PasteButtonRect,
+            toolbarLayout.ParserComboRect,
+            toolbarLayout.HighlightingButtonRect,
+            toolbarLayout.DarkModeToggleRect,
+            toolbarLayout.RegexReferenceButtonRect,
+            toolbarLayout.GuideButtonRect,
             viewerRect,
             searchAreaRect,
             searchLevelLayouts,
             progressRect);
+    }
+
+    internal static ToolbarLayout CalculateToolbarLayout(NativeMethods.RECT topBarRect)
+    {
+        int controlTop = topBarRect.top + TopBarPadding;
+        int controlBottom = Math.Min(topBarRect.bottom, controlTop + SearchInputRowHeight);
+        int controlsRight = Math.Max(topBarRect.left + TopBarPadding, topBarRect.right - TopBarPadding);
+        int controlCursor = topBarRect.left + TopBarPadding;
+        int openButtonWidth = Math.Min(OpenButtonWidth, Math.Max(0, controlsRight - controlCursor));
+        NativeMethods.RECT openButtonRect = new()
+        {
+            left = controlCursor,
+            top = controlTop,
+            right = controlCursor + openButtonWidth,
+            bottom = controlBottom
+        };
+        if (openButtonWidth > 0)
+        {
+            controlCursor = openButtonRect.right + SearchToggleGap;
+        }
+
+        int pasteButtonWidth = Math.Min(PasteButtonWidth, Math.Max(0, controlsRight - controlCursor));
+        NativeMethods.RECT pasteButtonRect = new()
+        {
+            left = controlCursor,
+            top = controlTop,
+            right = controlCursor + pasteButtonWidth,
+            bottom = controlBottom
+        };
+        if (pasteButtonWidth > 0)
+        {
+            controlCursor = pasteButtonRect.right + SearchToggleGap;
+        }
+
+        int parserComboLeft = controlCursor;
+        int availableControlsWidth = Math.Max(0, controlsRight - parserComboLeft);
+        int guideWidth = Math.Min(ReferenceButtonWidth, availableControlsWidth);
+        int remainingBeforeGuide = Math.Max(0, availableControlsWidth - guideWidth);
+        int guideGap = guideWidth > 0 && remainingBeforeGuide > 0
+            ? Math.Min(SearchToggleGap, remainingBeforeGuide)
+            : 0;
+        remainingBeforeGuide -= guideGap;
+        int regexReferenceWidth = Math.Min(ReferenceButtonWidth, remainingBeforeGuide);
+        int remainingBeforeRegexReference = Math.Max(0, remainingBeforeGuide - regexReferenceWidth);
+        int regexReferenceGap = regexReferenceWidth > 0 && remainingBeforeRegexReference > 0
+            ? Math.Min(SearchToggleGap, remainingBeforeRegexReference)
+            : 0;
+        remainingBeforeRegexReference -= regexReferenceGap;
+        int highlightingWidth = Math.Min(HighlightingButtonWidth, remainingBeforeRegexReference);
+        int remainingBeforeHighlighting = Math.Max(0, remainingBeforeRegexReference - highlightingWidth);
+        int highlightingGap = highlightingWidth > 0 && remainingBeforeHighlighting > 0
+            ? Math.Min(SearchToggleGap, remainingBeforeHighlighting)
+            : 0;
+        int parserComboWidth = Math.Min(
+            ParserComboWidth,
+            Math.Max(0, remainingBeforeHighlighting - highlightingGap));
+        NativeMethods.RECT parserComboRect = new()
+        {
+            left = parserComboLeft,
+            top = controlTop,
+            right = parserComboLeft + parserComboWidth,
+            bottom = controlTop + 220
+        };
+        NativeMethods.RECT highlightingButtonRect = new()
+        {
+            left = parserComboRect.right + highlightingGap,
+            top = controlTop,
+            right = Math.Min(controlsRight, parserComboRect.right + highlightingGap + highlightingWidth),
+            bottom = controlBottom
+        };
+        int guideLeft = Math.Max(parserComboLeft, controlsRight - guideWidth);
+        NativeMethods.RECT guideButtonRect = new()
+        {
+            left = guideLeft,
+            top = controlTop,
+            right = controlsRight,
+            bottom = controlBottom
+        };
+        int regexReferenceRight = Math.Max(parserComboLeft, guideButtonRect.left - guideGap);
+        int regexReferenceLeft = Math.Max(parserComboLeft, regexReferenceRight - regexReferenceWidth);
+        NativeMethods.RECT regexReferenceButtonRect = new()
+        {
+            left = regexReferenceLeft,
+            top = controlTop,
+            right = regexReferenceRight,
+            bottom = controlBottom
+        };
+
+        int unusedWidth = Math.Max(
+            0,
+            regexReferenceButtonRect.left - highlightingButtonRect.right);
+        NativeMethods.RECT darkModeToggleRect = unusedWidth >= SearchToggleGap + DarkModeToggleWidth
+            ? new NativeMethods.RECT
+            {
+                left = highlightingButtonRect.right + SearchToggleGap,
+                top = controlTop,
+                right = highlightingButtonRect.right + SearchToggleGap + DarkModeToggleWidth,
+                bottom = controlBottom
+            }
+            : CreateZeroRect();
+
+        return new ToolbarLayout(
+            openButtonRect,
+            pasteButtonRect,
+            parserComboRect,
+            highlightingButtonRect,
+            darkModeToggleRect,
+            regexReferenceButtonRect,
+            guideButtonRect);
     }
 
     private void ApplyLayout(LayoutRedrawMode redrawMode)
@@ -6560,6 +6703,22 @@ internal sealed class ViewerWindow
                 GetRectHeight(_layout.HighlightingButtonRect),
                 false);
             NativeMethods.ShowWindow(_highlightingButton, GetRectWidth(_layout.HighlightingButtonRect) > 0 ? NativeMethods.SW_SHOW : NativeMethods.SW_HIDE);
+        }
+
+        if (_darkModeCheckbox != IntPtr.Zero)
+        {
+            NativeMethods.MoveWindow(
+                _darkModeCheckbox,
+                _layout.DarkModeToggleRect.left,
+                _layout.DarkModeToggleRect.top,
+                GetRectWidth(_layout.DarkModeToggleRect),
+                GetRectHeight(_layout.DarkModeToggleRect),
+                false);
+            NativeMethods.ShowWindow(
+                _darkModeCheckbox,
+                GetRectWidth(_layout.DarkModeToggleRect) > 0
+                    ? NativeMethods.SW_SHOW
+                    : NativeMethods.SW_HIDE);
         }
 
         if (_regexReferenceButton != IntPtr.Zero)
@@ -6715,6 +6874,12 @@ internal sealed class ViewerWindow
             _highlightingButton = IntPtr.Zero;
         }
 
+        if (_darkModeCheckbox != IntPtr.Zero)
+        {
+            NativeMethods.DestroyWindow(_darkModeCheckbox);
+            _darkModeCheckbox = IntPtr.Zero;
+        }
+
         if (_regexReferenceButton != IntPtr.Zero)
         {
             NativeMethods.DestroyWindow(_regexReferenceButton);
@@ -6788,6 +6953,7 @@ internal sealed class ViewerWindow
             return;
         }
 
+        NativeMethods.SetBkMode(hdc, NativeMethods.TRANSPARENT);
         int statusWidth = GetRectWidth(_layout.SearchProgressRect);
         int maximumFileSizeWidth = showSearchStatus ? statusWidth / 2 : statusWidth;
         string fileSizeText = showFileSize
@@ -6816,12 +6982,12 @@ internal sealed class ViewerWindow
                 {
                     NativeMethods.RECT progressFill = progressInnerRect;
                     progressFill.right = Math.Min(progressFill.right, progressFill.left + filledWidth);
-                    NativeMethods.FillRect(hdc, ref progressFill, NativeMethods.GetSysColorBrush(NativeMethods.COLOR_HIGHLIGHT));
+                    NativeMethods.FillRect(hdc, ref progressFill, AppTheme.ProgressBrush);
                 }
             }
 
             string progressText = string.IsNullOrEmpty(_searchErrorText) ? FormatSearchProgressText() : _searchErrorText;
-            NativeMethods.SetTextColor(hdc, NativeMethods.RGB(0, 0, 0));
+            NativeMethods.SetTextColor(hdc, AppTheme.TextColor);
             NativeMethods.DrawTextW(
                 hdc,
                 progressText,
@@ -6833,7 +6999,7 @@ internal sealed class ViewerWindow
         if (!IsZeroRect(statusRects.FileSizeRect))
         {
             NativeMethods.RECT fileSizeInnerRect = PaintFooterStatusFrame(hdc, statusRects.FileSizeRect);
-            NativeMethods.SetTextColor(hdc, NativeMethods.RGB(0, 0, 0));
+            NativeMethods.SetTextColor(hdc, AppTheme.TextColor);
             NativeMethods.DrawTextW(
                 hdc,
                 fileSizeText,
@@ -6885,13 +7051,13 @@ internal sealed class ViewerWindow
 
     private static NativeMethods.RECT PaintFooterStatusFrame(IntPtr hdc, NativeMethods.RECT frameRect)
     {
-        NativeMethods.FrameRect(hdc, ref frameRect, NativeMethods.GetSysColorBrush(NativeMethods.COLOR_BTNSHADOW));
+        NativeMethods.FrameRect(hdc, ref frameRect, AppTheme.BorderBrush);
         NativeMethods.RECT innerRect = frameRect;
         innerRect.left += 1;
         innerRect.top += 1;
         innerRect.right = Math.Max(innerRect.left, innerRect.right - 1);
         innerRect.bottom = Math.Max(innerRect.top, innerRect.bottom - 1);
-        NativeMethods.FillRect(hdc, ref innerRect, NativeMethods.GetSysColorBrush(NativeMethods.COLOR_WINDOW));
+        NativeMethods.FillRect(hdc, ref innerRect, AppTheme.ControlBrush);
         return innerRect;
     }
 

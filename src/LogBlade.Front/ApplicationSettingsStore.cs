@@ -6,6 +6,8 @@ using System.Text.Json;
 internal sealed class ApplicationSettings
 {
     public int RegexNonBacktrackingMaxAutomataSize { get; set; }
+
+    public string? Theme { get; set; }
 }
 
 internal static class ApplicationSettingsStore
@@ -16,6 +18,9 @@ internal static class ApplicationSettingsStore
 
     public static ApplicationSettings LoadOrCreate(out string? error)
         => LoadOrCreate(StorePath, out error);
+
+    public static bool TrySetTheme(string themeName, out string? error)
+        => TrySetTheme(StorePath, themeName, out error);
 
     internal static ApplicationSettings LoadOrCreate(string path, out string? error)
     {
@@ -42,6 +47,35 @@ internal static class ApplicationSettingsStore
         return LoadExisting(path, out error);
     }
 
+    internal static bool TrySetTheme(string path, string themeName, out string? error)
+    {
+        if (!string.Equals(themeName, ThemeSettingsStore.DefaultThemeName, StringComparison.Ordinal) &&
+            !string.Equals(themeName, ThemeSettingsStore.LightThemeName, StringComparison.Ordinal))
+        {
+            error = "Theme must be '" + ThemeSettingsStore.DefaultThemeName + "' or '" +
+                ThemeSettingsStore.LightThemeName + "'.";
+            return false;
+        }
+
+        ApplicationSettings settings = LoadOrCreate(path, out error);
+        if (error is not null)
+        {
+            return false;
+        }
+
+        settings.Theme = themeName;
+        try
+        {
+            Save(path, settings);
+            return true;
+        }
+        catch (Exception ex) when (IsRecoverableFileError(ex))
+        {
+            error = "Could not update application settings: " + ex.Message;
+            return false;
+        }
+    }
+
     private static ApplicationSettings LoadExisting(string path, out string? error)
     {
         try
@@ -54,6 +88,20 @@ internal static class ApplicationSettingsStore
             {
                 error = "RegexNonBacktrackingMaxAutomataSize must be a positive integer.";
                 return CreateDefault();
+            }
+
+            if (string.IsNullOrWhiteSpace(settings.Theme))
+            {
+                settings.Theme = ThemeSettingsStore.DefaultThemeName;
+                try
+                {
+                    Save(path, settings);
+                }
+                catch (Exception ex) when (IsRecoverableFileError(ex))
+                {
+                    error = "Could not update application settings: " + ex.Message;
+                    return settings;
+                }
             }
 
             error = null;
@@ -77,9 +125,34 @@ internal static class ApplicationSettingsStore
         stream.Write(bytes);
     }
 
+    private static void Save(string path, ApplicationSettings settings)
+    {
+        string json = JsonSerializer.Serialize(
+            settings,
+            LogBladeJsonSerializerContext.Default.ApplicationSettings);
+        byte[] bytes = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(json);
+        string temporaryPath = path + ".tmp-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            File.WriteAllBytes(temporaryPath, bytes);
+            File.Move(temporaryPath, path, overwrite: true);
+        }
+        finally
+        {
+            try
+            {
+                File.Delete(temporaryPath);
+            }
+            catch (Exception ex) when (IsRecoverableFileError(ex))
+            {
+            }
+        }
+    }
+
     private static ApplicationSettings CreateDefault() => new()
     {
-        RegexNonBacktrackingMaxAutomataSize = DefaultRegexNonBacktrackingMaxAutomataSize
+        RegexNonBacktrackingMaxAutomataSize = DefaultRegexNonBacktrackingMaxAutomataSize,
+        Theme = ThemeSettingsStore.DefaultThemeName
     };
 
     private static bool IsRecoverableFileError(Exception ex)

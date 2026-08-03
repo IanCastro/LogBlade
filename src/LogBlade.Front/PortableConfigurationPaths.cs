@@ -28,6 +28,37 @@ internal static class PortableConfigurationPaths
             ResolveConfigurationDirectory(applicationBaseDirectory),
             HighlightRulesFileName);
 
+    internal static string ResolveThemeSettingsPath(string applicationBaseDirectory, string themeName)
+    {
+        if (!IsValidThemeName(themeName))
+        {
+            throw new ArgumentException("Theme names may contain only letters, numbers, '_' and '-'.", nameof(themeName));
+        }
+
+        return Path.Combine(
+            ResolveConfigurationDirectory(applicationBaseDirectory),
+            themeName + ".lbt");
+    }
+
+    private static bool IsValidThemeName(string themeName)
+    {
+        if (string.IsNullOrEmpty(themeName))
+        {
+            return false;
+        }
+
+        foreach (char value in themeName)
+        {
+            bool valid = value is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '_' or '-';
+            if (!valid)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     private static string ResolveConfigurationDirectory(string applicationBaseDirectory) =>
         Path.Combine(Path.GetFullPath(applicationBaseDirectory), ".local");
 }

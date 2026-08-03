@@ -81,7 +81,7 @@ internal sealed class TextReferenceWindow : IDisposable
             hInstance = NativeMethods.GetModuleHandleW(null),
             hIcon = AppIcon.Big,
             hCursor = NativeMethods.LoadCursorW(IntPtr.Zero, NativeMethods.IDC_ARROW),
-            hbrBackground = NativeMethods.GetSysColorBrush(NativeMethods.COLOR_3DFACE),
+            hbrBackground = AppTheme.SurfaceBrush,
             lpszClassName = WindowClassName,
             hIconSm = AppIcon.Small
         };
@@ -147,8 +147,15 @@ internal sealed class TextReferenceWindow : IDisposable
             switch (msg)
             {
                 case NativeMethods.WM_CREATE:
+                    AppTheme.ApplyTopLevelWindow(hwnd);
                     self.OnCreate(hwnd);
+                    AppTheme.ApplyChildren(hwnd);
                     return IntPtr.Zero;
+                case NativeMethods.WM_CTLCOLOREDIT:
+                case NativeMethods.WM_CTLCOLORLISTBOX:
+                case NativeMethods.WM_CTLCOLORBTN:
+                case NativeMethods.WM_CTLCOLORSTATIC:
+                    return AppTheme.HandleControlColor(msg, wParam, lParam, AppTheme.SurfaceBrush);
                 case NativeMethods.WM_SIZE:
                     self.Layout();
                     return IntPtr.Zero;
@@ -318,6 +325,7 @@ internal sealed class TextReferenceWindow : IDisposable
             int key = wParam.ToInt32();
             if (key == NativeMethods.VK_TAB)
             {
+                AppTheme.ShowKeyboardFocusCues(NativeMethods.GetParent(hwnd));
                 NativeMethods.SetFocus(subclass.TabTarget);
                 return IntPtr.Zero;
             }

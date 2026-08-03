@@ -133,7 +133,7 @@ internal sealed class HighlightRuleManagerWindow
             hInstance = NativeMethods.GetModuleHandleW(null),
             hIcon = AppIcon.Big,
             hCursor = NativeMethods.LoadCursorW(IntPtr.Zero, NativeMethods.IDC_ARROW),
-            hbrBackground = NativeMethods.GetSysColorBrush(NativeMethods.COLOR_WINDOW),
+            hbrBackground = AppTheme.BackgroundBrush,
             lpszClassName = WindowClassName,
             hIconSm = AppIcon.Small
         };
@@ -190,8 +190,14 @@ internal sealed class HighlightRuleManagerWindow
             switch (message)
             {
                 case NativeMethods.WM_CREATE:
+                    AppTheme.ApplyTopLevelWindow(hwnd);
                     self.OnCreate(hwnd);
+                    AppTheme.ApplyChildren(hwnd);
                     return IntPtr.Zero;
+                case NativeMethods.WM_CTLCOLOREDIT:
+                case NativeMethods.WM_CTLCOLORLISTBOX:
+                case NativeMethods.WM_CTLCOLORBTN:
+                    return AppTheme.HandleControlColor(message, wParam, lParam, AppTheme.SurfaceBrush);
                 case NativeMethods.WM_SIZE:
                     self.Layout();
                     return IntPtr.Zero;
@@ -226,7 +232,7 @@ internal sealed class HighlightRuleManagerWindow
                         return self._foregroundSwatchBrush;
                     }
 
-                    break;
+                    return AppTheme.HandleControlColor(message, wParam, lParam, AppTheme.SurfaceBrush);
                 case NativeMethods.WM_DESTROY:
                     self._closed = true;
                     return IntPtr.Zero;
@@ -623,8 +629,8 @@ internal sealed class HighlightRuleManagerWindow
         }
 
         HighlightRule rule = _rules[(int)item.itemID];
-        int background = ParseColorOrDefault(rule.BackgroundColor, NativeMethods.GetSysColor(NativeMethods.COLOR_WINDOW));
-        int foreground = ParseColorOrDefault(rule.ForegroundColor, NativeMethods.GetSysColor(NativeMethods.COLOR_WINDOWTEXT));
+        int background = ParseColorOrDefault(rule.BackgroundColor, AppTheme.BackgroundColor);
+        int foreground = ParseColorOrDefault(rule.ForegroundColor, AppTheme.TextColor);
         NativeMethods.RECT rect = item.rcItem;
         NativeMethods.FillRect(item.hDC, ref rect, GetListBrush(background));
 
@@ -672,7 +678,7 @@ internal sealed class HighlightRuleManagerWindow
         brush = NativeMethods.CreateSolidBrush(color);
         if (brush == IntPtr.Zero)
         {
-            return NativeMethods.GetSysColorBrush(NativeMethods.COLOR_WINDOW);
+            return AppTheme.BackgroundBrush;
         }
 
         _listBrushes.Add(color, brush);

@@ -178,7 +178,7 @@ internal sealed class ExportOptionsWindow
             hInstance = NativeMethods.GetModuleHandleW(null),
             hIcon = AppIcon.Big,
             hCursor = NativeMethods.LoadCursorW(IntPtr.Zero, NativeMethods.IDC_ARROW),
-            hbrBackground = NativeMethods.GetSysColorBrush(NativeMethods.COLOR_3DFACE),
+            hbrBackground = AppTheme.SurfaceBrush,
             lpszClassName = "LogBladeExportOptionsWindow",
             hIconSm = AppIcon.Small
         };
@@ -248,8 +248,15 @@ internal sealed class ExportOptionsWindow
             switch (message)
             {
                 case NativeMethods.WM_CREATE:
+                    AppTheme.ApplyTopLevelWindow(hwnd);
                     self.OnCreate(hwnd);
+                    AppTheme.ApplyChildren(hwnd);
                     return IntPtr.Zero;
+                case NativeMethods.WM_CTLCOLOREDIT:
+                case NativeMethods.WM_CTLCOLORLISTBOX:
+                case NativeMethods.WM_CTLCOLORBTN:
+                case NativeMethods.WM_CTLCOLORSTATIC:
+                    return AppTheme.HandleControlColor(message, wParam, lParam, AppTheme.SurfaceBrush);
                 case NativeMethods.WM_COMMAND:
                     self.OnCommand(wParam);
                     return IntPtr.Zero;

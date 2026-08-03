@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.Json;
 using System.Threading;
 
 internal static class Program
@@ -36,6 +37,8 @@ internal static class Program
             Run("display text normalization", RunDisplayTextNormalization);
             Run("text truncation", RunTextTruncation);
             Run("file size formatting", RunFileSizeFormatting);
+            Run("dark theme palette", RunAppThemePalette);
+            Run("theme toolbar", RunThemeToolbar);
             Run("multiline edit normalization", RunMultilineEditNormalization);
             Run("clipboard headers", RunClipboardHeaders);
             Run("cascaded filter stage preview", RunCascadedFilterStagePreview);
@@ -51,6 +54,7 @@ internal static class Program
             Run("output export", () => RunOutputExport(tempRoot));
             Run("window state store", () => RunWindowStateStore(tempRoot));
             Run("application settings store", () => RunApplicationSettingsStore(tempRoot));
+            Run("theme settings store", () => RunThemeSettingsStore(tempRoot));
             Run("configuration rule stores", () => RunConfigurationRuleStores(tempRoot));
             Run("portable configuration paths", () => RunPortableConfigurationPaths(tempRoot));
             Run("regex reference content", RunRegexReferenceContent);
@@ -175,6 +179,105 @@ internal static class Program
         {
             throw new InvalidOperationException("Guide must not use the ambiguous LogBlade highlights title.");
         }
+    }
+
+    private static void RunAppThemePalette()
+    {
+        AssertEqual("dark background", AppTheme.BackgroundColor, NativeMethods.RGB(30, 30, 30));
+        AssertEqual("dark surface", AppTheme.SurfaceColor, NativeMethods.RGB(37, 37, 38));
+        AssertEqual("dark control", AppTheme.ControlColor, NativeMethods.RGB(45, 45, 48));
+        AssertEqual("dark button", AppTheme.ButtonColor, NativeMethods.RGB(45, 45, 48));
+        AssertEqual("dark border", AppTheme.BorderColor, NativeMethods.RGB(63, 63, 70));
+        AssertEqual("dark grid line", AppTheme.GridLineColor, NativeMethods.RGB(56, 56, 60));
+        AssertEqual("dark text", AppTheme.TextColor, NativeMethods.RGB(241, 241, 241));
+        AssertEqual("dark muted text", AppTheme.MutedTextColor, NativeMethods.RGB(160, 160, 160));
+        AssertEqual("dark disabled text", AppTheme.DisabledTextColor, NativeMethods.RGB(160, 160, 160));
+        AssertEqual("dark secondary text", AppTheme.SecondaryTextColor, NativeMethods.RGB(160, 160, 160));
+        AssertEqual("dark tooltip background", AppTheme.TooltipBackgroundColor, NativeMethods.RGB(45, 45, 48));
+        AssertEqual("dark tooltip text", AppTheme.TooltipTextColor, NativeMethods.RGB(241, 241, 241));
+        AssertEqual("dark trailing area", AppTheme.TrailingAreaColor, NativeMethods.RGB(24, 24, 24));
+        AssertEqual("dark selection", AppTheme.SelectionColor, NativeMethods.RGB(9, 71, 113));
+        AssertEqual("dark selection text", AppTheme.SelectionTextColor, NativeMethods.RGB(255, 255, 255));
+        AssertEqual("dark inactive selection", AppTheme.InactiveSelectionColor, NativeMethods.RGB(55, 55, 61));
+        AssertEqual("dark accent", AppTheme.AccentColor, NativeMethods.RGB(0, 120, 212));
+        AssertEqual("dark progress", AppTheme.ProgressColor, NativeMethods.RGB(0, 120, 212));
+        AssertEqual("dark link", AppTheme.LinkColor, NativeMethods.RGB(78, 161, 255));
+        AssertEqual("dark focused link", AppTheme.LinkFocusColor, NativeMethods.RGB(241, 241, 241));
+        AssertEqual("dark interactive border", AppTheme.InteractiveBorderColor, NativeMethods.RGB(115, 115, 122));
+        AssertEqual("dark data row", AppTheme.DataRowColor, NativeMethods.RGB(45, 45, 48));
+        AssertEqual("dark header", AppTheme.HeaderColor, NativeMethods.RGB(51, 51, 55));
+        AssertEqual("dark pressed control", AppTheme.PressedColor, NativeMethods.RGB(63, 63, 70));
+        AssertEqual("dark keyboard focus", AppTheme.FocusColor, NativeMethods.RGB(241, 241, 241));
+    }
+
+    private static void RunThemeToolbar()
+    {
+        AssertEqual("dark theme checks toolbar option", ViewerWindow.IsDarkMode(ThemeSettingsStore.DefaultThemeName), true);
+        AssertEqual("light theme clears toolbar option", ViewerWindow.IsDarkMode(ThemeSettingsStore.LightThemeName), false);
+        AssertEqual("custom theme clears toolbar option", ViewerWindow.IsDarkMode("custom-theme"), false);
+
+        ThemeSettings lightNameWithDarkNativeModeSettings = ThemeSettingsStore.CreateLightSettings();
+        lightNameWithDarkNativeModeSettings.NativeMode = "Dark";
+        AssertEqual(
+            "light-name regression palette is dark native mode",
+            ThemeSettingsStore.TryCreatePalette(
+                lightNameWithDarkNativeModeSettings,
+                out ThemePalette lightNameWithDarkNativeModePalette,
+                out string? lightNameWithDarkNativeModeError),
+            true);
+        AssertEqual("light-name regression palette error", lightNameWithDarkNativeModeError, null);
+        AssertEqual(
+            "light-name regression palette stays dark native mode",
+            lightNameWithDarkNativeModePalette.NativeMode,
+            ThemeNativeMode.Dark);
+        AssertEqual(
+            "light theme remains unchecked regardless of native mode",
+            ViewerWindow.IsDarkMode(ThemeSettingsStore.LightThemeName),
+            false);
+        AssertEqual(
+            "checked toolbar option selects dark theme",
+            ViewerWindow.GetBuiltInThemeName(darkMode: true),
+            ThemeSettingsStore.DefaultThemeName);
+        AssertEqual(
+            "cleared toolbar option selects light theme",
+            ViewerWindow.GetBuiltInThemeName(darkMode: false),
+            ThemeSettingsStore.LightThemeName);
+
+        ToolbarLayout wide = ViewerWindow.CalculateToolbarLayout(new NativeMethods.RECT
+        {
+            left = 0,
+            top = 0,
+            right = 1100,
+            bottom = 34
+        });
+        AssertEqual(
+            "wide toolbar shows full dark-mode option",
+            wide.DarkModeToggleRect.right - wide.DarkModeToggleRect.left,
+            96);
+        AssertEqual(
+            "dark-mode option follows highlighting",
+            wide.DarkModeToggleRect.left > wide.HighlightingButtonRect.right,
+            true);
+        AssertEqual(
+            "dark-mode option precedes Regex reference",
+            wide.DarkModeToggleRect.right < wide.RegexReferenceButtonRect.left,
+            true);
+
+        ToolbarLayout narrow = ViewerWindow.CalculateToolbarLayout(new NativeMethods.RECT
+        {
+            left = 0,
+            top = 0,
+            right = 800,
+            bottom = 34
+        });
+        AssertEqual(
+            "narrow toolbar hides dark-mode option instead of clipping it",
+            narrow.DarkModeToggleRect.right - narrow.DarkModeToggleRect.left,
+            0);
+        AssertEqual(
+            "narrow highlighting does not overlap Regex reference",
+            narrow.HighlightingButtonRect.right <= narrow.RegexReferenceButtonRect.left,
+            true);
     }
 
     private static void RunTextTruncation()
@@ -2356,6 +2459,7 @@ internal static class Program
             "application settings default regex limit",
             created.RegexNonBacktrackingMaxAutomataSize,
             ApplicationSettingsStore.DefaultRegexNonBacktrackingMaxAutomataSize);
+        AssertEqual("application settings default theme", created.Theme, ThemeSettingsStore.DefaultThemeName);
         AssertEqual("application settings file created", File.Exists(path), true);
 
         byte[] savedBytes = File.ReadAllBytes(path);
@@ -2371,6 +2475,73 @@ internal static class Program
         ApplicationSettings custom = ApplicationSettingsStore.LoadOrCreate(path, out string? customError);
         AssertEqual("application settings custom error", customError, null);
         AssertEqual("application settings custom regex limit", custom.RegexNonBacktrackingMaxAutomataSize, 25_000);
+        AssertEqual("application settings migrated theme", custom.Theme, ThemeSettingsStore.DefaultThemeName);
+        ApplicationSettings? migrated = JsonSerializer.Deserialize(
+            File.ReadAllText(path),
+            LogBladeJsonSerializerContext.Default.ApplicationSettings);
+        AssertEqual("application settings migration persisted regex limit", migrated?.RegexNonBacktrackingMaxAutomataSize, 25_000);
+        AssertEqual("application settings migration persisted theme", migrated?.Theme, ThemeSettingsStore.DefaultThemeName);
+
+        migrated!.Theme = ThemeSettingsStore.LightThemeName;
+        File.WriteAllText(
+            path,
+            JsonSerializer.Serialize(migrated, LogBladeJsonSerializerContext.Default.ApplicationSettings),
+            new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        ApplicationSettings lightThemeSettings = ApplicationSettingsStore.LoadOrCreate(
+            path,
+            out string? lightThemeError);
+        AssertEqual("application settings light theme error", lightThemeError, null);
+        AssertEqual("application settings light theme selected", lightThemeSettings.Theme, ThemeSettingsStore.LightThemeName);
+        AssertEqual("application settings light theme preserves regex limit", lightThemeSettings.RegexNonBacktrackingMaxAutomataSize, 25_000);
+
+        AssertEqual(
+            "application settings toolbar selects dark theme",
+            ApplicationSettingsStore.TrySetTheme(path, ThemeSettingsStore.DefaultThemeName, out string? darkSaveError),
+            true);
+        AssertEqual("application settings toolbar dark save error", darkSaveError, null);
+        ApplicationSettings darkThemeSettings = ApplicationSettingsStore.LoadOrCreate(path, out string? darkLoadError);
+        AssertEqual("application settings toolbar dark load error", darkLoadError, null);
+        AssertEqual("application settings toolbar saved dark theme", darkThemeSettings.Theme, ThemeSettingsStore.DefaultThemeName);
+        AssertEqual("application settings toolbar preserved regex limit", darkThemeSettings.RegexNonBacktrackingMaxAutomataSize, 25_000);
+        AssertEqual("application settings toolbar save has no bom", HasUtf8Bom(File.ReadAllBytes(path)), false);
+
+        AssertEqual(
+            "application settings toolbar selects light theme",
+            ApplicationSettingsStore.TrySetTheme(path, ThemeSettingsStore.LightThemeName, out string? lightSaveError),
+            true);
+        AssertEqual("application settings toolbar light save error", lightSaveError, null);
+        ApplicationSettings reopenedLightThemeSettings = ApplicationSettingsStore.LoadOrCreate(
+            path,
+            out string? reopenedLightError);
+        AssertEqual("application settings toolbar reopened light error", reopenedLightError, null);
+        AssertEqual(
+            "application settings toolbar reopened light stays selected",
+            reopenedLightThemeSettings.Theme,
+            ThemeSettingsStore.LightThemeName);
+        AssertEqual(
+            "application settings toolbar reopened light stays unchecked",
+            ViewerWindow.IsDarkMode(reopenedLightThemeSettings.Theme),
+            false);
+
+        byte[] beforeInvalidTheme = File.ReadAllBytes(path);
+        AssertEqual(
+            "application settings toolbar rejects custom theme",
+            ApplicationSettingsStore.TrySetTheme(path, "custom-theme", out string? invalidThemeError),
+            false);
+        AssertEqual("application settings toolbar invalid theme reports error", invalidThemeError is not null, true);
+        AssertByteSequence("application settings toolbar invalid theme preserves file", File.ReadAllBytes(path), beforeInvalidTheme);
+
+        byte[] beforeLockedSave = File.ReadAllBytes(path);
+        using (var lockedSettings = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            AssertEqual(
+                "application settings toolbar reports locked save",
+                ApplicationSettingsStore.TrySetTheme(path, ThemeSettingsStore.DefaultThemeName, out string? lockedSaveError),
+                false);
+            AssertEqual("application settings toolbar locked save error", lockedSaveError is not null, true);
+        }
+
+        AssertByteSequence("application settings toolbar locked save preserves file", File.ReadAllBytes(path), beforeLockedSave);
 
         AssertInvalidApplicationSettings(path, "{not-json", "invalid json");
         AssertInvalidApplicationSettings(path, "{}", "missing regex limit");
@@ -2428,7 +2599,161 @@ internal static class Program
             "application settings " + label + " uses default",
             settings.RegexNonBacktrackingMaxAutomataSize,
             ApplicationSettingsStore.DefaultRegexNonBacktrackingMaxAutomataSize);
+        AssertEqual(
+            "application settings " + label + " uses default theme",
+            settings.Theme,
+            ThemeSettingsStore.DefaultThemeName);
         AssertEqual("application settings " + label + " preserves file", File.ReadAllText(path), json);
+    }
+
+    private static void RunThemeSettingsStore(string tempRoot)
+    {
+        string themeRoot = Path.Combine(tempRoot, "theme-settings");
+        string path = Path.Combine(themeRoot, "dark-theme.lbt");
+
+        ThemePalette created = ThemeSettingsStore.LoadOrCreate(
+            ThemeSettingsStore.DefaultThemeName,
+            path,
+            out string? createError);
+        AssertEqual("theme settings create error", createError, null);
+        AssertEqual("theme settings default palette", created, ThemeSettingsStore.DefaultPalette);
+        AssertEqual("theme settings file created", File.Exists(path), true);
+        byte[] createdBytes = File.ReadAllBytes(path);
+        AssertEqual(
+            "theme settings no bom",
+            createdBytes.Length >= 3 && createdBytes[0] == 0xEF && createdBytes[1] == 0xBB && createdBytes[2] == 0xBF,
+            false);
+
+        string lightPath = Path.Combine(themeRoot, "built-in-light-theme.lbt");
+        ThemePalette createdLight = ThemeSettingsStore.LoadOrCreate(
+            ThemeSettingsStore.LightThemeName,
+            lightPath,
+            out string? lightCreateError);
+        AssertEqual("light theme create error", lightCreateError, null);
+        AssertEqual("light theme default palette", createdLight, ThemeSettingsStore.LightPalette);
+        AssertEqual("light theme native mode", createdLight.NativeMode, ThemeNativeMode.Light);
+        AssertEqual("light theme button", createdLight.Button, NativeMethods.RGB(240, 240, 240));
+        AssertEqual("light theme grid line", createdLight.GridLine, NativeMethods.RGB(227, 227, 227));
+        AssertEqual("light theme disabled text", createdLight.DisabledText, NativeMethods.RGB(109, 109, 109));
+        AssertEqual("light theme secondary text", createdLight.SecondaryText, NativeMethods.RGB(96, 96, 96));
+        AssertEqual("light theme tooltip background", createdLight.TooltipBackground, NativeMethods.RGB(255, 255, 225));
+        AssertEqual("light theme tooltip text", createdLight.TooltipText, NativeMethods.RGB(0, 0, 0));
+        AssertEqual("light theme selection text", createdLight.SelectionText, NativeMethods.RGB(255, 255, 255));
+        AssertEqual("light theme inactive selection", createdLight.InactiveSelection, NativeMethods.RGB(232, 240, 250));
+        AssertEqual("light theme link", createdLight.Link, NativeMethods.RGB(0, 82, 155));
+        AssertEqual("light theme focused link", createdLight.LinkFocus, NativeMethods.RGB(0, 45, 100));
+        AssertEqual("light theme accent", createdLight.Accent, NativeMethods.RGB(0, 120, 215));
+        AssertEqual("light theme progress", createdLight.Progress, NativeMethods.RGB(128, 196, 244));
+        AssertEqual("light theme interactive border", createdLight.InteractiveBorder, NativeMethods.RGB(0, 0, 0));
+        AssertEqual("light theme pressed control", createdLight.Pressed, NativeMethods.RGB(218, 218, 218));
+        AssertEqual("light theme file created", File.Exists(lightPath), true);
+
+        string builtInRoot = Path.Combine(themeRoot, "built-ins");
+        ThemeSettingsStore.EnsureBuiltInThemeFiles(builtInRoot, out string? builtInCreateError);
+        string builtInDarkPath = PortableConfigurationPaths.ResolveThemeSettingsPath(
+            builtInRoot,
+            ThemeSettingsStore.DefaultThemeName);
+        string builtInLightPath = PortableConfigurationPaths.ResolveThemeSettingsPath(
+            builtInRoot,
+            ThemeSettingsStore.LightThemeName);
+        AssertEqual("built-in themes create error", builtInCreateError, null);
+        AssertEqual("built-in dark theme created", File.Exists(builtInDarkPath), true);
+        AssertEqual("built-in light theme created", File.Exists(builtInLightPath), true);
+        AssertEqual(
+            "built-in light theme no bom",
+            HasUtf8Bom(File.ReadAllBytes(builtInLightPath)),
+            false);
+
+        ThemeSettings customizedBuiltInLight = ThemeSettingsStore.CreateLightSettings();
+        customizedBuiltInLight.Background = "#010203";
+        WriteThemeSettings(builtInLightPath, customizedBuiltInLight);
+        ThemeSettingsStore.EnsureBuiltInThemeFiles(builtInRoot, out string? recreateError);
+        ThemePalette preservedBuiltInLight = ThemeSettingsStore.LoadOrCreate(
+            ThemeSettingsStore.LightThemeName,
+            builtInLightPath,
+            out string? preservedError);
+        AssertEqual("built-in themes recreate error", recreateError, null);
+        AssertEqual("existing light theme load error", preservedError, null);
+        AssertEqual(
+            "existing light theme is not overwritten",
+            preservedBuiltInLight.Background,
+            NativeMethods.RGB(1, 2, 3));
+
+        ThemeSettings customSettings = ThemeSettingsStore.CreateDefaultSettings();
+        customSettings.NativeMode = "Light";
+        customSettings.Background = "#010203";
+        customSettings.Focus = "#A1B2C3";
+        string customPath = Path.Combine(themeRoot, "light-theme.lbt");
+        WriteThemeSettings(customPath, customSettings);
+        ThemePalette custom = ThemeSettingsStore.LoadOrCreate(
+            "light-theme",
+            customPath,
+            out string? customError);
+        AssertEqual("theme settings custom error", customError, null);
+        AssertEqual("theme settings custom native mode", custom.NativeMode, ThemeNativeMode.Light);
+        AssertEqual("theme settings custom background", custom.Background, NativeMethods.RGB(1, 2, 3));
+        AssertEqual("theme settings custom focus", custom.Focus, NativeMethods.RGB(0xA1, 0xB2, 0xC3));
+
+        AssertInvalidThemeSettings(path, "{not-json", "invalid json");
+        AssertInvalidThemeSettings(path, "{}", "missing palette");
+
+        ThemeSettings invalidColor = ThemeSettingsStore.CreateDefaultSettings();
+        invalidColor.Background = "#010203";
+        invalidColor.Text = "white";
+        AssertInvalidThemeSettings(
+            path,
+            JsonSerializer.Serialize(invalidColor, LogBladeJsonSerializerContext.Default.ThemeSettings),
+            "invalid color");
+
+        ThemeSettings invalidMode = ThemeSettingsStore.CreateDefaultSettings();
+        invalidMode.NativeMode = "System";
+        AssertInvalidThemeSettings(
+            path,
+            JsonSerializer.Serialize(invalidMode, LogBladeJsonSerializerContext.Default.ThemeSettings),
+            "invalid native mode");
+
+        string missingPath = Path.Combine(themeRoot, "missing-theme.lbt");
+        ThemePalette missing = ThemeSettingsStore.LoadOrCreate("missing-theme", missingPath, out string? missingError);
+        AssertEqual("missing named theme reports error", missingError is not null, true);
+        AssertEqual("missing named theme uses default palette", missing, ThemeSettingsStore.DefaultPalette);
+        AssertEqual("missing named theme is not created", File.Exists(missingPath), false);
+
+        bool traversalRejected = false;
+        try
+        {
+            PortableConfigurationPaths.ResolveThemeSettingsPath(themeRoot, "../outside");
+        }
+        catch (ArgumentException)
+        {
+            traversalRejected = true;
+        }
+
+        AssertEqual("theme path traversal rejected", traversalRejected, true);
+        AssertEqual(
+            "theme named app does not collide with application settings",
+            PortableConfigurationPaths.ResolveThemeSettingsPath(themeRoot, "app"),
+            Path.Combine(themeRoot, ".local", "app.lbt"));
+    }
+
+    private static bool HasUtf8Bom(byte[] bytes) =>
+        bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF;
+
+    private static void AssertInvalidThemeSettings(string path, string json, string label)
+    {
+        File.WriteAllText(path, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        ThemePalette palette = ThemeSettingsStore.LoadOrCreate(
+            ThemeSettingsStore.DefaultThemeName,
+            path,
+            out string? error);
+        AssertEqual("theme settings " + label + " reports error", error is not null, true);
+        AssertEqual("theme settings " + label + " uses complete default palette", palette, ThemeSettingsStore.DefaultPalette);
+        AssertEqual("theme settings " + label + " preserves file", File.ReadAllText(path), json);
+    }
+
+    private static void WriteThemeSettings(string path, ThemeSettings settings)
+    {
+        string json = JsonSerializer.Serialize(settings, LogBladeJsonSerializerContext.Default.ThemeSettings);
+        File.WriteAllText(path, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
     }
 
     private static void RunPortableConfigurationPaths(string tempRoot)
@@ -2447,12 +2772,14 @@ internal static class Program
         string settingsPath;
         string parserPath;
         string highlightPath;
+        string themePath;
         try
         {
             Directory.SetCurrentDirectory(logRoot);
             settingsPath = PortableConfigurationPaths.ResolveApplicationSettingsPath(portableRoot);
             parserPath = PortableConfigurationPaths.ResolveParserRulesPath(portableRoot);
             highlightPath = PortableConfigurationPaths.ResolveHighlightRulesPath(portableRoot);
+            themePath = PortableConfigurationPaths.ResolveThemeSettingsPath(portableRoot, "dark-theme");
         }
         finally
         {
@@ -2472,6 +2799,10 @@ internal static class Program
             "portable highlighting path ignores log working directory",
             highlightPath,
             Path.Combine(expectedPortableDirectory, "highlighting-rules.json"));
+        AssertEqual(
+            "portable theme path ignores log working directory",
+            themePath,
+            Path.Combine(expectedPortableDirectory, "dark-theme.lbt"));
         AssertEqual(
             "portable configuration files share directory",
             Path.GetDirectoryName(settingsPath),
@@ -2498,6 +2829,10 @@ internal static class Program
             "development highlighting path stays beside executable",
             PortableConfigurationPaths.ResolveHighlightRulesPath(developmentBase),
             Path.Combine(developmentBase, ".local", "highlighting-rules.json"));
+        AssertEqual(
+            "development theme path stays beside executable",
+            PortableConfigurationPaths.ResolveThemeSettingsPath(developmentBase, "dark-theme"),
+            Path.Combine(developmentBase, ".local", "dark-theme.lbt"));
     }
 
     private static void RunConfigurationRuleStores(string tempRoot)
