@@ -357,6 +357,11 @@ internal sealed class ViewerWindow
                 continue;
             }
 
+            if (TryHandleTabNavigation(msg))
+            {
+                continue;
+            }
+
             NativeMethods.TranslateMessage(ref msg);
             NativeMethods.DispatchMessageW(ref msg);
         }
@@ -1290,6 +1295,104 @@ internal sealed class ViewerWindow
         }
 
         return true;
+    }
+
+    private bool TryHandleTabNavigation(NativeMethods.MSG message)
+    {
+        if (message.message != NativeMethods.WM_KEYDOWN ||
+            message.wParam.ToInt32() != NativeMethods.VK_TAB ||
+            IsControlKeyDown() ||
+            !TryGetMainWindowTabChild(message.hwnd, out IntPtr currentControl))
+        {
+            return false;
+        }
+
+        bool moveBackward = IsShiftKeyDown();
+        SearchLevelState? currentSearchLevel = FindSearchLevelByEdit(currentControl);
+        if (currentSearchLevel is not null)
+        {
+            bool[] eligibleSearchEdits = new bool[_searchLevels.Count];
+            for (int i = 0; i < _searchLevels.Count; i++)
+            {
+                SearchLevelState level = _searchLevels[i];
+                eligibleSearchEdits[i] = IsSearchEditTabTarget(
+                    level.IsParserFilter,
+                    level.SearchEdit != IntPtr.Zero && NativeMethods.IsWindowEnabled(level.SearchEdit),
+                    level.SearchEdit != IntPtr.Zero && NativeMethods.IsWindowVisible(level.SearchEdit));
+            }
+
+            int targetIndex = FindAdjacentSearchTabTargetIndex(
+                eligibleSearchEdits,
+                _searchLevels.IndexOf(currentSearchLevel),
+                moveBackward);
+            if (targetIndex >= 0)
+            {
+                NativeMethods.SetFocus(_searchLevels[targetIndex].SearchEdit);
+                return true;
+            }
+        }
+
+        IntPtr nextControl = NativeMethods.GetNextDlgTabItem(_hwnd, currentControl, moveBackward);
+        if (nextControl != IntPtr.Zero && nextControl != currentControl)
+        {
+            NativeMethods.SetFocus(nextControl);
+        }
+
+        return true;
+    }
+
+    private bool TryGetMainWindowTabChild(IntPtr hwnd, out IntPtr child)
+    {
+        child = IntPtr.Zero;
+        if (hwnd == _hwnd)
+        {
+            return true;
+        }
+
+        if (!NativeMethods.IsChild(_hwnd, hwnd))
+        {
+            return false;
+        }
+
+        IntPtr current = hwnd;
+        while (current != IntPtr.Zero)
+        {
+            IntPtr parent = NativeMethods.GetParent(current);
+            if (parent == _hwnd)
+            {
+                child = current;
+                return true;
+            }
+
+            current = parent;
+        }
+
+        return false;
+    }
+
+    internal static bool IsSearchEditTabTarget(bool isParserFilter, bool isEnabled, bool isVisible) =>
+        !isParserFilter && isEnabled && isVisible;
+
+    internal static int FindAdjacentSearchTabTargetIndex(
+        IReadOnlyList<bool> eligibleSearchEdits,
+        int currentIndex,
+        bool moveBackward)
+    {
+        if (currentIndex < 0 || currentIndex >= eligibleSearchEdits.Count)
+        {
+            return -1;
+        }
+
+        int step = moveBackward ? -1 : 1;
+        for (int i = currentIndex + step; i >= 0 && i < eligibleSearchEdits.Count; i += step)
+        {
+            if (eligibleSearchEdits[i])
+            {
+                return i;
+            }
+        }
+
+        return -1;
     }
 
     private void ExportCurrentOutput()
