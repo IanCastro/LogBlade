@@ -54,6 +54,7 @@ internal static class Program
             Run("viewport focus restore", RunViewportFocusRestore);
             Run("output export", () => RunOutputExport(tempRoot));
             Run("window state store", () => RunWindowStateStore(tempRoot));
+            Run("startup content selection", RunStartupContentSelection);
             Run("application settings store", () => RunApplicationSettingsStore(tempRoot));
             Run("theme settings store", () => RunThemeSettingsStore(tempRoot));
             Run("configuration rule stores", () => RunConfigurationRuleStores(tempRoot));
@@ -2538,7 +2539,8 @@ internal static class Program
             Top = 34,
             Width = 1024,
             Height = 768,
-            WindowState = WindowStateStore.MaximizedState
+            WindowState = WindowStateStore.MaximizedState,
+            LastOpenedFilePath = Path.GetFullPath(Path.Combine(tempRoot, "last-opened.log"))
         };
 
         WindowStateStore.Save(path, settings);
@@ -2552,6 +2554,11 @@ internal static class Program
         AssertEqual("window state width", loaded.Width, settings.Width);
         AssertEqual("window state height", loaded.Height, settings.Height);
         AssertEqual("window state state", loaded.WindowState, settings.WindowState);
+        AssertEqual("window state last opened file", loaded.LastOpenedFilePath, settings.LastOpenedFilePath);
+        AssertEqual(
+            "window state path loads independently",
+            WindowStateStore.LoadLastOpenedFilePath(path),
+            settings.LastOpenedFilePath);
 
         AssertEqual(
             "window state monitor reject",
@@ -2561,6 +2568,10 @@ internal static class Program
         settings.Width = 20;
         WindowStateStore.Save(path, settings);
         AssertEqual("window state rejects small width", WindowStateStore.Load(path, _ => true) is null, true);
+        AssertEqual(
+            "window state invalid geometry preserves file path",
+            WindowStateStore.LoadLastOpenedFilePath(path),
+            settings.LastOpenedFilePath);
 
         settings.Width = 1024;
         settings.WindowState = "Minimized";
@@ -2572,8 +2583,83 @@ internal static class Program
         WindowStateStore.Save(path, settings);
         AssertEqual("window state rejects overflow", WindowStateStore.Load(path, _ => true) is null, true);
 
+        settings.Left = 12;
+        settings.LastOpenedFilePath = null;
+        WindowStateStore.SavePreservingLastOpenedFilePath(path, settings, successfullyOpenedFilePath: null);
+        AssertEqual(
+            "window state memory session preserves path",
+            WindowStateStore.LoadLastOpenedFilePath(path),
+            Path.GetFullPath(Path.Combine(tempRoot, "last-opened.log")));
+
+        string replacementPath = Path.Combine(tempRoot, "replacement.log");
+        WindowStateStore.SavePreservingLastOpenedFilePath(path, settings, replacementPath);
+        AssertEqual(
+            "window state successful file replaces path",
+            WindowStateStore.LoadLastOpenedFilePath(path),
+            Path.GetFullPath(replacementPath));
+
+        WindowStateStore.ClearLastOpenedFilePath(path);
+        AssertEqual("window state clears missing file", WindowStateStore.LoadLastOpenedFilePath(path), null);
+
+        const string legacyJson = """
+            {
+              "Left": 12,
+              "Top": 34,
+              "Width": 1024,
+              "Height": 768,
+              "WindowState": "Normal"
+            }
+            """;
+        File.WriteAllText(path, legacyJson, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        WindowStateSettings? legacy = WindowStateStore.Load(path, _ => true);
+        AssertEqual("window state legacy json loads", legacy is not null, true);
+        AssertEqual("window state legacy path defaults null", legacy!.LastOpenedFilePath, null);
+
         File.WriteAllText(path, "{not-json", Encoding.UTF8);
         AssertEqual("window state corrupt json", WindowStateStore.Load(path, _ => true) is null, true);
+    }
+
+    private static void RunStartupContentSelection()
+    {
+        const string savedPath = @"C:\logs\saved.log";
+        StartupContentSelection restored = StartupContentSelector.Select(
+            Array.Empty<string>(),
+            savedPath,
+            path => string.Equals(path, savedPath, StringComparison.Ordinal));
+        AssertEqual("startup restores saved file kind", restored.Kind, StartupContentKind.File);
+        AssertEqual("startup restores saved file path", restored.FilePath, savedPath);
+        AssertEqual("startup restored file remains saved", restored.ClearSavedFilePath, false);
+
+        StartupContentSelection missing = StartupContentSelector.Select(
+            Array.Empty<string>(),
+            savedPath,
+            _ => false);
+        AssertEqual("startup missing saved file uses untitled", missing.Kind, StartupContentKind.Untitled);
+        AssertEqual("startup missing saved file clears path", missing.ClearSavedFilePath, true);
+
+        StartupContentSelection empty = StartupContentSelector.Select(
+            Array.Empty<string>(),
+            savedFilePath: null,
+            _ => true);
+        AssertEqual("startup without saved file uses untitled", empty.Kind, StartupContentKind.Untitled);
+        AssertEqual("startup without saved file does not clear", empty.ClearSavedFilePath, false);
+
+        const string explicitPath = @"C:\logs\explicit.log";
+        StartupContentSelection explicitFile = StartupContentSelector.Select(
+            new[] { explicitPath },
+            savedPath,
+            _ => false);
+        AssertEqual("startup explicit file has priority", explicitFile.Kind, StartupContentKind.File);
+        AssertEqual("startup explicit file path", explicitFile.FilePath, explicitPath);
+        AssertEqual("startup explicit file does not clear saved", explicitFile.ClearSavedFilePath, false);
+
+        StartupContentSelection pasted = StartupContentSelector.Select(
+            new[] { StartupContentSelector.PastedStdinArgument },
+            savedPath,
+            _ => false);
+        AssertEqual("startup pasted stdin has priority", pasted.Kind, StartupContentKind.PastedStdin);
+        AssertEqual("startup pasted stdin has no file", pasted.FilePath, null);
+        AssertEqual("startup pasted stdin does not clear saved", pasted.ClearSavedFilePath, false);
     }
 
     private static void RunApplicationSettingsStore(string tempRoot)

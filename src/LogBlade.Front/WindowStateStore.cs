@@ -10,6 +10,7 @@ internal sealed class WindowStateSettings
     public int Width { get; set; }
     public int Height { get; set; }
     public string WindowState { get; set; } = WindowStateStore.NormalState;
+    public string? LastOpenedFilePath { get; set; }
 }
 
 internal static class WindowStateStore
@@ -30,23 +31,21 @@ internal static class WindowStateStore
     public static void Save(WindowStateSettings settings)
         => Save(StorePath, settings);
 
+    public static string? LoadLastOpenedFilePath()
+        => LoadLastOpenedFilePath(StorePath);
+
+    public static void ClearLastOpenedFilePath()
+        => ClearLastOpenedFilePath(StorePath);
+
+    public static void SavePreservingLastOpenedFilePath(
+        WindowStateSettings settings,
+        string? successfullyOpenedFilePath)
+        => SavePreservingLastOpenedFilePath(StorePath, settings, successfullyOpenedFilePath);
+
     internal static WindowStateSettings? Load(string path, Func<NativeMethods.RECT, bool> rectValidator)
     {
-        if (!File.Exists(path))
-        {
-            return null;
-        }
-
-        try
-        {
-            string json = File.ReadAllText(path, Encoding.UTF8);
-            WindowStateSettings? settings = JsonSerializer.Deserialize(json, LogBladeJsonSerializerContext.Default.WindowStateSettings);
-            return IsValidForRestore(settings, rectValidator) ? settings : null;
-        }
-        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
-        {
-            return null;
-        }
+        WindowStateSettings? settings = LoadUnvalidated(path);
+        return IsValidForRestore(settings, rectValidator) ? settings : null;
     }
 
     internal static void Save(string path, WindowStateSettings settings)
@@ -54,6 +53,32 @@ internal static class WindowStateStore
         Directory.CreateDirectory(Path.GetDirectoryName(path) ?? ".");
         string json = JsonSerializer.Serialize(settings, LogBladeJsonSerializerContext.Default.WindowStateSettings);
         File.WriteAllText(path, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+    }
+
+    internal static string? LoadLastOpenedFilePath(string path)
+        => LoadUnvalidated(path)?.LastOpenedFilePath;
+
+    internal static void ClearLastOpenedFilePath(string path)
+    {
+        WindowStateSettings? settings = LoadUnvalidated(path);
+        if (settings is null || settings.LastOpenedFilePath is null)
+        {
+            return;
+        }
+
+        settings.LastOpenedFilePath = null;
+        Save(path, settings);
+    }
+
+    internal static void SavePreservingLastOpenedFilePath(
+        string path,
+        WindowStateSettings settings,
+        string? successfullyOpenedFilePath)
+    {
+        settings.LastOpenedFilePath = successfullyOpenedFilePath is null
+            ? LoadLastOpenedFilePath(path)
+            : Path.GetFullPath(successfullyOpenedFilePath);
+        Save(path, settings);
     }
 
     internal static bool IsValidForRestore(WindowStateSettings? settings, Func<NativeMethods.RECT, bool> rectValidator)
@@ -91,4 +116,22 @@ internal static class WindowStateStore
 
     private static bool RectIntersectsAnyMonitor(NativeMethods.RECT rect)
         => NativeMethods.MonitorFromRect(ref rect, NativeMethods.MONITOR_DEFAULTTONULL) != IntPtr.Zero;
+
+    private static WindowStateSettings? LoadUnvalidated(string path)
+    {
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+
+        try
+        {
+            string json = File.ReadAllText(path, Encoding.UTF8);
+            return JsonSerializer.Deserialize(json, LogBladeJsonSerializerContext.Default.WindowStateSettings);
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
 }

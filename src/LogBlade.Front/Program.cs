@@ -1,10 +1,57 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+
+internal enum StartupContentKind
+{
+    Untitled,
+    File,
+    PastedStdin
+}
+
+internal readonly record struct StartupContentSelection(
+    StartupContentKind Kind,
+    string? FilePath,
+    bool ClearSavedFilePath);
+
+internal static class StartupContentSelector
+{
+    internal const string PastedStdinArgument = "--pasted-stdin";
+
+    internal static StartupContentSelection Select(
+        IReadOnlyList<string> args,
+        string? savedFilePath,
+        Func<string, bool> fileExists)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+        ArgumentNullException.ThrowIfNull(fileExists);
+        if (args.Count > 0)
+        {
+            return string.Equals(args[0], PastedStdinArgument, StringComparison.Ordinal)
+                ? new StartupContentSelection(StartupContentKind.PastedStdin, null, ClearSavedFilePath: false)
+                : new StartupContentSelection(StartupContentKind.File, args[0], ClearSavedFilePath: false);
+        }
+
+        if (savedFilePath is null)
+        {
+            return new StartupContentSelection(StartupContentKind.Untitled, null, ClearSavedFilePath: false);
+        }
+
+        if (string.IsNullOrWhiteSpace(savedFilePath))
+        {
+            return new StartupContentSelection(StartupContentKind.Untitled, null, ClearSavedFilePath: true);
+        }
+
+        return fileExists(savedFilePath)
+            ? new StartupContentSelection(StartupContentKind.File, savedFilePath, ClearSavedFilePath: false)
+            : new StartupContentSelection(StartupContentKind.Untitled, null, ClearSavedFilePath: true);
+    }
+}
 
 internal static class Program
 {
     internal const string AppTitle = "LogBlade";
-    internal const string PastedStdinArgument = "--pasted-stdin";
+    internal const string PastedStdinArgument = StartupContentSelector.PastedStdinArgument;
 
     private static int Main(string[] args)
     {
@@ -79,11 +126,33 @@ internal static class Program
                     "maxAutomataSize",
                     settings.RegexNonBacktrackingMaxAutomataSize.ToString()));
 
-            LogContentSource contentSource = args.Length == 0
-                ? LogContentSource.FromMemory("Untitled", Array.Empty<byte>())
-                : string.Equals(args[0], PastedStdinArgument, StringComparison.Ordinal)
-                    ? ReadPastedContent()
-                    : LogContentSource.FromFile(args[0]);
+            StartupContentSelection contentSelection = StartupContentSelector.Select(
+                args,
+                WindowStateStore.LoadLastOpenedFilePath(),
+                File.Exists);
+            if (contentSelection.ClearSavedFilePath)
+            {
+                try
+                {
+                    WindowStateStore.ClearLastOpenedFilePath();
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    AppLog.Instance.Error(
+                        "window.state.file_clear_failed",
+                        "failed",
+                        new LogField("path", WindowStateStore.StorePath),
+                        new LogField("type", ex.GetType().FullName ?? ex.GetType().Name),
+                        new LogField("reason", ex.Message));
+                }
+            }
+
+            LogContentSource contentSource = contentSelection.Kind switch
+            {
+                StartupContentKind.File => LogContentSource.FromFile(contentSelection.FilePath!),
+                StartupContentKind.PastedStdin => ReadPastedContent(),
+                _ => LogContentSource.FromMemory("Untitled", Array.Empty<byte>())
+            };
             var viewer = new ViewerWindow(contentSource, themeName);
             viewer.Run();
             return 0;

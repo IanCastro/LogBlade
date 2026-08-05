@@ -96,6 +96,7 @@ internal sealed class ViewerWindow
     private const int DefaultParserRuleSampleLineLimit = 3;
 
     private LogContentSource _contentSource;
+    private string? _lastSuccessfullyOpenedFilePath;
     private ContentFileSizeState _contentFileSize;
     private string _configuredThemeName;
     private IntPtr _hwnd;
@@ -2349,6 +2350,11 @@ internal sealed class ViewerWindow
 
         if (result.Success && result.Reader is not null && _mainPane is not null)
         {
+            if (_contentSource.FilePath is string openedFilePath)
+            {
+                _lastSuccessfullyOpenedFilePath = openedFilePath;
+            }
+
             _detectedEncoding = result.DetectedEncoding;
             RememberObservedContentFileSize(result.Reader.ConfirmedFileSize);
             var projected = new ProjectedViewport(result.Reader, wrapLongLines: true);
@@ -2608,7 +2614,9 @@ internal sealed class ViewerWindow
 
         try
         {
-            WindowStateStore.Save(settings);
+            WindowStateStore.SavePreservingLastOpenedFilePath(
+                settings,
+                _lastSuccessfullyOpenedFilePath);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
