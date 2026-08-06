@@ -129,6 +129,7 @@ internal static class NativeMethods
     public const int LB_GETCURSEL = 0x0188;
     public const int LB_SETITEMHEIGHT = 0x01A0;
     public const int LB_ERR = -1;
+    public const int EM_GETSEL = 0x00B0;
     public const int EM_SETSEL = 0x00B1;
     public const int EM_SETBKGNDCOLOR = WM_USER + 67;
     public const int EM_SETCHARFORMAT = WM_USER + 68;
@@ -844,6 +845,9 @@ internal static class NativeMethods
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern IntPtr SendMessageW(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr SendMessageW(IntPtr hWnd, uint Msg, out int wParam, out int lParam);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern IntPtr SendMessageW(IntPtr hWnd, uint Msg, IntPtr wParam, string lParam);

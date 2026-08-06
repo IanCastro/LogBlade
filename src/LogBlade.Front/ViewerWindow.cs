@@ -56,6 +56,11 @@ internal readonly record struct ToolbarLayout(
     NativeMethods.RECT RegexReferenceButtonRect,
     NativeMethods.RECT GuideButtonRect);
 
+internal readonly record struct ManualSearchMoveState(
+    SearchOptions Options,
+    bool ShowInputPane,
+    double? CustomResultRatio);
+
 internal sealed class ViewerWindow
 {
     private enum LayoutRedrawMode
@@ -86,7 +91,9 @@ internal sealed class ViewerWindow
     private const int IgnoreCaseToggleWidth = 112;
     private const int InvertMatchToggleWidth = 120;
     private const int SearchInputVisibilityButtonWidth = 24;
+    private const int SearchMoveUpButtonWidth = 24;
     private const string SearchInputVisibilityGlyph = "\uE890";
+    private const string SearchMoveUpGlyph = "^";
     private const int SearchResizeHitSlopPx = 4;
     private const string NoParserText = "Choose a parser...";
     private const string ConfigureParserText = "Configure parsers...";
@@ -177,6 +184,8 @@ internal sealed class ViewerWindow
         public IntPtr SearchEdit;
         public IntPtr InputVisibilityButton;
         public IntPtr InputTooltipText;
+        public IntPtr MoveUpButton;
+        public IntPtr MoveUpTooltipText;
         public IntPtr RegexCheckbox;
         public IntPtr IgnoreCaseCheckbox;
         public IntPtr InvertMatchCheckbox;
@@ -229,6 +238,7 @@ internal sealed class ViewerWindow
     private readonly record struct SearchLevelLayout(
         NativeMethods.RECT InputVisibilityButtonRect,
         NativeMethods.RECT SearchEditRect,
+        NativeMethods.RECT SearchMoveUpButtonRect,
         NativeMethods.RECT SearchRegexToggleRect,
         NativeMethods.RECT SearchIgnoreCaseToggleRect,
         NativeMethods.RECT SearchInvertMatchToggleRect,
@@ -581,8 +591,8 @@ internal sealed class ViewerWindow
         IntPtr hInstance = NativeMethods.GetModuleHandleW(null);
         CreateParserControls(hInstance);
         CreateTooltipWindow(hInstance);
-        _regexReferenceTooltipText = AddToolbarTooltip(_regexReferenceButton, "Regex reference");
-        _guideTooltipText = AddToolbarTooltip(_guideButton, "LogBlade guide");
+        _regexReferenceTooltipText = AddButtonTooltip(_regexReferenceButton, "Regex reference");
+        _guideTooltipText = AddButtonTooltip(_guideButton, "LogBlade guide");
         ReloadParserRules(selectRuleName: null);
         ReloadHighlightRules();
 
@@ -772,7 +782,7 @@ internal sealed class ViewerWindow
         AppTheme.ApplyTooltip(_tooltipWindow);
     }
 
-    private IntPtr AddToolbarTooltip(IntPtr button, string text)
+    private IntPtr AddButtonTooltip(IntPtr button, string text)
     {
         if (_tooltipWindow == IntPtr.Zero || button == IntPtr.Zero)
         {
@@ -804,6 +814,41 @@ internal sealed class ViewerWindow
         }
 
         return tooltipText;
+    }
+
+    private void RemoveButtonTooltip(IntPtr button, ref IntPtr tooltipText)
+    {
+        if (_tooltipWindow != IntPtr.Zero && button != IntPtr.Zero)
+        {
+            NativeMethods.TOOLINFOW toolInfo = new()
+            {
+                cbSize = (uint)Marshal.SizeOf<NativeMethods.TOOLINFOW>(),
+                uFlags = NativeMethods.TTF_IDISHWND | NativeMethods.TTF_SUBCLASS,
+                hwnd = _hwnd,
+                uId = (nuint)button,
+                lpszText = tooltipText
+            };
+            IntPtr toolInfoPointer = Marshal.AllocHGlobal(Marshal.SizeOf<NativeMethods.TOOLINFOW>());
+            try
+            {
+                Marshal.StructureToPtr(toolInfo, toolInfoPointer, fDeleteOld: false);
+                NativeMethods.SendMessageW(
+                    _tooltipWindow,
+                    NativeMethods.TTM_DELTOOLW,
+                    IntPtr.Zero,
+                    toolInfoPointer);
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(toolInfoPointer);
+            }
+        }
+
+        if (tooltipText != IntPtr.Zero)
+        {
+            Marshal.FreeHGlobal(tooltipText);
+            tooltipText = IntPtr.Zero;
+        }
     }
 
     private void AddSearchInputTooltip(SearchLevelState level)
@@ -2256,6 +2301,28 @@ internal sealed class ViewerWindow
             NativeMethods.GWLP_WNDPROC,
             Marshal.GetFunctionPointerForDelegate(s_searchEditProc));
 
+        level.MoveUpButton = NativeMethods.CreateWindowExW(
+            0,
+            "BUTTON",
+            SearchMoveUpGlyph,
+            NativeMethods.WS_CHILD | NativeMethods.WS_TABSTOP | NativeMethods.BS_PUSHBUTTON,
+            0,
+            0,
+            1,
+            1,
+            _hwnd,
+            IntPtr.Zero,
+            hInstance,
+            IntPtr.Zero);
+
+        if (level.MoveUpButton == IntPtr.Zero)
+        {
+            throw new InvalidOperationException("CreateWindowExW failed for search move-up button.");
+        }
+
+        NativeMethods.SendMessageW(level.MoveUpButton, NativeMethods.WM_SETFONT, _font, new IntPtr(1));
+        level.MoveUpTooltipText = AddButtonTooltip(level.MoveUpButton, "Move search up");
+
         level.RegexCheckbox = NativeMethods.CreateWindowExW(
             0,
             "BUTTON",
@@ -2860,6 +2927,51 @@ internal sealed class ViewerWindow
 
     internal static bool GetDefaultSearchInputVisibility(bool isParserFilter) => !isParserFilter;
 
+    internal static int GetManualSearchMoveUpTargetIndex(
+        int searchIndex,
+        int parserFilterCount,
+        int activeSearchCount)
+    {
+        int activeCount = Math.Max(0, activeSearchCount);
+        int firstManualIndex = Math.Clamp(parserFilterCount, 0, activeCount);
+        return searchIndex > firstManualIndex && searchIndex < activeCount
+            ? searchIndex - 1
+            : -1;
+    }
+
+    internal static int CalculateSearchMoveUpButtonWidth(
+        int searchIndex,
+        int parserFilterCount,
+        int activeSearchCount,
+        int availableWidth)
+    {
+        bool canMoveUp = GetManualSearchMoveUpTargetIndex(
+            searchIndex,
+            parserFilterCount,
+            activeSearchCount) >= 0;
+        return canMoveUp && availableWidth > SearchMoveUpButtonWidth + SearchControlGap
+            ? SearchMoveUpButtonWidth
+            : 0;
+    }
+
+    internal static bool TryMoveManualSearchUp(
+        IList<ManualSearchMoveState> states,
+        int searchIndex,
+        int parserFilterCount)
+    {
+        int targetIndex = GetManualSearchMoveUpTargetIndex(
+            searchIndex,
+            parserFilterCount,
+            states.Count);
+        if (targetIndex < 0)
+        {
+            return false;
+        }
+
+        (states[targetIndex], states[searchIndex]) = (states[searchIndex], states[targetIndex]);
+        return true;
+    }
+
     private bool IsSearchInputVisible(int inputIndex) =>
         inputIndex >= 0 &&
         inputIndex < _activeSearchLevelCount &&
@@ -2969,6 +3081,19 @@ internal sealed class ViewerWindow
         foreach (SearchLevelState level in _searchLevels)
         {
             if (level.InputVisibilityButton == hwnd)
+            {
+                return level;
+            }
+        }
+
+        return null;
+    }
+
+    private SearchLevelState? FindSearchLevelByMoveUpButton(IntPtr hwnd)
+    {
+        foreach (SearchLevelState level in _searchLevels)
+        {
+            if (level.MoveUpButton == hwnd)
             {
                 return level;
             }
@@ -3092,6 +3217,73 @@ internal sealed class ViewerWindow
         {
             ReadSearchLevelFromControls(level);
         }
+    }
+
+    private void MoveManualSearchUp(int searchIndex)
+    {
+        int targetIndex = GetManualSearchMoveUpTargetIndex(
+            searchIndex,
+            _parserFilterLevelCount,
+            _activeSearchLevelCount);
+        if (targetIndex < 0)
+        {
+            return;
+        }
+
+        ReadAllSearchLevelsFromControls();
+        SearchOptions[] previousOptions = GetActiveSearchOptions();
+        ManualSearchMoveState[] states = new ManualSearchMoveState[_activeSearchLevelCount];
+        for (int i = 0; i < states.Length; i++)
+        {
+            SearchLevelState level = _searchLevels[i];
+            states[i] = new ManualSearchMoveState(
+                new SearchOptions(level.Query, level.UseRegex, level.IgnoreCase, level.InvertMatch),
+                level.ShowInputPane,
+                level.CustomResultRatio);
+        }
+
+        NativeMethods.SendMessageW(
+            _searchLevels[searchIndex].SearchEdit,
+            NativeMethods.EM_GETSEL,
+            out int selectionStart,
+            out int selectionEnd);
+        if (!TryMoveManualSearchUp(states, searchIndex, _parserFilterLevelCount))
+        {
+            return;
+        }
+
+        _updatingSearchControls = true;
+        try
+        {
+            ApplyManualSearchMoveState(_searchLevels[targetIndex], states[targetIndex]);
+            ApplyManualSearchMoveState(_searchLevels[searchIndex], states[searchIndex]);
+        }
+        finally
+        {
+            _updatingSearchControls = false;
+        }
+
+        EndSearchResultsResize();
+        RestartSearchAfterInputChange(targetIndex, previousOptions);
+        NativeMethods.SetFocus(_searchLevels[targetIndex].SearchEdit);
+        NativeMethods.SendMessageW(
+            _searchLevels[targetIndex].SearchEdit,
+            NativeMethods.EM_SETSEL,
+            new IntPtr(selectionStart),
+            new IntPtr(selectionEnd));
+    }
+
+    private void ApplyManualSearchMoveState(SearchLevelState level, ManualSearchMoveState state)
+    {
+        SetSearchLevelControls(
+            level,
+            new SearchLevelSnapshot(
+                state.Options.Query,
+                state.Options.UseRegex,
+                state.Options.IgnoreCase,
+                state.Options.InvertMatch));
+        SetSearchLevelInputVisibility(level, state.ShowInputPane);
+        level.CustomResultRatio = state.CustomResultRatio;
     }
 
     private void NormalizeSearchLevelsFromControls()
@@ -4176,6 +4368,13 @@ internal sealed class ViewerWindow
             level.SearchEdit = IntPtr.Zero;
         }
 
+        if (level.MoveUpButton != IntPtr.Zero)
+        {
+            RemoveButtonTooltip(level.MoveUpButton, ref level.MoveUpTooltipText);
+            NativeMethods.DestroyWindow(level.MoveUpButton);
+            level.MoveUpButton = IntPtr.Zero;
+        }
+
         if (level.RegexCheckbox != IntPtr.Zero)
         {
             NativeMethods.DestroyWindow(level.RegexCheckbox);
@@ -4433,6 +4632,13 @@ internal sealed class ViewerWindow
 
         if (_updatingSearchControls)
         {
+            return;
+        }
+
+        SearchLevelState? moveUpLevel = FindSearchLevelByMoveUpButton(lParam);
+        if (moveUpLevel is not null && notification == NativeMethods.BN_CLICKED)
+        {
+            MoveManualSearchUp(_searchLevels.IndexOf(moveUpLevel));
             return;
         }
 
@@ -6694,11 +6900,31 @@ internal sealed class ViewerWindow
                 right = regexRight,
                 bottom = inputRowRect.bottom
             };
+            int editRight = Math.Max(inputRowRect.left, regexRect.left - SearchToggleGap);
+            NativeMethods.RECT moveUpRect = CreateZeroRect();
+            int availableMoveUpWidth = Math.Max(0, editRight - editLeft);
+            int moveUpButtonWidth = CalculateSearchMoveUpButtonWidth(
+                i,
+                _parserFilterLevelCount,
+                _activeSearchLevelCount,
+                availableMoveUpWidth);
+            if (moveUpButtonWidth > 0)
+            {
+                moveUpRect = new NativeMethods.RECT
+                {
+                    left = editRight - moveUpButtonWidth,
+                    top = inputRowRect.top,
+                    right = editRight,
+                    bottom = inputRowRect.bottom
+                };
+                editRight = Math.Max(inputRowRect.left, moveUpRect.left - SearchControlGap);
+            }
+
             NativeMethods.RECT editRect = new()
             {
                 left = editLeft,
                 top = inputRowRect.top,
-                right = Math.Max(inputRowRect.left, regexRect.left - SearchToggleGap),
+                right = editRight,
                 bottom = inputRowRect.bottom
             };
 
@@ -6728,6 +6954,7 @@ internal sealed class ViewerWindow
             searchLevelLayouts[i] = new SearchLevelLayout(
                 inputVisibilityRect,
                 editRect,
+                moveUpRect,
                 regexRect,
                 ignoreCaseRect,
                 invertMatchRect,
@@ -6993,6 +7220,13 @@ internal sealed class ViewerWindow
                 GetRectHeight(levelLayout.SearchEditRect),
                 false);
             NativeMethods.MoveWindow(
+                level.MoveUpButton,
+                levelLayout.SearchMoveUpButtonRect.left,
+                levelLayout.SearchMoveUpButtonRect.top,
+                GetRectWidth(levelLayout.SearchMoveUpButtonRect),
+                GetRectHeight(levelLayout.SearchMoveUpButtonRect),
+                false);
+            NativeMethods.MoveWindow(
                 level.RegexCheckbox,
                 levelLayout.SearchRegexToggleRect.left,
                 levelLayout.SearchRegexToggleRect.top,
@@ -7019,6 +7253,11 @@ internal sealed class ViewerWindow
                 level.InputVisibilityButton,
                 IsZeroRect(levelLayout.InputVisibilityButtonRect) ? NativeMethods.SW_HIDE : NativeMethods.SW_SHOW);
             NativeMethods.ShowWindow(level.SearchEdit, showControlsCommand);
+            NativeMethods.ShowWindow(
+                level.MoveUpButton,
+                controlsVisible && !IsZeroRect(levelLayout.SearchMoveUpButtonRect)
+                    ? NativeMethods.SW_SHOW
+                    : NativeMethods.SW_HIDE);
             NativeMethods.ShowWindow(level.RegexCheckbox, showControlsCommand);
             NativeMethods.ShowWindow(level.IgnoreCaseCheckbox, showControlsCommand);
             NativeMethods.ShowWindow(level.InvertMatchCheckbox, showControlsCommand);

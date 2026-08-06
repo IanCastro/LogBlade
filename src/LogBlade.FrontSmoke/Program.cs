@@ -48,6 +48,7 @@ internal static class Program
             Run("parser processing equivalence", RunParserProcessingEquivalence);
             Run("search input visibility", RunSearchInputVisibility);
             Run("search tab navigation", RunSearchTabNavigation);
+            Run("manual search reordering", RunManualSearchReordering);
             Run("shift page selection", RunShiftPageSelection);
             Run("panel divider resize", RunPanelDividerResize);
             Run("viewport minimum height", RunViewportMinimumHeight);
@@ -774,6 +775,114 @@ internal static class Program
             ViewerWindow.IsSearchEditTabTarget(isParserFilter: false, isEnabled: true, isVisible: true),
             true);
     }
+
+    private static void RunManualSearchReordering()
+    {
+        ManualSearchMoveState f1 = SearchMoveState(
+            "F1",
+            useRegex: false,
+            ignoreCase: false,
+            invertMatch: false,
+            showInputPane: true,
+            customResultRatio: 0.10d);
+        ManualSearchMoveState f2 = SearchMoveState(
+            "F2",
+            useRegex: true,
+            ignoreCase: true,
+            invertMatch: false,
+            showInputPane: false,
+            customResultRatio: 0.20d);
+        ManualSearchMoveState f3 = SearchMoveState(
+            "F3",
+            useRegex: true,
+            ignoreCase: false,
+            invertMatch: true,
+            showInputPane: true,
+            customResultRatio: 0.70d);
+
+        var moveSecond = new List<ManualSearchMoveState> { f1, f2, f3 };
+        AssertEqual(
+            "second manual search can move up",
+            ViewerWindow.TryMoveManualSearchUp(moveSecond, searchIndex: 1, parserFilterCount: 0),
+            true);
+        AssertSequence(
+            "moving F2 swaps it with F1",
+            moveSecond.Select(state => state.Options.Query).ToArray(),
+            "F2",
+            "F1",
+            "F3");
+        AssertEqual("moving F2 preserves its complete state", moveSecond[0], f2);
+        AssertEqual("moving F2 preserves F1 complete state", moveSecond[1], f1);
+
+        var moveThird = new List<ManualSearchMoveState> { f1, f2, f3 };
+        AssertEqual(
+            "third manual search can move up",
+            ViewerWindow.TryMoveManualSearchUp(moveThird, searchIndex: 2, parserFilterCount: 0),
+            true);
+        AssertSequence(
+            "moving F3 swaps it with F2",
+            moveThird.Select(state => state.Options.Query).ToArray(),
+            "F1",
+            "F3",
+            "F2");
+        AssertEqual("moving F3 preserves its complete state", moveThird[1], f3);
+        AssertEqual("moving F3 preserves F2 complete state", moveThird[2], f2);
+
+        ManualSearchMoveState p1 = SearchMoveState("P1", true, false, false, false, 0.10d);
+        ManualSearchMoveState p2 = SearchMoveState("P2", true, false, false, false, 0.10d);
+        var parserAndManual = new List<ManualSearchMoveState> { p1, p2, f1, f2 };
+        AssertEqual(
+            "first manual search cannot cross parser filters",
+            ViewerWindow.TryMoveManualSearchUp(parserAndManual, searchIndex: 2, parserFilterCount: 2),
+            false);
+        AssertSequence(
+            "parser filter order remains unchanged",
+            parserAndManual.Select(state => state.Options.Query).ToArray(),
+            "P1",
+            "P2",
+            "F1",
+            "F2");
+        AssertEqual(
+            "later manual search moves within the manual block",
+            ViewerWindow.TryMoveManualSearchUp(parserAndManual, searchIndex: 3, parserFilterCount: 2),
+            true);
+        AssertSequence(
+            "manual reorder preserves parser prefix",
+            parserAndManual.Select(state => state.Options.Query).ToArray(),
+            "P1",
+            "P2",
+            "F2",
+            "F1");
+
+        AssertEqual(
+            "first manual search has no move button",
+            ViewerWindow.CalculateSearchMoveUpButtonWidth(0, 0, 3, availableWidth: 200),
+            0);
+        AssertEqual(
+            "second manual search has a move button",
+            ViewerWindow.CalculateSearchMoveUpButtonWidth(1, 0, 3, availableWidth: 200),
+            24);
+        AssertEqual(
+            "trailing empty search has no move button",
+            ViewerWindow.CalculateSearchMoveUpButtonWidth(3, 0, 3, availableWidth: 200),
+            0);
+        AssertEqual(
+            "move button yields its space in a narrow row",
+            ViewerWindow.CalculateSearchMoveUpButtonWidth(1, 0, 3, availableWidth: 28),
+            0);
+    }
+
+    private static ManualSearchMoveState SearchMoveState(
+        string query,
+        bool useRegex,
+        bool ignoreCase,
+        bool invertMatch,
+        bool showInputPane,
+        double? customResultRatio) =>
+        new(
+            new SearchOptions(query, useRegex, ignoreCase, invertMatch),
+            showInputPane,
+            customResultRatio);
 
     private static void RunShiftPageSelection()
     {
