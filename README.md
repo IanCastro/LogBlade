@@ -24,11 +24,12 @@ LogBlade opens large text logs without building a global line index before showi
 ### Highlights
 
 - Progressive, viewport-first loading for large files.
-- Multi-stage text or regular-expression filtering.
+- Multi-stage text or regular-expression filtering with keyboard navigation and manual reordering.
 - Configurable display parsers for structured log records.
 - Custom highlighting rules with foreground, background, bold, and italic styles.
 - Live updates when an open file grows.
-- Open a file from the UI or command line, or paste text from the clipboard.
+- Open files from the UI, command line, or Explorer drag-and-drop, or paste text from the clipboard.
+- Built-in dark and light themes, plus editable custom palettes.
 - Import and export parser and highlighting configurations.
 - Portable NativeAOT executable for Windows x64.
 
@@ -70,8 +71,8 @@ Requirements: Windows x64 and the .NET 8 SDK with the NativeAOT build prerequisi
 ```powershell
 .\test-back.ps1
 .\test-front.ps1
-.\package.ps1 -Version 0.1.0-beta.3 -RequireNativeAot
-.\release.ps1 -Version 0.1.0-beta.3 -RequireNativeAot
+.\package.ps1 -Version 0.1.0-beta.4 -RequireNativeAot
+.\release.ps1 -Version 0.1.0-beta.4 -RequireNativeAot
 ```
 
 The final ZIP and checksum file are written to `artifacts\release`.
@@ -83,11 +84,12 @@ O LogBlade abre logs de texto grandes sem precisar criar um índice global de li
 ### Principais recursos
 
 - Carregamento progressivo que prioriza a área visível em arquivos grandes.
-- Filtros de texto ou expressão regular em múltiplas etapas.
+- Filtros de texto ou expressão regular em múltiplas etapas, com navegação por teclado e reordenação manual.
 - Parsers configuráveis para exibir registros estruturados.
 - Regras de destaque com cores, negrito e itálico.
 - Atualização ao vivo quando o arquivo aberto cresce.
-- Abertura pela interface ou linha de comando e leitura de texto da área de transferência.
+- Abertura pela interface, linha de comando ou arrastar e soltar do Explorer, além de texto da área de transferência.
+- Temas escuro e claro embutidos, além de paletas personalizadas editáveis.
 - Importação e exportação de configurações de parser e destaque.
 - Executável NativeAOT portátil para Windows x64.
 
