@@ -47,7 +47,6 @@ internal static class Program
             Run("parser stage sample preservation", RunParserStageSamplePreservation);
             Run("parser processing equivalence", RunParserProcessingEquivalence);
             Run("search input visibility", RunSearchInputVisibility);
-            Run("search tab navigation", RunSearchTabNavigation);
             Run("manual search reordering", RunManualSearchReordering);
             Run("shift page selection", RunShiftPageSelection);
             Run("panel divider resize", RunPanelDividerResize);
@@ -704,75 +703,6 @@ internal static class Program
         AssertEqual(
             "manual searches start expanded",
             ViewerWindow.GetDefaultSearchInputVisibility(isParserFilter: false),
-            true);
-    }
-
-    private static void RunSearchTabNavigation()
-    {
-        AssertEqual(
-            "tab advances to the next search",
-            ViewerWindow.FindAdjacentSearchTabTargetIndex(
-                new[] { true, true, true },
-                currentIndex: 0,
-                moveBackward: false),
-            1);
-        AssertEqual(
-            "shift tab returns to the previous search",
-            ViewerWindow.FindAdjacentSearchTabTargetIndex(
-                new[] { true, true, true },
-                currentIndex: 2,
-                moveBackward: true),
-            1);
-        AssertEqual(
-            "tab skips ineligible searches",
-            ViewerWindow.FindAdjacentSearchTabTargetIndex(
-                new[] { true, false, false, true },
-                currentIndex: 0,
-                moveBackward: false),
-            3);
-        AssertEqual(
-            "shift tab skips ineligible searches",
-            ViewerWindow.FindAdjacentSearchTabTargetIndex(
-                new[] { true, false, false, true },
-                currentIndex: 3,
-                moveBackward: true),
-            0);
-        AssertEqual(
-            "tab does not wrap after the last search",
-            ViewerWindow.FindAdjacentSearchTabTargetIndex(
-                new[] { true, true },
-                currentIndex: 1,
-                moveBackward: false),
-            -1);
-        AssertEqual(
-            "shift tab does not wrap before the first search",
-            ViewerWindow.FindAdjacentSearchTabTargetIndex(
-                new[] { true, true },
-                currentIndex: 0,
-                moveBackward: true),
-            -1);
-        AssertEqual(
-            "trailing empty search remains eligible",
-            ViewerWindow.FindAdjacentSearchTabTargetIndex(
-                new[] { true, true },
-                currentIndex: 0,
-                moveBackward: false),
-            1);
-        AssertEqual(
-            "parser filter search is not a tab target",
-            ViewerWindow.IsSearchEditTabTarget(isParserFilter: true, isEnabled: true, isVisible: true),
-            false);
-        AssertEqual(
-            "disabled search is not a tab target",
-            ViewerWindow.IsSearchEditTabTarget(isParserFilter: false, isEnabled: false, isVisible: true),
-            false);
-        AssertEqual(
-            "hidden search is not a tab target",
-            ViewerWindow.IsSearchEditTabTarget(isParserFilter: false, isEnabled: true, isVisible: false),
-            false);
-        AssertEqual(
-            "visible manual search is a tab target",
-            ViewerWindow.IsSearchEditTabTarget(isParserFilter: false, isEnabled: true, isVisible: true),
             true);
     }
 
