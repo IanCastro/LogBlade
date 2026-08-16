@@ -49,6 +49,7 @@ internal static class Program
             Run("parser processing equivalence", RunParserProcessingEquivalence);
             Run("search input visibility", RunSearchInputVisibility);
             Run("manual search reordering", RunManualSearchReordering);
+            Run("detached filter branches", RunDetachedFilterBranches);
             Run("window handle target resolution", RunWindowHandleTargetResolution);
             Run("shift page selection", RunShiftPageSelection);
             Run("panel divider resize", RunPanelDividerResize);
@@ -140,6 +141,7 @@ internal static class Program
         AssertContentContains("LogBlade guide features", featureText, "Highlight important records");
         AssertContentContains("LogBlade guide features", featureText, "Ctrl+Shift+C");
         AssertContentContains("LogBlade guide features", featureText, "Ctrl+Shift+S");
+        AssertContentContains("LogBlade guide features", featureText, "compare two branches");
         AssertContentContains("LogBlade guide features", featureText, "Use the .* button");
         AssertEqual(
             "opening data is not a key feature",
@@ -848,6 +850,39 @@ internal static class Program
         {
             handle.Free();
         }
+    }
+
+    private static void RunDetachedFilterBranches()
+    {
+        object common = new();
+        object mainFirst = new();
+        object mainSecond = new();
+        var main = new List<object> { common, mainFirst, mainSecond };
+        var detached = new List<object>();
+
+        ViewerWindow.DetachBranchSuffix(main, detached, startIndex: 1);
+        AssertEqual("detach preserves common prefix", main.Count, 1);
+        AssertEqual("detach keeps common identity", ReferenceEquals(main[0], common), true);
+        AssertEqual("detach moves complete suffix", detached.Count, 2);
+        AssertEqual("detach keeps first suffix identity", ReferenceEquals(detached[0], mainFirst), true);
+        AssertEqual("detach keeps second suffix identity", ReferenceEquals(detached[1], mainSecond), true);
+
+        object parallel = new();
+        main.Add(parallel);
+        ViewerWindow.SwapBranchSuffix(main, detached, commonPrefixCount: 1);
+        AssertEqual("swap preserves common prefix", ReferenceEquals(main[0], common), true);
+        AssertEqual("detached suffix becomes main", ReferenceEquals(main[1], mainFirst), true);
+        AssertEqual("main suffix becomes detached", ReferenceEquals(detached[0], parallel), true);
+
+        ViewerWindow.SwapBranchSuffix(main, detached, commonPrefixCount: 1);
+        AssertEqual("second swap restores main suffix", ReferenceEquals(main[1], parallel), true);
+        AssertEqual("second swap restores detached suffix", ReferenceEquals(detached[0], mainFirst), true);
+
+        main.RemoveAt(1);
+        ViewerWindow.ReattachBranchSuffix(main, detached);
+        AssertEqual("reattach empties detached list", detached.Count, 0);
+        AssertEqual("reattach preserves first identity", ReferenceEquals(main[1], mainFirst), true);
+        AssertEqual("reattach preserves second identity", ReferenceEquals(main[2], mainSecond), true);
     }
 
     private sealed class WindowHandleTargetFixture

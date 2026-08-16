@@ -7,8 +7,9 @@ internal sealed class DetachedFilterWindow : IDisposable
     private const int MinimumWidth = 620;
     private const int MinimumHeight = 320;
     private const int ToolbarHeight = 38;
+    private const int FooterHeight = 30;
     private const int ToolbarPadding = 5;
-    private const int ReattachButtonWidth = 92;
+    private const int ReattachButtonWidth = 122;
     private const int ReattachButtonHeight = 28;
 
     private static readonly NativeMethods.WindowProc s_wndProc = WindowProc;
@@ -22,6 +23,7 @@ internal sealed class DetachedFilterWindow : IDisposable
     private GCHandle _selfHandle;
     private bool _registeredAuxiliary;
     private bool _suppressCloseRequest;
+    private bool? _hasMainBranchAction;
 
     public DetachedFilterWindow(ViewerWindow owner, IntPtr ownerHwnd, IntPtr font)
     {
@@ -86,6 +88,20 @@ internal sealed class DetachedFilterWindow : IDisposable
         }
     }
 
+    public void SetBranchAction(bool hasMainBranch)
+    {
+        if (_reattachButton == IntPtr.Zero || _hasMainBranchAction == hasMainBranch)
+        {
+            return;
+        }
+
+        _hasMainBranchAction = hasMainBranch;
+        NativeMethods.SetWindowTextW(
+            _reattachButton,
+            hasMainBranch ? "Swap with main" : "Reattach");
+        RequestLayout();
+    }
+
     public bool TryHandleTabNavigation(NativeMethods.MSG message)
     {
         if (_hwnd == IntPtr.Zero ||
@@ -126,6 +142,24 @@ internal sealed class DetachedFilterWindow : IDisposable
         }
 
         NativeMethods.RedrawWindow(_hwnd, IntPtr.Zero, IntPtr.Zero, flags);
+    }
+
+    public void InvalidateFooter()
+    {
+        if (_hwnd == IntPtr.Zero)
+        {
+            return;
+        }
+
+        NativeMethods.GetClientRect(_hwnd, out NativeMethods.RECT client);
+        NativeMethods.RECT footer = new()
+        {
+            left = client.left,
+            top = Math.Max(client.top, client.bottom - FooterHeight),
+            right = client.right,
+            bottom = client.bottom
+        };
+        NativeMethods.InvalidateRect(_hwnd, ref footer, false);
     }
 
     public void Dispose() => CloseWithoutRemoving();
@@ -233,7 +267,7 @@ internal sealed class DetachedFilterWindow : IDisposable
                 case NativeMethods.WM_ERASEBKGND:
                     return new IntPtr(1);
                 case NativeMethods.WM_PAINT:
-                    PaintBackground(hwnd);
+                    self.PaintBackground(hwnd);
                     return IntPtr.Zero;
                 case NativeMethods.WM_NCDESTROY:
                     self.OnNcDestroy(hwnd);
@@ -292,7 +326,7 @@ internal sealed class DetachedFilterWindow : IDisposable
             left = client.left,
             top = Math.Min(client.bottom, client.top + ToolbarHeight),
             right = client.right,
-            bottom = client.bottom
+            bottom = Math.Max(client.top + ToolbarHeight, client.bottom - FooterHeight)
         };
         _owner.LayoutDetachedFilterBranch(content);
     }
@@ -327,11 +361,19 @@ internal sealed class DetachedFilterWindow : IDisposable
         Marshal.StructureToPtr(info, lParam, fDeleteOld: false);
     }
 
-    private static void PaintBackground(IntPtr hwnd)
+    private void PaintBackground(IntPtr hwnd)
     {
         IntPtr hdc = NativeMethods.BeginPaint(hwnd, out NativeMethods.PAINTSTRUCT paint);
         NativeMethods.GetClientRect(hwnd, out NativeMethods.RECT client);
         NativeMethods.FillRect(hdc, ref client, AppTheme.BackgroundBrush);
+        NativeMethods.RECT footer = new()
+        {
+            left = ToolbarPadding,
+            top = Math.Max(client.top, client.bottom - FooterHeight + 3),
+            right = Math.Max(ToolbarPadding, client.right - ToolbarPadding),
+            bottom = Math.Max(client.top, client.bottom - 3)
+        };
+        _owner.PaintDetachedFilterFooter(hdc, footer);
         NativeMethods.EndPaint(hwnd, ref paint);
     }
 
@@ -346,6 +388,7 @@ internal sealed class DetachedFilterWindow : IDisposable
         NativeMethods.SetWindowLongPtrW(hwnd, NativeMethods.GWLP_USERDATA, IntPtr.Zero);
         _hwnd = IntPtr.Zero;
         _reattachButton = IntPtr.Zero;
+        _hasMainBranchAction = null;
         if (_selfHandle.IsAllocated)
         {
             _selfHandle.Free();

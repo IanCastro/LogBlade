@@ -44,6 +44,11 @@ result immediately above them without changing the saved parser.
 
 The view button at the start of an active Filter row shows or hides that Filter's
 input view. Hiding an input view does not discard its results.
+
+The detach button moves a temporary Filter and every Filter below it to a second
+window. Continue filtering in both windows to compare two branches from the same
+earlier results. Use Reattach when the main branch is empty, or Swap with main
+when both branches contain Filters.
 """),
         new(
             "Navigate large and changing logs",
@@ -143,6 +148,11 @@ result immediately above them without changing the saved parser.
 
 The view button at the start of an active Filter row shows or hides that Filter's
 input view. Hiding an input view does not discard its results.
+
+The detach button moves a temporary Filter and every Filter below it to a second
+window. Continue filtering in both windows to compare two branches from the same
+earlier results. Use Reattach when the main branch is empty, or Swap with main
+when both branches contain Filters.
 
 LARGE AND CHANGING LOGS
 

@@ -61,9 +61,11 @@ Cada nivel recebe somente os resultados aprovados pelo nivel anterior. A unidade
 
 Filters do parser formam um prefixo fixo da cascata. Searches manuais formam o sufixo editavel e recebem somente as linhas sobreviventes do ultimo Filter. Alterar um search manual inferior nao recalcula nem cancela os niveis fixos ja completos.
 
-Um Filter manual pode destacar seu proprio nivel e todos os niveis inferiores em uma unica janela filha. A cadeia continua linear e usa os mesmos readers: destacar ou reanexar nao reinicia a busca nem copia resultados. Enquanto a janela filha estiver aberta, a principal nao oferece a linha vazia para criar uma cadeia paralela. Somente uma cadeia pode ficar destacada, e Filters do parser permanecem na principal.
+Um Filter manual pode destacar seu proprio nivel e todos os niveis inferiores em uma unica janela filha. Os Filters anteriores ao ponto de separacao formam um prefixo comum; a principal e a filha podem continuar esse prefixo com cadeias independentes. Cada branch possui processamento, progresso, erro, stale e posicao proprios, mas reutiliza os readers do prefixo comum.
 
-Fechar a janela destacada pelo `X` remove a cadeia destacada depois de confirmacao. `Reattach` devolve os mesmos controles e panes para a principal. Trocar ou configurar o parser reanexa a cadeia antes de reconstruir os niveis fixos do parser.
+Somente uma janela filha pode existir. Filters do parser permanecem no prefixo da principal e nao podem ser destacados. Se a branch principal estiver vazia, `Reattach` devolve a cadeia filha para a principal. Se ambas estiverem ativas e estaveis, `Swap with main` troca integralmente as duas cadeias, incluindo controles, readers, scroll, selecao e status, sem recalcular os resultados.
+
+Fechar a janela destacada pelo `X` remove a cadeia destacada depois de confirmacao. Trocar ou configurar o parser preserva as duas branches e reconstroi seus resultados a partir do novo prefixo comum.
 
 No exemplo `ERROR\nfailed`, se o primeiro nivel procurar `ERROR` e o segundo procurar `failed`, o segundo nivel nao encontra resultado: `failed` e uma linha irma do mesmo registro, mas nao passou pelo primeiro nivel.
 
@@ -86,13 +88,13 @@ Alterar um nivel inferior, continuar uma busca, processar append ou retomar um c
 
 ## Exportacao com Ctrl+S
 
-- Com search ativo, incluindo uma regra de parser com Filter, `Ctrl+S` salva o ultimo nivel como TSV com cabecalho, `Text` e capturas, sem a coluna `#`.
+- Com search ativo, incluindo uma regra de parser com Filter, `Ctrl+S` salva o ultimo nivel estavel da janela que possui o foco como TSV com cabecalho, `Text` e capturas, sem a coluna `#`.
 - Sem search ativo, `Ctrl+S` salva todos os registros exibidos pelo parser. Newlines do parser sao preservados e segmentos visuais de 4096 caracteres nao criam quebras no arquivo.
 - Sem parser, a exportacao usa o texto original decodificado. As saidas sao gravadas em UTF-8 com BOM e registros sao separados por CRLF.
 
 ## Exportacao configuravel com Ctrl+Shift+S
 
-- `Ctrl+Shift+S` permite escolher o viewer principal ou qualquer nivel estavel de Filter/search como origem.
+- `Ctrl+Shift+S` permite escolher o viewer principal, o prefixo comum ou qualquer nivel estavel das branches principal e destacada como origem.
 - Searches em processamento ou stale nao sao oferecidos. Cada origem e clonada ao abrir a janela para que alteracoes posteriores da interface nao mudem a selecao exportada.
 - Text grava somente `DisplayText`, preserva newlines do parser e nao inclui quebras dos segmentos visuais de 4096.
 - TSV e CSV de Filter/search exportam `Text` e capturas, com row de headers opcional. A coluna `#` inicia desmarcada, mas pode ser incluida explicitamente. Quando houver capturas, `Text` tambem pode ser omitido. O viewer principal exporta somente os valores de `Text`, sem header ou numero de linha.
