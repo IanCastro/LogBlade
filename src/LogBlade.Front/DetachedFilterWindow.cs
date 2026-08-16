@@ -18,6 +18,8 @@ internal sealed class DetachedFilterWindow : IDisposable
     private readonly ViewerWindow _owner;
     private readonly IntPtr _ownerHwnd;
     private readonly IntPtr _font;
+    private readonly long _branchId;
+    private readonly int _branchNumber;
     private IntPtr _hwnd;
     private IntPtr _reattachButton;
     private GCHandle _selfHandle;
@@ -25,15 +27,23 @@ internal sealed class DetachedFilterWindow : IDisposable
     private bool _suppressCloseRequest;
     private bool? _hasMainBranchAction;
 
-    public DetachedFilterWindow(ViewerWindow owner, IntPtr ownerHwnd, IntPtr font)
+    public DetachedFilterWindow(
+        ViewerWindow owner,
+        IntPtr ownerHwnd,
+        IntPtr font,
+        long branchId,
+        int branchNumber)
     {
         _owner = owner;
         _ownerHwnd = ownerHwnd;
         _font = font;
+        _branchId = branchId;
+        _branchNumber = branchNumber;
     }
 
     public ViewerWindow Owner => _owner;
     public IntPtr Hwnd => _hwnd;
+    public long BranchId => _branchId;
 
     public static DetachedFilterWindow? FromHandle(IntPtr hwnd)
     {
@@ -55,7 +65,7 @@ internal sealed class DetachedFilterWindow : IDisposable
         _hwnd = NativeMethods.CreateWindowExW(
             0,
             WindowClassName,
-            "Detached filters",
+            $"Detached filters {_branchNumber}",
             (NativeMethods.WS_OVERLAPPEDWINDOW & ~NativeMethods.WS_MINIMIZEBOX) |
                 NativeMethods.WS_CLIPCHILDREN,
             NativeMethods.CW_USEDEFAULT,
@@ -228,7 +238,7 @@ internal sealed class DetachedFilterWindow : IDisposable
                 case NativeMethods.WM_COMMAND:
                     if (lParam == self._reattachButton && NativeMethods.HighWord(wParam) == NativeMethods.BN_CLICKED)
                     {
-                        self._owner.ReattachDetachedFilterBranch();
+                        self._owner.ReattachDetachedFilterBranch(self._branchId);
                     }
                     else
                     {
@@ -237,10 +247,10 @@ internal sealed class DetachedFilterWindow : IDisposable
 
                     return IntPtr.Zero;
                 case NativeMethods.WM_MOUSEMOVE:
-                    self._owner.OnDetachedFilterMouseMove(lParam);
+                    self._owner.OnDetachedFilterMouseMove(self._branchId, lParam);
                     return IntPtr.Zero;
                 case NativeMethods.WM_LBUTTONUP:
-                    self._owner.OnDetachedFilterMouseUp();
+                    self._owner.OnDetachedFilterMouseUp(self._branchId);
                     return IntPtr.Zero;
                 case NativeMethods.WM_SETCURSOR:
                     if (self._owner.IsSearchPanelResizeActive)
@@ -258,7 +268,8 @@ internal sealed class DetachedFilterWindow : IDisposable
 
                     break;
                 case NativeMethods.WM_CLOSE:
-                    if (self._suppressCloseRequest || self._owner.ConfirmRemoveDetachedFilterBranch(hwnd))
+                    if (self._suppressCloseRequest ||
+                        self._owner.ConfirmRemoveDetachedFilterBranch(self._branchId, hwnd))
                     {
                         NativeMethods.DestroyWindow(hwnd);
                     }
@@ -328,7 +339,7 @@ internal sealed class DetachedFilterWindow : IDisposable
             right = client.right,
             bottom = Math.Max(client.top + ToolbarHeight, client.bottom - FooterHeight)
         };
-        _owner.LayoutDetachedFilterBranch(content);
+        _owner.LayoutDetachedFilterBranch(_branchId, content);
     }
 
     private IntPtr GetDirectChild(IntPtr hwnd)
@@ -373,7 +384,7 @@ internal sealed class DetachedFilterWindow : IDisposable
             right = Math.Max(ToolbarPadding, client.right - ToolbarPadding),
             bottom = Math.Max(client.top, client.bottom - 3)
         };
-        _owner.PaintDetachedFilterFooter(hdc, footer);
+        _owner.PaintDetachedFilterFooter(_branchId, hdc, footer);
         NativeMethods.EndPaint(hwnd, ref paint);
     }
 

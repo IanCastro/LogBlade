@@ -61,11 +61,13 @@ Cada nivel recebe somente os resultados aprovados pelo nivel anterior. A unidade
 
 Filters do parser formam um prefixo fixo da cascata. Searches manuais formam o sufixo editavel e recebem somente as linhas sobreviventes do ultimo Filter. Alterar um search manual inferior nao recalcula nem cancela os niveis fixos ja completos.
 
-Um Filter manual pode destacar seu proprio nivel e todos os niveis inferiores em uma unica janela filha. Os Filters anteriores ao ponto de separacao formam um prefixo comum; a principal e a filha podem continuar esse prefixo com cadeias independentes. Cada branch possui processamento, progresso, erro, stale e posicao proprios, mas reutiliza os readers do prefixo comum.
+Um Filter manual pode destacar seu proprio nivel e todos os niveis inferiores em uma janela filha. Os Filters anteriores ao primeiro ponto de separacao formam um prefixo comum; a principal e todas as janelas filhas podem continuar esse prefixo com cadeias independentes. Cada branch possui processamento, progresso, erro, stale e posicao proprios, mas reutiliza os readers do prefixo comum.
 
-Somente uma janela filha pode existir. Filters do parser permanecem no prefixo da principal e nao podem ser destacados. Se a branch principal estiver vazia, `Reattach` devolve a cadeia filha para a principal. Se ambas estiverem ativas e estaveis, `Swap with main` troca integralmente as duas cadeias, incluindo controles, readers, scroll, selecao e status, sem recalcular os resultados.
+O primeiro detach pode comecar em qualquer Filter manual. Enquanto existirem janelas filhas, somente a branch principal inteira, iniciada logo depois do prefixo comum, pode ser destacada novamente. Isso cria quantas branches irmas forem necessarias sem permitir detach aninhado dentro das filhas. Filters do parser permanecem no prefixo da principal e nao podem ser destacados.
 
-Fechar a janela destacada pelo `X` remove a cadeia destacada depois de confirmacao. Trocar ou configurar o parser preserva as duas branches e reconstroi seus resultados a partir do novo prefixo comum.
+Se a branch principal estiver vazia, `Reattach` devolve a cadeia da filha escolhida para a principal e fecha somente essa janela. Se ambas estiverem ativas e estaveis, `Swap with main` troca integralmente as duas cadeias, incluindo controles, readers, scroll, selecao e status, sem recalcular os resultados. As demais branches nao sao alteradas.
+
+Fechar uma janela destacada pelo `X` remove somente sua cadeia depois de confirmacao. Trocar ou configurar o parser preserva todas as branches e reconstroi seus resultados a partir do novo prefixo comum. Ao fechar ou reanexar a ultima filha, a cadeia principal volta ao modo normal e qualquer Filter manual pode iniciar um novo detach.
 
 No exemplo `ERROR\nfailed`, se o primeiro nivel procurar `ERROR` e o segundo procurar `failed`, o segundo nivel nao encontra resultado: `failed` e uma linha irma do mesmo registro, mas nao passou pelo primeiro nivel.
 
@@ -94,7 +96,7 @@ Alterar um nivel inferior, continuar uma busca, processar append ou retomar um c
 
 ## Exportacao configuravel com Ctrl+Shift+S
 
-- `Ctrl+Shift+S` permite escolher o viewer principal, o prefixo comum ou qualquer nivel estavel das branches principal e destacada como origem.
+- `Ctrl+Shift+S` permite escolher o viewer principal, o prefixo comum ou qualquer nivel estavel das branches principal e destacadas como origem.
 - Searches em processamento ou stale nao sao oferecidos. Cada origem e clonada ao abrir a janela para que alteracoes posteriores da interface nao mudem a selecao exportada.
 - Text grava somente `DisplayText`, preserva newlines do parser e nao inclui quebras dos segmentos visuais de 4096.
 - TSV e CSV de Filter/search exportam `Text` e capturas, com row de headers opcional. A coluna `#` inicia desmarcada, mas pode ser incluida explicitamente. Quando houver capturas, `Text` tambem pode ser omitido. O viewer principal exporta somente os valores de `Text`, sem header ou numero de linha.

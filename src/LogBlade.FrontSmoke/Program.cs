@@ -141,7 +141,7 @@ internal static class Program
         AssertContentContains("LogBlade guide features", featureText, "Highlight important records");
         AssertContentContains("LogBlade guide features", featureText, "Ctrl+Shift+C");
         AssertContentContains("LogBlade guide features", featureText, "Ctrl+Shift+S");
-        AssertContentContains("LogBlade guide features", featureText, "compare two branches");
+        AssertContentContains("LogBlade guide features", featureText, "compare multiple");
         AssertContentContains("LogBlade guide features", featureText, "Use the .* button");
         AssertEqual(
             "opening data is not a key feature",
@@ -821,8 +821,24 @@ internal static class Program
             ViewerWindow.CanDetachManualSearch(0, 1, 4, detachedBranchOpen: false, isParserFilter: true),
             false);
         AssertEqual(
-            "second detached branch is blocked",
-            ViewerWindow.CanDetachManualSearch(2, 1, 4, detachedBranchOpen: true, isParserFilter: false),
+            "sibling branch root can detach",
+            ViewerWindow.CanDetachManualSearch(
+                2,
+                1,
+                4,
+                detachedBranchOpen: true,
+                isParserFilter: false,
+                commonPrefixCount: 2),
+            true);
+        AssertEqual(
+            "deeper main suffix cannot create a sibling",
+            ViewerWindow.CanDetachManualSearch(
+                3,
+                1,
+                4,
+                detachedBranchOpen: true,
+                isParserFilter: false,
+                commonPrefixCount: 2),
             false);
     }
 
@@ -859,6 +875,7 @@ internal static class Program
         object mainSecond = new();
         var main = new List<object> { common, mainFirst, mainSecond };
         var detached = new List<object>();
+        var secondDetached = new List<object>();
 
         ViewerWindow.DetachBranchSuffix(main, detached, startIndex: 1);
         AssertEqual("detach preserves common prefix", main.Count, 1);
@@ -868,14 +885,25 @@ internal static class Program
         AssertEqual("detach keeps second suffix identity", ReferenceEquals(detached[1], mainSecond), true);
 
         object parallel = new();
+        object parallelSecond = new();
         main.Add(parallel);
+        main.Add(parallelSecond);
+        ViewerWindow.DetachBranchSuffix(main, secondDetached, startIndex: 1);
+        AssertEqual("second detach preserves common prefix", main.Count, 1);
+        AssertEqual("second detach keeps its first identity", ReferenceEquals(secondDetached[0], parallel), true);
+        AssertEqual("second detach keeps its second identity", ReferenceEquals(secondDetached[1], parallelSecond), true);
+        AssertEqual("second detach leaves first branch unchanged", ReferenceEquals(detached[0], mainFirst), true);
+
+        object replacement = new();
+        main.Add(replacement);
         ViewerWindow.SwapBranchSuffix(main, detached, commonPrefixCount: 1);
         AssertEqual("swap preserves common prefix", ReferenceEquals(main[0], common), true);
         AssertEqual("detached suffix becomes main", ReferenceEquals(main[1], mainFirst), true);
-        AssertEqual("main suffix becomes detached", ReferenceEquals(detached[0], parallel), true);
+        AssertEqual("main suffix becomes detached", ReferenceEquals(detached[0], replacement), true);
+        AssertEqual("swap leaves sibling branch unchanged", ReferenceEquals(secondDetached[0], parallel), true);
 
         ViewerWindow.SwapBranchSuffix(main, detached, commonPrefixCount: 1);
-        AssertEqual("second swap restores main suffix", ReferenceEquals(main[1], parallel), true);
+        AssertEqual("second swap restores main suffix", ReferenceEquals(main[1], replacement), true);
         AssertEqual("second swap restores detached suffix", ReferenceEquals(detached[0], mainFirst), true);
 
         main.RemoveAt(1);

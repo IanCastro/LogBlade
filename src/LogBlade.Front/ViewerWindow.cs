@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -82,7 +83,7 @@ internal sealed class ViewerWindow
     private const int SearchProgressRowHeight = 24;
     private const int SearchDebounceMs = 200;
     private const nuint SearchDebounceTimerId = 1;
-    private const nuint DetachedSearchDebounceTimerId = 2;
+    private const nuint FirstDetachedSearchDebounceTimerId = 2;
     private const int SearchHorizontalPadding = 4;
     private const int SearchVerticalPadding = 0;
     private const int SearchLevelVerticalGap = 0;
@@ -150,11 +151,13 @@ internal sealed class ViewerWindow
     private IReadOnlyList<CompiledHighlightRule> _compiledHighlightRules = Array.Empty<CompiledHighlightRule>();
     private int _selectedParserRuleIndex = -1;
     private readonly List<SearchLevelState> _searchLevels = new();
-    private readonly List<SearchLevelState> _detachedSearchLevels = new();
+    private readonly List<SearchBranchState> _detachedSearchBranches = new();
+    private SearchBranchState? _detachedSearchContext;
     private readonly List<bool> _parserFilterInputVisibility = new();
     private int _activeSearchLevelCount;
-    private int _detachedActiveSearchLevelCount;
     private int _detachedCommonPrefixCount;
+    private int _nextDetachedBranchNumber;
+    private nuint _nextDetachedSearchDebounceTimerId = FirstDetachedSearchDebounceTimerId;
     private int _parserFilterLevelCount;
     private bool _resetParserFilterInputVisibilityOnNextApply;
     private DetectedEncodingInfo? _detectedEncoding;
@@ -162,13 +165,10 @@ internal sealed class ViewerWindow
     private WindowLayout _layout;
     private long _nextSearchRequestId;
     private SearchBranchRuntime _mainSearchRuntime = new();
-    private SearchBranchRuntime? _detachedSearchRuntime;
     private readonly CancellationTokenSource _pasteTransferCancellation = new();
     private int _fileChangeMessagePending;
     private double? _customSearchAreaRatio;
     private SearchPanelResizeState? _searchPanelResize;
-    private DetachedFilterWindow? _detachedFilterWindow;
-    private SearchLevelLayout[] _detachedSearchLevelLayouts = Array.Empty<SearchLevelLayout>();
 
     private object _searchCancellationSync => _mainSearchRuntime.CancellationSync;
     private long _latestSearchRequestId { get => _mainSearchRuntime.LatestRequestId; set => _mainSearchRuntime.LatestRequestId = value; }
@@ -212,6 +212,58 @@ internal sealed class ViewerWindow
         public bool IsParserFilter;
         public bool ShowInputPane = true;
         public double? CustomResultRatio;
+    }
+
+    private sealed class SearchBranchState
+    {
+        private static long s_nextId;
+
+        public SearchBranchState(int number, nuint debounceTimerId, SearchBranchRuntime runtime)
+        {
+            Id = Interlocked.Increment(ref s_nextId);
+            Number = number;
+            DebounceTimerId = debounceTimerId;
+            Runtime = runtime;
+        }
+
+        public long Id { get; }
+        public int Number { get; }
+        public nuint DebounceTimerId { get; }
+        public List<SearchLevelState> Levels { get; } = new();
+        public SearchBranchRuntime Runtime { get; set; }
+        public DetachedFilterWindow? Window { get; set; }
+        public int ActiveLevelCount { get; set; }
+        public SearchLevelLayout[] Layouts { get; set; } = Array.Empty<SearchLevelLayout>();
+    }
+
+    private SearchBranchState? CurrentDetachedSearchBranch =>
+        _detachedSearchContext ??
+        (_detachedSearchBranches.Count == 1 ? _detachedSearchBranches[0] : null);
+
+    private List<SearchLevelState> _detachedSearchLevels =>
+        CurrentDetachedSearchBranch?.Levels ?? throw new InvalidOperationException("No detached filter branch is active.");
+
+    private int _detachedActiveSearchLevelCount
+    {
+        get => CurrentDetachedSearchBranch?.ActiveLevelCount ?? 0;
+        set => RequireDetachedSearchBranch().ActiveLevelCount = value;
+    }
+
+    private SearchBranchRuntime? _detachedSearchRuntime
+    {
+        get => CurrentDetachedSearchBranch?.Runtime;
+        set => RequireDetachedSearchBranch().Runtime = value ?? new SearchBranchRuntime();
+    }
+
+    private DetachedFilterWindow? _detachedFilterWindow => CurrentDetachedSearchBranch?.Window;
+
+    private nuint DetachedSearchDebounceTimerId =>
+        CurrentDetachedSearchBranch?.DebounceTimerId ?? FirstDetachedSearchDebounceTimerId;
+
+    private SearchLevelLayout[] _detachedSearchLevelLayouts
+    {
+        get => CurrentDetachedSearchBranch?.Layouts ?? Array.Empty<SearchLevelLayout>();
+        set => RequireDetachedSearchBranch().Layouts = value;
     }
 
     private sealed class SearchPanelResizeState
@@ -272,6 +324,49 @@ internal sealed class ViewerWindow
         public PendingLowerSearchChange? PendingLowerChange;
         public bool RestartAfterPrefixCompletes;
         public bool FollowTailOnNextUpdate;
+    }
+
+    private SearchBranchState RequireDetachedSearchBranch() =>
+        CurrentDetachedSearchBranch ?? throw new InvalidOperationException("No detached filter branch is active.");
+
+    private SearchBranchState? FindDetachedSearchBranch(long branchId) =>
+        _detachedSearchBranches.FirstOrDefault(branch => branch.Id == branchId);
+
+    private SearchBranchState? FindDetachedSearchBranchByRuntime(long runtimeId) =>
+        _detachedSearchBranches.FirstOrDefault(branch => branch.Runtime.Id == runtimeId);
+
+    private SearchBranchState? FindDetachedSearchBranchByTimer(nuint timerId) =>
+        _detachedSearchBranches.FirstOrDefault(branch => branch.DebounceTimerId == timerId);
+
+    private T WithDetachedSearchBranch<T>(SearchBranchState branch, Func<T> action)
+    {
+        SearchBranchState? previous = _detachedSearchContext;
+        _detachedSearchContext = branch;
+        try
+        {
+            return action();
+        }
+        finally
+        {
+            _detachedSearchContext = previous;
+        }
+    }
+
+    private void WithDetachedSearchBranch(SearchBranchState branch, Action action) =>
+        WithDetachedSearchBranch(
+            branch,
+            () =>
+            {
+                action();
+                return true;
+            });
+
+    private void ForEachDetachedSearchBranch(Action<SearchBranchState> action)
+    {
+        foreach (SearchBranchState branch in _detachedSearchBranches.ToArray())
+        {
+            WithDetachedSearchBranch(branch, () => action(branch));
+        }
     }
 
     private readonly record struct SearchLevelSnapshot(string Query, bool UseRegex, bool IgnoreCase, bool InvertMatch);
@@ -414,7 +509,8 @@ internal sealed class ViewerWindow
                 continue;
             }
 
-            if (_detachedFilterWindow?.TryHandleTabNavigation(msg) == true)
+            if (_detachedSearchBranches.Any(
+                    branch => branch.Window?.TryHandleTabNavigation(msg) == true))
             {
                 continue;
             }
@@ -586,7 +682,6 @@ internal sealed class ViewerWindow
                     }
 
                     self._closing = true;
-                    self.ReattachDetachedFilterBranch();
                     self.SaveWindowState();
                     AuxiliaryWindowRegistry.CloseAll();
                     return NativeMethods.DefWindowProcW(hwnd, msg, wParam, lParam);
@@ -1009,9 +1104,12 @@ internal sealed class ViewerWindow
             _searchLevels[i].ResultsPane?.SetHighlightRules(_compiledHighlightRules);
         }
 
-        for (int i = 0; i < _detachedSearchLevels.Count; i++)
+        foreach (SearchBranchState branch in _detachedSearchBranches)
         {
-            _detachedSearchLevels[i].ResultsPane?.SetHighlightRules(_compiledHighlightRules);
+            foreach (SearchLevelState level in branch.Levels)
+            {
+                level.ResultsPane?.SetHighlightRules(_compiledHighlightRules);
+            }
         }
     }
 
@@ -1478,7 +1576,7 @@ internal sealed class ViewerWindow
                 supportsHeaders: false,
                 supportsTextExclusion: false));
 
-            bool detachedFocused = IsDetachedFilterControl(shortcutHwnd);
+            SearchBranchState? focusedDetachedBranch = FindDetachedFilterBranchForControl(shortcutHwnd);
             int stableSearchResultCount = GetStableSearchResultCountForExport();
             int lastMainSourceIndex = 0;
             for (int i = 0; i < stableSearchResultCount; i++)
@@ -1492,8 +1590,8 @@ internal sealed class ViewerWindow
                 int displayNumber = level.IsParserFilter
                     ? i + 1
                     : i - _parserFilterLevelCount + 1;
-                bool mainBranchLevel = _detachedFilterWindow is not null && i >= _detachedCommonPrefixCount;
-                bool commonLevel = _detachedFilterWindow is not null && i < _detachedCommonPrefixCount;
+                bool mainBranchLevel = _detachedSearchBranches.Count > 0 && i >= _detachedCommonPrefixCount;
+                bool commonLevel = _detachedSearchBranches.Count > 0 && i < _detachedCommonPrefixCount;
                 string sourceKind = level.IsParserFilter
                     ? "Parser Filter"
                     : mainBranchLevel ? "Main Filter" : commonLevel ? "Common Filter" : "Session Filter";
@@ -1510,29 +1608,38 @@ internal sealed class ViewerWindow
                 lastMainSourceIndex = sources.Count - 1;
             }
 
-            int lastDetachedSourceIndex = -1;
-            int stableDetachedCount = GetStableDetachedSearchResultCountForExport();
-            for (int i = 0; i < stableDetachedCount; i++)
+            int focusedDetachedSourceIndex = -1;
+            foreach (SearchBranchState branch in _detachedSearchBranches)
             {
-                SearchLevelState level = _detachedSearchLevels[i];
-                if (level.ResultsPane?.Reader is not ProjectedViewport { Source: FilteredLogRecordSource source })
+                int stableDetachedCount = GetStableDetachedSearchResultCountForExport(branch);
+                for (int i = 0; i < stableDetachedCount; i++)
                 {
-                    continue;
-                }
+                    SearchLevelState level = branch.Levels[i];
+                    if (level.ResultsPane?.Reader is not ProjectedViewport { Source: FilteredLogRecordSource source })
+                    {
+                        continue;
+                    }
 
-                int displayNumber = i + 1;
-                sources.Add(new LogExportSource(
-                    CreateExportSourceLabel("Detached Filter", displayNumber, level.Query),
-                    "detached-filter-" + displayNumber,
-                    source.CloneForWorker(),
-                    supportsLineNumber: true,
-                    supportsHeaders: true,
-                    supportsTextExclusion: source.ColumnHeaders.Count > 2));
-                lastDetachedSourceIndex = sources.Count - 1;
+                    int displayNumber = i + 1;
+                    sources.Add(new LogExportSource(
+                        CreateExportSourceLabel(
+                            $"Detached {branch.Number} Filter",
+                            displayNumber,
+                            level.Query),
+                        $"detached-{branch.Number}-filter-{displayNumber}",
+                        source.CloneForWorker(),
+                        supportsLineNumber: true,
+                        supportsHeaders: true,
+                        supportsTextExclusion: source.ColumnHeaders.Count > 2));
+                    if (ReferenceEquals(branch, focusedDetachedBranch))
+                    {
+                        focusedDetachedSourceIndex = sources.Count - 1;
+                    }
+                }
             }
 
-            int defaultSourceIndex = detachedFocused && lastDetachedSourceIndex >= 0
-                ? lastDetachedSourceIndex
+            int defaultSourceIndex = focusedDetachedSourceIndex >= 0
+                ? focusedDetachedSourceIndex
                 : lastMainSourceIndex;
             LogExportFormat defaultFormat = defaultSourceIndex > 0
                 ? LogExportFormat.Tsv
@@ -1542,8 +1649,8 @@ internal sealed class ViewerWindow
             _exportWindowOpen = true;
             try
             {
-                IntPtr exportOwner = detachedFocused && _detachedFilterWindow is not null
-                    ? _detachedFilterWindow.Hwnd
+                IntPtr exportOwner = focusedDetachedBranch?.Window is DetachedFilterWindow detachedWindow
+                    ? detachedWindow.Hwnd
                     : _hwnd;
                 request = window.ShowModal(exportOwner);
             }
@@ -1597,16 +1704,11 @@ internal sealed class ViewerWindow
             GetActiveSearchResultCount(),
             effectiveLevelOffset: 0);
 
-    private int GetStableDetachedSearchResultCountForExport()
+    private int GetStableDetachedSearchResultCountForExport(SearchBranchState branch)
     {
-        if (_detachedSearchRuntime is not SearchBranchRuntime runtime)
-        {
-            return 0;
-        }
-
         return GetStableSearchResultCountForExport(
-            runtime,
-            Math.Min(_detachedActiveSearchLevelCount, _detachedSearchLevels.Count),
+            branch.Runtime,
+            Math.Min(branch.ActiveLevelCount, branch.Levels.Count),
             Math.Min(_detachedCommonPrefixCount, _activeSearchLevelCount));
     }
 
@@ -1688,13 +1790,12 @@ internal sealed class ViewerWindow
             return;
         }
 
-        bool detachedFocused = IsDetachedFilterControl(shortcutHwnd);
-        SearchBranchRuntime runtime = detachedFocused && _detachedSearchRuntime is SearchBranchRuntime detachedRuntime
-            ? detachedRuntime
-            : _mainSearchRuntime;
-        IReadOnlyList<SearchLevelState> levels = detachedFocused ? _detachedSearchLevels : _searchLevels;
+        SearchBranchState? detachedBranch = FindDetachedFilterBranchForControl(shortcutHwnd);
+        bool detachedFocused = detachedBranch is not null;
+        SearchBranchRuntime runtime = detachedBranch?.Runtime ?? _mainSearchRuntime;
+        IReadOnlyList<SearchLevelState> levels = detachedBranch?.Levels ?? _searchLevels;
         int activeResultCount = detachedFocused
-            ? Math.Min(_detachedActiveSearchLevelCount, levels.Count)
+            ? Math.Min(detachedBranch!.ActiveLevelCount, levels.Count)
             : GetActiveSearchResultCount();
         bool saveSearch = activeResultCount > 0;
         ILogRecordSource source;
@@ -1721,7 +1822,9 @@ internal sealed class ViewerWindow
             source = filteredSource;
             defaultExtension = "tsv";
             defaultName = GetOutputBaseName() +
-                (detachedFocused ? "-detached-filter-results.tsv" : "-filter-results.tsv");
+                (detachedFocused
+                    ? $"-detached-{detachedBranch!.Number}-filter-results.tsv"
+                    : "-filter-results.tsv");
             dialogTitle = "Save Filter results";
             filter = "Tab-separated values (*.tsv)\0*.tsv\0All files\0*.*\0\0";
         }
@@ -1766,15 +1869,19 @@ internal sealed class ViewerWindow
         runtime.Stale ||
         string.Equals(runtime.ErrorText, "Filter stale", StringComparison.Ordinal);
 
-    private bool IsDetachedFilterControl(IntPtr hwnd)
+    private SearchBranchState? FindDetachedFilterBranchForControl(IntPtr hwnd)
     {
-        DetachedFilterWindow? window = _detachedFilterWindow;
-        if (window is null)
+        IntPtr focused = NativeMethods.GetFocus();
+        foreach (SearchBranchState branch in _detachedSearchBranches)
         {
-            return false;
+            DetachedFilterWindow? window = branch.Window;
+            if (window is not null && (window.Contains(hwnd) || window.Contains(focused)))
+            {
+                return branch;
+            }
         }
 
-        return window.Contains(hwnd) || window.Contains(NativeMethods.GetFocus());
+        return null;
     }
 
     private string GetOutputBaseName()
@@ -2286,13 +2393,14 @@ internal sealed class ViewerWindow
 
     private void ApplyParserRuleChange()
     {
-        if (_detachedSearchRuntime is SearchBranchRuntime detachedRuntime)
-        {
-            NativeMethods.KillTimer(_hwnd, DetachedSearchDebounceTimerId);
-            detachedRuntime.LatestRequestId = ++_nextSearchRequestId;
-            CancelSearch(detachedRuntime);
-            detachedRuntime.RestartAfterPrefixCompletes = true;
-        }
+        ForEachDetachedSearchBranch(
+            branch =>
+            {
+                NativeMethods.KillTimer(_hwnd, branch.DebounceTimerId);
+                branch.Runtime.LatestRequestId = ++_nextSearchRequestId;
+                CancelSearch(branch.Runtime);
+                branch.Runtime.RestartAfterPrefixCompletes = true;
+            });
 
         DisplayParserRule? parserRule = GetEffectiveParserRule();
         if (parserRule is not null)
@@ -2314,7 +2422,7 @@ internal sealed class ViewerWindow
 
         ApplyParserFilterSearchLevels(parserRule);
         RestartSearchAfterInputChange(dispatchImmediately: true);
-        QueueDetachedRestartAfterMainPrefix();
+        ForEachDetachedSearchBranch(_ => QueueDetachedRestartAfterMainPrefix());
     }
 
     private bool ReloadMainReaderWithSelectedParser()
@@ -2556,16 +2664,17 @@ internal sealed class ViewerWindow
         long openRequestId = ++_nextOpenRequestId;
         _latestOpenRequestId = openRequestId;
         NativeMethods.KillTimer(_hwnd, SearchDebounceTimerId);
-        NativeMethods.KillTimer(_hwnd, DetachedSearchDebounceTimerId);
         _latestSearchRequestId = ++_nextSearchRequestId;
         CancelActiveSearch();
-        if (_detachedSearchRuntime is SearchBranchRuntime detachedRuntime)
-        {
-            detachedRuntime.LatestRequestId = ++_nextSearchRequestId;
-            CancelSearch(detachedRuntime);
-            ResetSearchRuntimeDisplay(detachedRuntime);
-            SetDetachedSearchResultStatusFromLevel(0, string.Empty);
-        }
+        ForEachDetachedSearchBranch(
+            branch =>
+            {
+                NativeMethods.KillTimer(_hwnd, branch.DebounceTimerId);
+                branch.Runtime.LatestRequestId = ++_nextSearchRequestId;
+                CancelSearch(branch.Runtime);
+                ResetSearchRuntimeDisplay(branch.Runtime);
+                SetDetachedSearchResultStatusFromLevel(0, string.Empty);
+            });
         StopFileWatcher();
         _detectedEncoding = null;
         _firstRenderLogged = false;
@@ -2680,12 +2789,16 @@ internal sealed class ViewerWindow
                 ScheduleSearch();
             }
 
-            if (_detachedActiveSearchLevelCount > 0)
-            {
-                QueueDetachedRestartAfterMainPrefix();
-            }
+            ForEachDetachedSearchBranch(
+                branch =>
+                {
+                    if (branch.ActiveLevelCount > 0)
+                    {
+                        QueueDetachedRestartAfterMainPrefix();
+                    }
+                });
 
-            if (!HasActiveSearch && _detachedActiveSearchLevelCount == 0)
+            if (!HasActiveSearch && _detachedSearchBranches.All(branch => branch.ActiveLevelCount == 0))
             {
                 _mainPane.Focus();
             }
@@ -2792,7 +2905,7 @@ internal sealed class ViewerWindow
         _mainPane?.QueueTailRefreshIfAtEnd();
         QueueAppendSearchIfNeeded();
         QueueSearchReloadAfterSameSizeChange();
-        QueueDetachedRestartAfterMainPrefix(isFileUpdate: true);
+        ForEachDetachedSearchBranch(_ => QueueDetachedRestartAfterMainPrefix(isFileUpdate: true));
     }
 
     private void OnSize(int sizeType)
@@ -2848,14 +2961,17 @@ internal sealed class ViewerWindow
             }
         }
 
-        for (int i = 0; i < _detachedActiveSearchLevelCount && i < _detachedSearchLevels.Count; i++)
+        foreach (SearchBranchState branch in _detachedSearchBranches)
         {
-            if (_detachedSearchLevels[i].ResultsPane is ViewportPaneWindow pane &&
-                pane.Hwnd == focusedWindow &&
-                pane.IsVisible &&
-                pane.HasSelection)
+            for (int i = 0; i < branch.ActiveLevelCount && i < branch.Levels.Count; i++)
             {
-                return pane;
+                if (branch.Levels[i].ResultsPane is ViewportPaneWindow pane &&
+                    pane.Hwnd == focusedWindow &&
+                    pane.IsVisible &&
+                    pane.HasSelection)
+                {
+                    return pane;
+                }
             }
         }
 
@@ -3037,9 +3153,23 @@ internal sealed class ViewerWindow
 
     internal bool IsSearchPanelResizeActive => _searchPanelResize is not null;
 
-    internal void OnDetachedFilterMouseMove(IntPtr lParam) => OnMouseMove(lParam);
+    internal void OnDetachedFilterMouseMove(long branchId, IntPtr lParam)
+    {
+        SearchBranchState? branch = FindDetachedSearchBranch(branchId);
+        if (branch is not null)
+        {
+            WithDetachedSearchBranch(branch, () => OnMouseMove(lParam));
+        }
+    }
 
-    internal void OnDetachedFilterMouseUp() => OnLButtonUp();
+    internal void OnDetachedFilterMouseUp(long branchId)
+    {
+        SearchBranchState? branch = FindDetachedSearchBranch(branchId);
+        if (branch is not null)
+        {
+            WithDetachedSearchBranch(branch, OnLButtonUp);
+        }
+    }
 
     private void ResizeSearchPanels(int y)
     {
@@ -3128,8 +3258,9 @@ internal sealed class ViewerWindow
         int parserFilterCount,
         int activeSearchCount,
         bool detachedBranchOpen,
-        bool isParserFilter) =>
-        !detachedBranchOpen &&
+        bool isParserFilter,
+        int commonPrefixCount = -1) =>
+        (!detachedBranchOpen || searchIndex == commonPrefixCount) &&
         !isParserFilter &&
         searchIndex >= Math.Max(0, parserFilterCount) &&
         searchIndex >= 0 &&
@@ -3386,34 +3517,47 @@ internal sealed class ViewerWindow
             yield return level;
         }
 
-        foreach (SearchLevelState level in _detachedSearchLevels)
+        foreach (SearchBranchState branch in _detachedSearchBranches)
         {
-            yield return level;
+            foreach (SearchLevelState level in branch.Levels)
+            {
+                yield return level;
+            }
         }
     }
 
     private bool TryLocateSearchLevel(
         SearchLevelState level,
-        out bool detachedHost,
+        out SearchBranchState? detachedBranch,
         out int index)
     {
         index = _searchLevels.IndexOf(level);
         if (index >= 0)
         {
-            detachedHost = false;
+            detachedBranch = null;
             return true;
         }
 
-        index = _detachedSearchLevels.IndexOf(level);
-        detachedHost = index >= 0;
-        return index >= 0;
+        foreach (SearchBranchState branch in _detachedSearchBranches)
+        {
+            index = branch.Levels.IndexOf(level);
+            if (index >= 0)
+            {
+                detachedBranch = branch;
+                return true;
+            }
+        }
+
+        detachedBranch = null;
+        index = -1;
+        return false;
     }
 
     private SearchLevelState? FindSearchLevelByResultsPane(ViewportPaneWindow pane)
     {
-        if (TryFindSearchLevelByResultsPane(pane, out bool detachedHost, out int index))
+        if (TryFindSearchLevelByResultsPane(pane, out SearchBranchState? detachedBranch, out int index))
         {
-            return detachedHost ? _detachedSearchLevels[index] : _searchLevels[index];
+            return detachedBranch is not null ? detachedBranch.Levels[index] : _searchLevels[index];
         }
 
         return null;
@@ -3421,30 +3565,33 @@ internal sealed class ViewerWindow
 
     private bool TryFindSearchLevelByResultsPane(
         ViewportPaneWindow pane,
-        out bool detachedHost,
+        out SearchBranchState? detachedBranch,
         out int index)
     {
         for (int i = 0; i < _searchLevels.Count; i++)
         {
             if (ReferenceEquals(_searchLevels[i].ResultsPane, pane))
             {
-                detachedHost = false;
+                detachedBranch = null;
                 index = i;
                 return true;
             }
         }
 
-        for (int i = 0; i < _detachedSearchLevels.Count; i++)
+        foreach (SearchBranchState branch in _detachedSearchBranches)
         {
-            if (ReferenceEquals(_detachedSearchLevels[i].ResultsPane, pane))
+            for (int i = 0; i < branch.Levels.Count; i++)
             {
-                detachedHost = true;
-                index = i;
-                return true;
+                if (ReferenceEquals(branch.Levels[i].ResultsPane, pane))
+                {
+                    detachedBranch = branch;
+                    index = i;
+                    return true;
+                }
             }
         }
 
-        detachedHost = false;
+        detachedBranch = null;
         index = -1;
         return false;
     }
@@ -3454,15 +3601,31 @@ internal sealed class ViewerWindow
 
     private bool OnResultsPaneResizeBegin(ViewportPaneWindow pane, int paneY)
     {
-        if (!TryGetResultsPaneResizeHit(pane, paneY, out int index, out int hostY, out bool detachedHost))
+        if (!TryGetResultsPaneResizeHit(
+                pane,
+                paneY,
+                out int index,
+                out int hostY,
+                out SearchBranchState? detachedBranch))
         {
             return false;
         }
 
-        IntPtr captureHwnd = detachedHost
-            ? _detachedFilterWindow?.Hwnd ?? _hwnd
+        bool detachedHost = detachedBranch is not null;
+        IntPtr captureHwnd = detachedBranch is not null
+            ? detachedBranch.Window?.Hwnd ?? _hwnd
             : _hwnd;
-        BeginSearchPanelResize(index, hostY, captureHwnd, detachedHost);
+        if (detachedBranch is null)
+        {
+            BeginSearchPanelResize(index, hostY, captureHwnd, detachedHost: false);
+        }
+        else
+        {
+            WithDetachedSearchBranch(
+                detachedBranch,
+                () => BeginSearchPanelResize(index, hostY, captureHwnd, detachedHost: true));
+        }
+
         return true;
     }
 
@@ -3471,14 +3634,14 @@ internal sealed class ViewerWindow
         int paneY,
         out int index,
         out int hostY,
-        out bool detachedHost)
+        out SearchBranchState? detachedBranch)
     {
-        bool found = TryFindSearchLevelByResultsPane(pane, out detachedHost, out index);
+        bool found = TryFindSearchLevelByResultsPane(pane, out detachedBranch, out index);
         hostY = int.MinValue;
-        SearchLevelLayout[] hostLayouts = detachedHost
-            ? _detachedSearchLevelLayouts
+        SearchLevelLayout[] hostLayouts = detachedBranch is not null
+            ? detachedBranch.Layouts
             : _layout.SearchLevelLayouts;
-        int activeCount = detachedHost ? _detachedActiveSearchLevelCount : _activeSearchLevelCount;
+        int activeCount = detachedBranch?.ActiveLevelCount ?? _activeSearchLevelCount;
         if (!found ||
             index < 0 ||
             index >= activeCount ||
@@ -3499,8 +3662,17 @@ internal sealed class ViewerWindow
             return false;
         }
 
-        return TryGetSearchPanelDividerIndex(index, detachedHost, out _) &&
-            CanResizeVisibleSearchPanels(detachedHost);
+        if (detachedBranch is null)
+        {
+            return TryGetSearchPanelDividerIndex(index, detachedHost: false, out _) &&
+                CanResizeVisibleSearchPanels(detachedHost: false);
+        }
+
+        int detachedResultIndex = index;
+        return WithDetachedSearchBranch(
+            detachedBranch,
+            () => TryGetSearchPanelDividerIndex(detachedResultIndex, detachedHost: true, out _) &&
+                CanResizeVisibleSearchPanels(detachedHost: true));
     }
 
     private bool CanResizeVisibleSearchPanels(bool detachedHost = false)
@@ -3560,6 +3732,7 @@ internal sealed class ViewerWindow
 
     private void DetachFilterBranch(int searchIndex)
     {
+        bool branchModeActive = _detachedSearchBranches.Count > 0;
         bool isParserFilter = searchIndex >= 0 &&
             searchIndex < _searchLevels.Count &&
             _searchLevels[searchIndex].IsParserFilter;
@@ -3568,44 +3741,63 @@ internal sealed class ViewerWindow
                 searchIndex,
                 _parserFilterLevelCount,
                 _activeSearchLevelCount,
-                _detachedFilterWindow is not null,
-                isParserFilter))
+                branchModeActive,
+                isParserFilter,
+                _detachedCommonPrefixCount))
         {
             return;
         }
 
         ReadAllSearchLevelsFromControls();
         EndSearchResultsResize();
-        var window = new DetachedFilterWindow(this, _hwnd, _font);
         int previousActiveCount = _activeSearchLevelCount;
         SearchBranchRuntime previousRuntime = _mainSearchRuntime;
-        _detachedCommonPrefixCount = searchIndex;
-        _detachedActiveSearchLevelCount = Math.Max(0, previousActiveCount - searchIndex);
-        _detachedSearchRuntime = previousRuntime;
+        if (!branchModeActive)
+        {
+            _detachedCommonPrefixCount = searchIndex;
+        }
+
+        int branchNumber = ++_nextDetachedBranchNumber;
+        var branch = new SearchBranchState(
+            branchNumber,
+            _nextDetachedSearchDebounceTimerId++,
+            previousRuntime)
+        {
+            ActiveLevelCount = Math.Max(0, previousActiveCount - searchIndex)
+        };
+        var window = new DetachedFilterWindow(
+            this,
+            _hwnd,
+            _font,
+            branch.Id,
+            branch.Number);
+        branch.Window = window;
         _mainSearchRuntime = CreateStableRuntimeFromPrefix(_searchLevels, searchIndex, previousRuntime);
-        DetachBranchSuffix(_searchLevels, _detachedSearchLevels, searchIndex);
+        DetachBranchSuffix(_searchLevels, branch.Levels, searchIndex);
         _activeSearchLevelCount = searchIndex;
         CreateSearchLevel(NativeMethods.GetModuleHandleW(null));
-        _detachedFilterWindow = window;
+        _detachedSearchBranches.Add(branch);
         try
         {
             window.Show();
             ReparentSearchLevelsForCurrentHost();
             UpdateLayout();
-            window.SetBranchAction(hasMainBranch: false);
-            NativeMethods.SetFocus(_detachedSearchLevels[0].SearchEdit);
+            UpdateDetachedBranchActions();
+            NativeMethods.SetFocus(branch.Levels[0].SearchEdit);
         }
         catch
         {
             DestroySearchLevel(_searchLevels[^1]);
             _searchLevels.RemoveAt(_searchLevels.Count - 1);
-            ReattachBranchSuffix(_searchLevels, _detachedSearchLevels);
+            ReattachBranchSuffix(_searchLevels, branch.Levels);
             _activeSearchLevelCount = previousActiveCount;
             _mainSearchRuntime = previousRuntime;
-            _detachedSearchRuntime = null;
-            _detachedActiveSearchLevelCount = 0;
-            _detachedCommonPrefixCount = 0;
-            _detachedFilterWindow = null;
+            _detachedSearchBranches.Remove(branch);
+            if (_detachedSearchBranches.Count == 0)
+            {
+                _detachedCommonPrefixCount = 0;
+            }
+
             ReparentSearchLevelsForCurrentHost();
             window.CloseWithoutRemoving();
             UpdateLayout();
@@ -3613,10 +3805,11 @@ internal sealed class ViewerWindow
         }
     }
 
-    internal void ReattachDetachedFilterBranch()
+    internal void ReattachDetachedFilterBranch(long branchId)
     {
-        DetachedFilterWindow? window = _detachedFilterWindow;
-        if (window is null)
+        SearchBranchState? branch = FindDetachedSearchBranch(branchId);
+        DetachedFilterWindow? window = branch?.Window;
+        if (branch is null || window is null)
         {
             return;
         }
@@ -3624,10 +3817,8 @@ internal sealed class ViewerWindow
         EndSearchResultsResize();
         int mainSuffixCount = Math.Max(0, _activeSearchLevelCount - _detachedCommonPrefixCount);
         bool mainRuntimeBusy = IsSearchRuntimeBusy(_mainSearchRuntime);
-        bool detachedRuntimeBusy = _detachedSearchRuntime is SearchBranchRuntime detachedRuntime &&
-            IsSearchRuntimeBusy(detachedRuntime);
-        if ((mainSuffixCount == 0 && mainRuntimeBusy) ||
-            (mainSuffixCount > 0 && (mainRuntimeBusy || detachedRuntimeBusy)))
+        bool detachedRuntimeBusy = IsSearchRuntimeBusy(branch.Runtime);
+        if (mainRuntimeBusy || detachedRuntimeBusy)
         {
             NativeMethods.MessageBoxW(
                 window.Hwnd,
@@ -3646,34 +3837,38 @@ internal sealed class ViewerWindow
                 DestroySearchLevel(level);
             }
 
-            ReattachBranchSuffix(_searchLevels, _detachedSearchLevels);
-            _activeSearchLevelCount = _detachedCommonPrefixCount + _detachedActiveSearchLevelCount;
+            ReattachBranchSuffix(_searchLevels, branch.Levels);
+            _activeSearchLevelCount = _detachedCommonPrefixCount + branch.ActiveLevelCount;
             CancelSearch(_mainSearchRuntime);
-            _mainSearchRuntime = _detachedSearchRuntime ?? new SearchBranchRuntime();
-            _detachedSearchRuntime = null;
-            _detachedActiveSearchLevelCount = 0;
-            _detachedCommonPrefixCount = 0;
-            _detachedFilterWindow = null;
-            _detachedSearchLevelLayouts = Array.Empty<SearchLevelLayout>();
+            _mainSearchRuntime = branch.Runtime;
+            NativeMethods.KillTimer(_hwnd, branch.DebounceTimerId);
+            _detachedSearchBranches.Remove(branch);
+            branch.Window = null;
+            branch.Layouts = Array.Empty<SearchLevelLayout>();
+            if (_detachedSearchBranches.Count == 0)
+            {
+                _detachedCommonPrefixCount = 0;
+            }
+
             ReparentSearchLevelsForCurrentHost();
             window.CloseWithoutRemoving();
         }
         else
         {
-            SwapBranchSuffix(_searchLevels, _detachedSearchLevels, _detachedCommonPrefixCount);
+            SwapBranchSuffix(_searchLevels, branch.Levels, _detachedCommonPrefixCount);
 
             int oldMainSuffixActiveCount = mainSuffixCount;
-            _activeSearchLevelCount = _detachedCommonPrefixCount + _detachedActiveSearchLevelCount;
-            _detachedActiveSearchLevelCount = oldMainSuffixActiveCount;
+            _activeSearchLevelCount = _detachedCommonPrefixCount + branch.ActiveLevelCount;
+            branch.ActiveLevelCount = oldMainSuffixActiveCount;
             SearchBranchRuntime oldMainRuntime = _mainSearchRuntime;
-            _mainSearchRuntime = _detachedSearchRuntime ?? new SearchBranchRuntime();
-            _detachedSearchRuntime = oldMainRuntime;
+            _mainSearchRuntime = branch.Runtime;
+            branch.Runtime = oldMainRuntime;
             ReparentSearchLevelsForCurrentHost();
-            window.SetBranchAction(
-                hasMainBranch: _activeSearchLevelCount > _detachedCommonPrefixCount);
+            UpdateDetachedBranchActions();
         }
 
         AppTheme.ApplyChildren(_hwnd);
+        UpdateDetachedBranchActions();
         if (!_closing)
         {
             UpdateLayout();
@@ -3696,9 +3891,20 @@ internal sealed class ViewerWindow
         }
     }
 
-    internal bool ConfirmRemoveDetachedFilterBranch(IntPtr dialogOwner)
+    private void UpdateDetachedBranchActions()
     {
-        if (_closing || _detachedFilterWindow is null || _detachedSearchRuntime is null)
+        bool hasMainBranch = _activeSearchLevelCount > _detachedCommonPrefixCount;
+        foreach (SearchBranchState branch in _detachedSearchBranches)
+        {
+            branch.Window?.SetBranchAction(hasMainBranch);
+            branch.Window?.InvalidateFooter();
+        }
+    }
+
+    internal bool ConfirmRemoveDetachedFilterBranch(long branchId, IntPtr dialogOwner)
+    {
+        SearchBranchState? branch = FindDetachedSearchBranch(branchId);
+        if (_closing || branch is null)
         {
             return true;
         }
@@ -3713,75 +3919,81 @@ internal sealed class ViewerWindow
             return false;
         }
 
-        RemoveDetachedFilterBranch();
+        RemoveDetachedFilterBranch(branch);
         return true;
     }
 
-    private void RemoveDetachedFilterBranch()
+    private void RemoveDetachedFilterBranch(SearchBranchState branch)
     {
-        if (_detachedFilterWindow is null)
+        if (!_detachedSearchBranches.Contains(branch))
         {
             return;
         }
 
         EndSearchResultsResize();
-        if (_detachedSearchRuntime is SearchBranchRuntime runtime)
-        {
-            CancelSearch(runtime);
-        }
+        NativeMethods.KillTimer(_hwnd, branch.DebounceTimerId);
+        CancelSearch(branch.Runtime);
 
-        foreach (SearchLevelState level in _detachedSearchLevels)
+        foreach (SearchLevelState level in branch.Levels)
         {
             DestroySearchLevel(level);
         }
 
-        _detachedSearchLevels.Clear();
-        _detachedActiveSearchLevelCount = 0;
-        _detachedCommonPrefixCount = 0;
-        _detachedSearchRuntime = null;
-        _detachedFilterWindow = null;
-        _detachedSearchLevelLayouts = Array.Empty<SearchLevelLayout>();
+        branch.Levels.Clear();
+        branch.ActiveLevelCount = 0;
+        branch.Layouts = Array.Empty<SearchLevelLayout>();
+        branch.Window = null;
+        _detachedSearchBranches.Remove(branch);
+        if (_detachedSearchBranches.Count == 0)
+        {
+            _detachedCommonPrefixCount = 0;
+        }
+
         ReparentSearchLevelsForCurrentHost();
         UpdateLayout();
     }
 
     internal void OnDetachedFilterWindowDestroyed(DetachedFilterWindow window)
     {
-        if (!ReferenceEquals(_detachedFilterWindow, window))
+        SearchBranchState? branch = FindDetachedSearchBranch(window.BranchId);
+        if (branch is null || !ReferenceEquals(branch.Window, window))
         {
             return;
         }
 
         if (_closing)
         {
-            _detachedFilterWindow = null;
+            branch.Window = null;
             return;
         }
 
-        ReattachDetachedFilterBranch();
+        ReattachDetachedFilterBranch(branch.Id);
     }
 
     private void ReparentSearchLevelsForCurrentHost()
     {
-        IntPtr detachedHost = _detachedFilterWindow?.Hwnd ?? IntPtr.Zero;
         for (int i = 0; i < _searchLevels.Count; i++)
         {
             ReparentSearchLevel(_searchLevels[i], _hwnd);
         }
 
-        if (detachedHost != IntPtr.Zero)
+        foreach (SearchBranchState branch in _detachedSearchBranches)
         {
-            foreach (SearchLevelState level in _detachedSearchLevels)
+            IntPtr detachedHost = branch.Window?.Hwnd ?? IntPtr.Zero;
+            if (detachedHost == IntPtr.Zero)
+            {
+                continue;
+            }
+
+            foreach (SearchLevelState level in branch.Levels)
             {
                 ReparentSearchLevel(level, detachedHost);
             }
+
+            AppTheme.ApplyChildren(detachedHost);
         }
 
         AppTheme.ApplyChildren(_hwnd);
-        if (detachedHost != IntPtr.Zero)
-        {
-            AppTheme.ApplyChildren(detachedHost);
-        }
     }
 
     private static SearchBranchRuntime CreateStableRuntimeFromPrefix(
@@ -3836,7 +4048,7 @@ internal sealed class ViewerWindow
             searchIndex,
             _parserFilterLevelCount,
             _activeSearchLevelCount,
-            _detachedFilterWindow is not null ? _detachedCommonPrefixCount : -1);
+            _detachedSearchBranches.Count > 0 ? _detachedCommonPrefixCount : -1);
         if (targetIndex < 0)
         {
             return;
@@ -3877,9 +4089,9 @@ internal sealed class ViewerWindow
 
         EndSearchResultsResize();
         RestartSearchAfterInputChange(targetIndex, previousOptions);
-        if (_detachedFilterWindow is not null && targetIndex < _detachedCommonPrefixCount)
+        if (_detachedSearchBranches.Count > 0 && targetIndex < _detachedCommonPrefixCount)
         {
-            QueueDetachedRestartAfterMainPrefix();
+            ForEachDetachedSearchBranch(_ => QueueDetachedRestartAfterMainPrefix());
         }
 
         NativeMethods.SetFocus(_searchLevels[targetIndex].SearchEdit);
@@ -3979,7 +4191,7 @@ internal sealed class ViewerWindow
             }
         }
 
-        if (_detachedFilterWindow is not null)
+        if (_detachedSearchBranches.Count > 0)
         {
             int survivingPrefixCount = 0;
             foreach (ActiveSearchLevelSnapshot level in activeLevels)
@@ -4039,9 +4251,7 @@ internal sealed class ViewerWindow
         }
 
         ReparentSearchLevelsForCurrentHost();
-        _detachedFilterWindow?.SetBranchAction(
-            hasMainBranch: _activeSearchLevelCount > _detachedCommonPrefixCount);
-        _detachedFilterWindow?.InvalidateFooter();
+        UpdateDetachedBranchActions();
     }
 
     private void ReadDetachedSearchLevelsFromControls()
@@ -4135,8 +4345,7 @@ internal sealed class ViewerWindow
 
         _detachedActiveSearchLevelCount = activeLevels.Count;
         ReparentSearchLevelsForCurrentHost();
-        _detachedFilterWindow.SetBranchAction(
-            hasMainBranch: _activeSearchLevelCount > _detachedCommonPrefixCount);
+        UpdateDetachedBranchActions();
         UpdateLayout();
     }
 
@@ -4244,7 +4453,7 @@ internal sealed class ViewerWindow
             previousParserFilterCount != filterOptions.Length;
         _parserFilterLevelCount = filterOptions.Length;
         _activeSearchLevelCount = activeCount;
-        if (_detachedFilterWindow is not null)
+        if (_detachedSearchBranches.Count > 0)
         {
             int commonManualCount = 0;
             foreach (ActiveSearchLevelSnapshot level in manualLevels)
@@ -4791,34 +5000,33 @@ internal sealed class ViewerWindow
 
     private void HandleObservedZeroFileSize()
     {
-        if (_searchStale)
+        if (!_searchStale)
         {
-            return;
-        }
-
-        ClearPendingLowerSearchChange();
-        if (_hwnd != IntPtr.Zero)
-        {
-            NativeMethods.KillTimer(_hwnd, SearchDebounceTimerId);
-        }
-
-        _mainPane?.MarkReaderObservedZero();
-        if ((_searchInProgress || _appendSearchInProgress) && _waitingForPausedSearchRequestId == 0)
-        {
-            long pausedRequestId = _latestSearchRequestId;
-            if (CancelActiveSearch())
+            ClearPendingLowerSearchChange();
+            if (_hwnd != IntPtr.Zero)
             {
-                _waitingForPausedSearchRequestId = pausedRequestId;
+                NativeMethods.KillTimer(_hwnd, SearchDebounceTimerId);
             }
+
+            _mainPane?.MarkReaderObservedZero();
+            if ((_searchInProgress || _appendSearchInProgress) && _waitingForPausedSearchRequestId == 0)
+            {
+                long pausedRequestId = _latestSearchRequestId;
+                if (CancelActiveSearch())
+                {
+                    _waitingForPausedSearchRequestId = pausedRequestId;
+                }
+            }
+
+            _searchDisplayActive = true;
+            _searchErrorText = "Filter stale";
+            _searchInProgress = false;
+            _appendSearchInProgress = false;
+            _appendSearchPending = false;
+            MarkActiveSearchReadersObservedZero();
         }
 
-        _searchDisplayActive = true;
-        _searchErrorText = "Filter stale";
-        _searchInProgress = false;
-        _appendSearchInProgress = false;
-        _appendSearchPending = false;
-        MarkActiveSearchReadersObservedZero();
-        HandleDetachedObservedZeroFileSize();
+        ForEachDetachedSearchBranch(_ => HandleDetachedObservedZeroFileSize());
         UpdateLayout();
     }
 
@@ -5443,14 +5651,15 @@ internal sealed class ViewerWindow
         }
 
         SearchLevelState? inputLevel = FindSearchLevelByInputVisibilityButton(lParam);
-        bool inputDetached = false;
+        SearchBranchState? inputDetachedBranch = null;
         int inputIndex = -1;
         if (inputLevel is not null)
         {
-            TryLocateSearchLevel(inputLevel, out inputDetached, out inputIndex);
+            TryLocateSearchLevel(inputLevel, out inputDetachedBranch, out inputIndex);
         }
 
-        int inputActiveCount = inputDetached ? _detachedActiveSearchLevelCount : _activeSearchLevelCount;
+        bool inputDetached = inputDetachedBranch is not null;
+        int inputActiveCount = inputDetachedBranch?.ActiveLevelCount ?? _activeSearchLevelCount;
         if (inputLevel is not null &&
             inputIndex >= 0 &&
             inputIndex < inputActiveCount &&
@@ -5483,11 +5692,11 @@ internal sealed class ViewerWindow
         SearchLevelState? moveUpLevel = FindSearchLevelByMoveUpButton(lParam);
         if (moveUpLevel is not null && notification == NativeMethods.BN_CLICKED)
         {
-            if (TryLocateSearchLevel(moveUpLevel, out bool detachedHost, out int index))
+            if (TryLocateSearchLevel(moveUpLevel, out SearchBranchState? detachedBranch, out int index))
             {
-                if (detachedHost)
+                if (detachedBranch is not null)
                 {
-                    MoveDetachedSearchUp(index);
+                    WithDetachedSearchBranch(detachedBranch, () => MoveDetachedSearchUp(index));
                 }
                 else
                 {
@@ -5508,24 +5717,32 @@ internal sealed class ViewerWindow
         SearchLevelState? editedSearchLevel = FindSearchLevelByEdit(lParam);
         if (editedSearchLevel is not null && notification == NativeMethods.EN_CHANGE)
         {
-            if (TryLocateSearchLevel(editedSearchLevel, out bool detachedHost, out int changedLevelIndex))
+            if (TryLocateSearchLevel(
+                    editedSearchLevel,
+                    out SearchBranchState? detachedBranch,
+                    out int changedLevelIndex))
             {
-                if (detachedHost)
+                if (detachedBranch is not null)
                 {
-                    SearchOptions[] previousOptions = GetDetachedActiveSearchOptions();
-                    NormalizeDetachedSearchLevelsFromControls();
-                    RestartDetachedSearchAfterInputChange(changedLevelIndex, previousOptions);
+                    WithDetachedSearchBranch(
+                        detachedBranch,
+                        () =>
+                        {
+                            SearchOptions[] previousOptions = GetDetachedActiveSearchOptions();
+                            NormalizeDetachedSearchLevelsFromControls();
+                            RestartDetachedSearchAfterInputChange(changedLevelIndex, previousOptions);
+                        });
                 }
                 else
                 {
-                    bool changedCommonPrefix = _detachedFilterWindow is not null &&
+                    bool changedCommonPrefix = _detachedSearchBranches.Count > 0 &&
                         changedLevelIndex < _detachedCommonPrefixCount;
                     SearchOptions[] previousOptions = GetActiveSearchOptions();
                     NormalizeSearchLevelsFromControls();
                     RestartSearchAfterInputChange(changedLevelIndex, previousOptions);
                     if (changedCommonPrefix)
                     {
-                        QueueDetachedRestartAfterMainPrefix();
+                        ForEachDetachedSearchBranch(_ => QueueDetachedRestartAfterMainPrefix());
                     }
                 }
             }
@@ -5536,24 +5753,32 @@ internal sealed class ViewerWindow
         SearchLevelState? optionSearchLevel = FindSearchLevelByOptionControl(lParam);
         if (optionSearchLevel is not null && notification == NativeMethods.BN_CLICKED)
         {
-            if (TryLocateSearchLevel(optionSearchLevel, out bool detachedHost, out int changedLevelIndex))
+            if (TryLocateSearchLevel(
+                    optionSearchLevel,
+                    out SearchBranchState? detachedBranch,
+                    out int changedLevelIndex))
             {
-                if (detachedHost)
+                if (detachedBranch is not null)
                 {
-                    SearchOptions[] previousOptions = GetDetachedActiveSearchOptions();
-                    NormalizeDetachedSearchLevelsFromControls();
-                    RestartDetachedSearchAfterInputChange(changedLevelIndex, previousOptions);
+                    WithDetachedSearchBranch(
+                        detachedBranch,
+                        () =>
+                        {
+                            SearchOptions[] previousOptions = GetDetachedActiveSearchOptions();
+                            NormalizeDetachedSearchLevelsFromControls();
+                            RestartDetachedSearchAfterInputChange(changedLevelIndex, previousOptions);
+                        });
                 }
                 else
                 {
-                    bool changedCommonPrefix = _detachedFilterWindow is not null &&
+                    bool changedCommonPrefix = _detachedSearchBranches.Count > 0 &&
                         changedLevelIndex < _detachedCommonPrefixCount;
                     SearchOptions[] previousOptions = GetActiveSearchOptions();
                     NormalizeSearchLevelsFromControls();
                     RestartSearchAfterInputChange(changedLevelIndex, previousOptions);
                     if (changedCommonPrefix)
                     {
-                        QueueDetachedRestartAfterMainPrefix();
+                        ForEachDetachedSearchBranch(_ => QueueDetachedRestartAfterMainPrefix());
                     }
                 }
             }
@@ -5739,10 +5964,11 @@ internal sealed class ViewerWindow
 
     private void OnTimer(nuint timerId)
     {
-        if (timerId == DetachedSearchDebounceTimerId)
+        SearchBranchState? detachedBranch = FindDetachedSearchBranchByTimer(timerId);
+        if (detachedBranch is not null)
         {
-            NativeMethods.KillTimer(_hwnd, DetachedSearchDebounceTimerId);
-            DispatchPendingDetachedSearch();
+            NativeMethods.KillTimer(_hwnd, detachedBranch.DebounceTimerId);
+            WithDetachedSearchBranch(detachedBranch, DispatchPendingDetachedSearch);
             return;
         }
 
@@ -5774,8 +6000,7 @@ internal sealed class ViewerWindow
             runtime.LatestRequestId = ++_nextSearchRequestId;
             CancelSearch(runtime);
             ResetSearchRuntimeDisplay(runtime);
-            _detachedFilterWindow.SetBranchAction(
-                hasMainBranch: _activeSearchLevelCount > _detachedCommonPrefixCount);
+            UpdateDetachedBranchActions();
             UpdateLayout();
             return;
         }
@@ -6804,7 +7029,10 @@ internal sealed class ViewerWindow
             previous.ObservedSize != _contentFileSize.ObservedSize)
         {
             InvalidateSearchBar();
-            _detachedFilterWindow?.InvalidateFooter();
+            foreach (SearchBranchState branch in _detachedSearchBranches)
+            {
+                branch.Window?.InvalidateFooter();
+            }
         }
     }
 
@@ -7175,7 +7403,7 @@ internal sealed class ViewerWindow
         SetActiveSearchResultStatus(string.Empty);
         if (includeDetachedBranch)
         {
-            MarkDetachedSearchStale();
+            ForEachDetachedSearchBranch(_ => MarkDetachedSearchStale());
         }
         UpdateLayout();
     }
@@ -7218,40 +7446,53 @@ internal sealed class ViewerWindow
 
     private void OnFilteredPaneStale(ViewportPaneWindow pane)
     {
-        if (!TryFindSearchLevelByResultsPane(pane, out bool detachedHost, out int sourceIndex) || _closing)
+        if (!TryFindSearchLevelByResultsPane(
+                pane,
+                out SearchBranchState? detachedBranch,
+                out int sourceIndex) ||
+            _closing)
         {
             return;
         }
 
-        if (detachedHost && _detachedSearchRuntime is SearchBranchRuntime runtime)
+        if (detachedBranch is not null)
         {
-            CancelSearch(runtime);
-            runtime.InProgress = false;
-            runtime.Stale = true;
-            runtime.RestartAfterPrefixCompletes = false;
-            runtime.FollowTailOnNextUpdate = false;
-            runtime.DisplayActive = true;
-            runtime.ProgressPercentage = 0d;
-            runtime.MatchedLineCount = 0;
-            runtime.ErrorText = "Filter stale";
-            SetDetachedSearchResultStatusFromLevel(
-                _detachedCommonPrefixCount,
-                string.Empty,
-                disposeReader: false,
-                preserveColumnWidths: true);
-            _detachedFilterWindow?.InvalidateFooter();
+            WithDetachedSearchBranch(
+                detachedBranch,
+                () =>
+                {
+                    SearchBranchRuntime runtime = detachedBranch.Runtime;
+                    CancelSearch(runtime);
+                    runtime.InProgress = false;
+                    runtime.Stale = true;
+                    runtime.RestartAfterPrefixCompletes = false;
+                    runtime.FollowTailOnNextUpdate = false;
+                    runtime.DisplayActive = true;
+                    runtime.ProgressPercentage = 0d;
+                    runtime.MatchedLineCount = 0;
+                    runtime.ErrorText = "Filter stale";
+                    SetDetachedSearchResultStatusFromLevel(
+                        _detachedCommonPrefixCount,
+                        string.Empty,
+                        disposeReader: false,
+                        preserveColumnWidths: true);
+                    detachedBranch.Window?.InvalidateFooter();
+                });
         }
         else
         {
             MarkSearchStale(
-                includeDetachedBranch: _detachedFilterWindow is not null &&
+                includeDetachedBranch: _detachedSearchBranches.Count > 0 &&
                     sourceIndex < _detachedCommonPrefixCount);
         }
     }
 
     private void OnFilteredRowActivated(ViewportPaneWindow pane, ViewportRowSelectionKey rowKey)
     {
-        if (!TryFindSearchLevelByResultsPane(pane, out bool detachedHost, out int sourceIndex) ||
+        if (!TryFindSearchLevelByResultsPane(
+                pane,
+                out SearchBranchState? detachedBranch,
+                out int sourceIndex) ||
             sourceIndex < 0 ||
             _closing ||
             _mainPane is null)
@@ -7260,7 +7501,7 @@ internal sealed class ViewerWindow
         }
 
         _mainPane.JumpToFileOffset(rowKey.StartOffset, selectRowAfterLoad: true);
-        if (detachedHost)
+        if (detachedBranch is not null)
         {
             int commonCount = Math.Min(_detachedCommonPrefixCount, GetActiveSearchResultCount());
             for (int i = 0; i < commonCount; i++)
@@ -7268,10 +7509,10 @@ internal sealed class ViewerWindow
                 _searchLevels[i].ResultsPane?.SynchronizeToSearchResult(rowKey);
             }
 
-            int detachedUpperCount = Math.Min(sourceIndex, _detachedActiveSearchLevelCount);
+            int detachedUpperCount = Math.Min(sourceIndex, detachedBranch.ActiveLevelCount);
             for (int i = 0; i < detachedUpperCount; i++)
             {
-                _detachedSearchLevels[i].ResultsPane?.SynchronizeToSearchResult(rowKey);
+                detachedBranch.Levels[i].ResultsPane?.SynchronizeToSearchResult(rowKey);
             }
         }
         else
@@ -7373,10 +7614,12 @@ internal sealed class ViewerWindow
             return;
         }
 
-        if (_detachedSearchRuntime is SearchBranchRuntime detachedRuntime &&
-            result.RuntimeId == detachedRuntime.Id)
+        SearchBranchState? detachedBranch = FindDetachedSearchBranchByRuntime(result.RuntimeId);
+        if (detachedBranch is not null)
         {
-            OnDetachedSearchUpdate(detachedRuntime, result);
+            WithDetachedSearchBranch(
+                detachedBranch,
+                () => OnDetachedSearchUpdate(detachedBranch.Runtime, result));
             return;
         }
 
@@ -7478,7 +7721,7 @@ internal sealed class ViewerWindow
             {
                 DisposeReaders(result.Readers);
                 MarkSearchStale(
-                    includeDetachedBranch: _detachedFilterWindow is not null &&
+                    includeDetachedBranch: _detachedSearchBranches.Count > 0 &&
                         result.SearchStartLevel < _detachedCommonPrefixCount);
                 return;
             }
@@ -7488,9 +7731,10 @@ internal sealed class ViewerWindow
             _searchErrorText = result.UseRegex ? "Regex error" : "Filter error";
             DisposeReaders(result.Readers);
             SetActiveSearchResultStatus(string.Empty, disposeReader: false, preserveColumnWidths: true);
-            FailDetachedBranchWaitingForPrefix(
-                result.SearchStartLevel,
-                _searchErrorText);
+            ForEachDetachedSearchBranch(
+                _ => FailDetachedBranchWaitingForPrefix(
+                    result.SearchStartLevel,
+                    _searchErrorText));
             InvalidateSearchBar();
             AppLog.Instance.Error(
                 "search.failed",
@@ -7517,7 +7761,7 @@ internal sealed class ViewerWindow
             {
                 DisposeReaders(result.Readers);
                 MarkSearchStale(
-                    includeDetachedBranch: _detachedFilterWindow is not null &&
+                    includeDetachedBranch: _detachedSearchBranches.Count > 0 &&
                         result.SearchStartLevel < _detachedCommonPrefixCount);
                 return;
             }
@@ -7552,7 +7796,7 @@ internal sealed class ViewerWindow
                 new LogField("matchedLineCount", result.MatchedLineCount.ToString()),
                 new LogField("progressPercentage", Math.Round(_searchProgressPercentage).ToString()));
 
-            RestartDetachedBranchWaitingForPrefix();
+            ForEachDetachedSearchBranch(_ => RestartDetachedBranchWaitingForPrefix());
 
             if (TryDispatchPendingLowerSearchChange(result))
             {
@@ -8558,7 +8802,16 @@ internal sealed class ViewerWindow
         return heights;
     }
 
-    internal void LayoutDetachedFilterBranch(NativeMethods.RECT contentRect)
+    internal void LayoutDetachedFilterBranch(long branchId, NativeMethods.RECT contentRect)
+    {
+        SearchBranchState? branch = FindDetachedSearchBranch(branchId);
+        if (branch is not null)
+        {
+            WithDetachedSearchBranch(branch, () => LayoutDetachedFilterBranchCore(contentRect));
+        }
+    }
+
+    private void LayoutDetachedFilterBranchCore(NativeMethods.RECT contentRect)
     {
         DetachedFilterWindow? window = _detachedFilterWindow;
         if (window is null ||
@@ -8777,7 +9030,10 @@ internal sealed class ViewerWindow
     {
         RecalculateLayoutWithMinimumPanelConstraints();
         ApplyLayout(redrawMode);
-        _detachedFilterWindow?.RequestLayout(redrawMode == LayoutRedrawMode.Immediate);
+        foreach (SearchBranchState branch in _detachedSearchBranches)
+        {
+            branch.Window?.RequestLayout(redrawMode == LayoutRedrawMode.Immediate);
+        }
     }
 
     private void RecalculateLayoutWithMinimumPanelConstraints()
@@ -8894,9 +9150,10 @@ internal sealed class ViewerWindow
                     inputVisibilityRect.right + SearchControlGap);
             }
 
-            if (_detachedFilterWindow is null &&
-                i >= _parserFilterLevelCount &&
-                i < _activeSearchLevelCount)
+            bool canDetachLevel = i >= _parserFilterLevelCount &&
+                i < _activeSearchLevelCount &&
+                (_detachedSearchBranches.Count == 0 || i == _detachedCommonPrefixCount);
+            if (canDetachLevel)
             {
                 int detachButtonWidth = Math.Min(
                     SearchDetachButtonWidth,
@@ -9336,12 +9593,12 @@ internal sealed class ViewerWindow
         _resourcesDisposed = true;
         _pasteTransferCancellation.Cancel();
         NativeMethods.KillTimer(_hwnd, SearchDebounceTimerId);
-        NativeMethods.KillTimer(_hwnd, DetachedSearchDebounceTimerId);
         StopFileWatcher();
         CancelActiveSearch();
-        if (_detachedSearchRuntime is SearchBranchRuntime detachedRuntime)
+        foreach (SearchBranchState branch in _detachedSearchBranches)
         {
-            CancelSearch(detachedRuntime);
+            NativeMethods.KillTimer(_hwnd, branch.DebounceTimerId);
+            CancelSearch(branch.Runtime);
         }
         if (_searchPanelResize is not null)
         {
@@ -9408,12 +9665,17 @@ internal sealed class ViewerWindow
 
         _searchLevels.Clear();
 
-        foreach (SearchLevelState level in _detachedSearchLevels)
+        foreach (SearchBranchState branch in _detachedSearchBranches)
         {
-            DestroySearchLevel(level);
+            foreach (SearchLevelState level in branch.Levels)
+            {
+                DestroySearchLevel(level);
+            }
+
+            branch.Levels.Clear();
         }
 
-        _detachedSearchLevels.Clear();
+        _detachedSearchBranches.Clear();
 
         if (_tooltipWindow != IntPtr.Zero)
         {
@@ -9467,11 +9729,12 @@ internal sealed class ViewerWindow
             _mainSearchRuntime,
             _activeSearchLevelCount);
 
-    internal void PaintDetachedFilterFooter(IntPtr hdc, NativeMethods.RECT footerRect)
+    internal void PaintDetachedFilterFooter(long branchId, IntPtr hdc, NativeMethods.RECT footerRect)
     {
-        if (_detachedSearchRuntime is SearchBranchRuntime runtime)
+        SearchBranchState? branch = FindDetachedSearchBranch(branchId);
+        if (branch is not null)
         {
-            PaintBranchStatus(hdc, footerRect, runtime, _detachedActiveSearchLevelCount);
+            PaintBranchStatus(hdc, footerRect, branch.Runtime, branch.ActiveLevelCount);
         }
     }
 
