@@ -61,13 +61,13 @@ Cada nivel recebe somente os resultados aprovados pelo nivel anterior. A unidade
 
 Filters do parser formam um prefixo fixo da cascata. Searches manuais formam o sufixo editavel e recebem somente as linhas sobreviventes do ultimo Filter. Alterar um search manual inferior nao recalcula nem cancela os niveis fixos ja completos.
 
-Um Filter manual pode destacar seu proprio nivel e todos os niveis inferiores em uma janela filha. Os Filters anteriores ao primeiro ponto de separacao formam um prefixo comum; a principal e todas as janelas filhas podem continuar esse prefixo com cadeias independentes. Cada branch possui processamento, progresso, erro, stale e posicao proprios, mas reutiliza os readers do prefixo comum.
+Um Filter manual pode destacar seu proprio nivel e todos os niveis inferiores em uma janela filha. O detach pode ser feito na principal ou em qualquer janela destacada, formando uma arvore sem limite fixo de profundidade ou quantidade. Filters do parser permanecem na principal e nao podem ser destacados.
 
-O primeiro detach pode comecar em qualquer Filter manual. Enquanto existirem janelas filhas, somente a branch principal inteira, iniciada logo depois do prefixo comum, pode ser destacada novamente. Isso cria quantas branches irmas forem necessarias sem permitir detach aninhado dentro das filhas. Filters do parser permanecem no prefixo da principal e nao podem ser destacados.
+Cada branch reutiliza somente os resultados dos Filters ancestrais que aparecem antes de seu ponto de separacao. Controles e resultados nao sao duplicados: cada nivel pertence a uma unica janela. Processamento, progresso, erro, stale, scroll, selecao e ratios sao proprios da branch. Alterar um nivel reinicia somente a branch e os descendentes cujo caminho utiliza esse nivel; branches laterais permanecem intactas.
 
-Se a branch principal estiver vazia, `Reattach` devolve a cadeia da filha escolhida para a principal e fecha somente essa janela. Se ambas estiverem ativas e estaveis, `Swap with main` troca integralmente as duas cadeias, incluindo controles, readers, scroll, selecao e status, sem recalcular os resultados. As demais branches nao sao alteradas.
+`Reattach` devolve a cadeia e toda a sua subarvore ao parent imediato quando ele nao possui uma continuacao naquele ponto. Se os dois lados possuem Filters, `Swap with main` ou `Swap with parent` troca somente os sufixos envolvidos e os descendentes que dependem deles, preservando as branches irmas e os resultados estaveis.
 
-Fechar uma janela destacada pelo `X` remove somente sua cadeia depois de confirmacao. Trocar ou configurar o parser preserva todas as branches e reconstroi seus resultados a partir do novo prefixo comum. Ao fechar ou reanexar a ultima filha, a cadeia principal volta ao modo normal e qualquer Filter manual pode iniciar um novo detach.
+Fechar uma janela destacada pelo `X` informa quantas janelas descendentes serao removidas e, apos confirmacao, encerra toda a subarvore. Trocar ou configurar o parser preserva a arvore e reconstroi cada caminho a partir dos novos Filters fixos.
 
 No exemplo `ERROR\nfailed`, se o primeiro nivel procurar `ERROR` e o segundo procurar `failed`, o segundo nivel nao encontra resultado: `failed` e uma linha irma do mesmo registro, mas nao passou pelo primeiro nivel.
 
@@ -96,7 +96,7 @@ Alterar um nivel inferior, continuar uma busca, processar append ou retomar um c
 
 ## Exportacao configuravel com Ctrl+Shift+S
 
-- `Ctrl+Shift+S` permite escolher o viewer principal, o prefixo comum ou qualquer nivel estavel das branches principal e destacadas como origem.
+- `Ctrl+Shift+S` permite escolher o viewer principal e qualquer nivel estavel da raiz ou das branches destacadas como origem. Branches destacadas sao identificadas pelo numero global da janela.
 - Searches em processamento ou stale nao sao oferecidos. Cada origem e clonada ao abrir a janela para que alteracoes posteriores da interface nao mudem a selecao exportada.
 - Text grava somente `DisplayText`, preserva newlines do parser e nao inclui quebras dos segmentos visuais de 4096.
 - TSV e CSV de Filter/search exportam `Text` e capturas, com row de headers opcional. A coluna `#` inicia desmarcada, mas pode ser incluida explicitamente. Quando houver capturas, `Text` tambem pode ser omitido. O viewer principal exporta somente os valores de `Text`, sem header ou numero de linha.

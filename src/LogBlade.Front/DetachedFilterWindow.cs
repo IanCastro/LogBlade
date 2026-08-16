@@ -9,7 +9,7 @@ internal sealed class DetachedFilterWindow : IDisposable
     private const int ToolbarHeight = 38;
     private const int FooterHeight = 30;
     private const int ToolbarPadding = 5;
-    private const int ReattachButtonWidth = 122;
+    private const int ReattachButtonWidth = 140;
     private const int ReattachButtonHeight = 28;
 
     private static readonly NativeMethods.WindowProc s_wndProc = WindowProc;
@@ -25,7 +25,8 @@ internal sealed class DetachedFilterWindow : IDisposable
     private GCHandle _selfHandle;
     private bool _registeredAuxiliary;
     private bool _suppressCloseRequest;
-    private bool? _hasMainBranchAction;
+    private bool? _hasParentContinuationAction;
+    private bool? _parentIsRootAction;
 
     public DetachedFilterWindow(
         ViewerWindow owner,
@@ -98,19 +99,27 @@ internal sealed class DetachedFilterWindow : IDisposable
         }
     }
 
-    public void SetBranchAction(bool hasMainBranch)
+    public void SetBranchAction(bool hasParentContinuation, bool parentIsRoot)
     {
-        if (_reattachButton == IntPtr.Zero || _hasMainBranchAction == hasMainBranch)
+        if (_reattachButton == IntPtr.Zero ||
+            (_hasParentContinuationAction == hasParentContinuation &&
+                _parentIsRootAction == parentIsRoot))
         {
             return;
         }
 
-        _hasMainBranchAction = hasMainBranch;
+        _hasParentContinuationAction = hasParentContinuation;
+        _parentIsRootAction = parentIsRoot;
         NativeMethods.SetWindowTextW(
             _reattachButton,
-            hasMainBranch ? "Swap with main" : "Reattach");
+            GetBranchActionText(hasParentContinuation, parentIsRoot));
         RequestLayout();
     }
+
+    internal static string GetBranchActionText(bool hasParentContinuation, bool parentIsRoot) =>
+        hasParentContinuation
+            ? parentIsRoot ? "Swap with main" : "Swap with parent"
+            : "Reattach";
 
     public bool TryHandleTabNavigation(NativeMethods.MSG message)
     {
@@ -399,7 +408,8 @@ internal sealed class DetachedFilterWindow : IDisposable
         NativeMethods.SetWindowLongPtrW(hwnd, NativeMethods.GWLP_USERDATA, IntPtr.Zero);
         _hwnd = IntPtr.Zero;
         _reattachButton = IntPtr.Zero;
-        _hasMainBranchAction = null;
+        _hasParentContinuationAction = null;
+        _parentIsRootAction = null;
         if (_selfHandle.IsAllocated)
         {
             _selfHandle.Free();

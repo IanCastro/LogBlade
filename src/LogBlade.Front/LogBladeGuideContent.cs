@@ -46,9 +46,12 @@ The view button at the start of an active Filter row shows or hides that Filter'
 input view. Hiding an input view does not discard its results.
 
 The detach button moves a temporary Filter and every Filter below it to another
-window. Build a new chain in the main window and detach it to compare multiple
-branches from the same earlier results. Use Reattach when the main branch is
-empty, or Swap with main when both branches contain Filters.
+window. You can detach again from the main window or any detached window to build
+nested branches from different earlier results.
+
+Use Reattach when the parent has no continuation. When both sides contain Filters,
+use Swap with main or Swap with parent. Closing a branch also closes its branches
+below it after confirmation.
 """),
         new(
             "Navigate large and changing logs",
@@ -150,9 +153,12 @@ The view button at the start of an active Filter row shows or hides that Filter'
 input view. Hiding an input view does not discard its results.
 
 The detach button moves a temporary Filter and every Filter below it to another
-window. Build a new chain in the main window and detach it to compare multiple
-branches from the same earlier results. Use Reattach when the main branch is
-empty, or Swap with main when both branches contain Filters.
+window. You can detach again from the main window or any detached window to build
+nested branches from different earlier results.
+
+Use Reattach when the parent has no continuation. When both sides contain Filters,
+use Swap with main or Swap with parent. Closing a branch also closes its branches
+below it after confirmation.
 
 LARGE AND CHANGING LOGS
 

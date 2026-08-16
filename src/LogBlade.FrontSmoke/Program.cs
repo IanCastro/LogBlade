@@ -141,7 +141,8 @@ internal static class Program
         AssertContentContains("LogBlade guide features", featureText, "Highlight important records");
         AssertContentContains("LogBlade guide features", featureText, "Ctrl+Shift+C");
         AssertContentContains("LogBlade guide features", featureText, "Ctrl+Shift+S");
-        AssertContentContains("LogBlade guide features", featureText, "compare multiple");
+        AssertContentContains("LogBlade guide features", featureText, "nested branches");
+        AssertContentContains("LogBlade guide features", featureText, "Swap with parent");
         AssertContentContains("LogBlade guide features", featureText, "Use the .* button");
         AssertEqual(
             "opening data is not a key feature",
@@ -153,6 +154,7 @@ internal static class Program
         AssertContentContains("LogBlade full guide", guide, "Open... loads a log file");
         AssertContentContains("LogBlade full guide", guide, "Configure parsers...");
         AssertContentContains("LogBlade full guide", guide, "FILTERING IN STAGES");
+        AssertContentContains("LogBlade full guide", guide, "any detached window");
         AssertContentContains("LogBlade full guide", guide, "LARGE AND CHANGING LOGS");
         AssertContentContains("LogBlade full guide", guide, "HIGHLIGHTING");
         AssertEqual(
@@ -805,41 +807,65 @@ internal static class Program
             ViewerWindow.CalculateSearchMoveUpButtonWidth(1, 0, 3, availableWidth: 28),
             0);
         AssertEqual(
-            "first detached search cannot cross the branch boundary",
-            ViewerWindow.GetManualSearchMoveUpTargetIndex(2, 0, 4, detachedStartIndex: 2),
+            "search cannot move across a child split",
+            ViewerWindow.GetManualSearchMoveUpTargetIndex(2, 0, 4, new[] { 2 }),
             -1);
         AssertEqual(
-            "later detached search can move within its branch",
-            ViewerWindow.GetManualSearchMoveUpTargetIndex(3, 0, 4, detachedStartIndex: 2),
-            2);
+            "search can move before a later child split",
+            ViewerWindow.GetManualSearchMoveUpTargetIndex(2, 0, 4, new[] { 3 }),
+            1);
         AssertEqual(
             "manual active search can detach",
-            ViewerWindow.CanDetachManualSearch(2, 1, 4, detachedBranchOpen: false, isParserFilter: false),
+            ViewerWindow.CanDetachManualSearch(2, 1, 4, isParserFilter: false),
             true);
         AssertEqual(
             "parser filter cannot detach",
-            ViewerWindow.CanDetachManualSearch(0, 1, 4, detachedBranchOpen: false, isParserFilter: true),
+            ViewerWindow.CanDetachManualSearch(0, 1, 4, isParserFilter: true),
             false);
         AssertEqual(
-            "sibling branch root can detach",
+            "active branch filter can detach",
             ViewerWindow.CanDetachManualSearch(
                 2,
                 1,
                 4,
-                detachedBranchOpen: true,
-                isParserFilter: false,
-                commonPrefixCount: 2),
+                isParserFilter: false),
             true);
         AssertEqual(
-            "deeper main suffix cannot create a sibling",
+            "deeper suffix can create a nested branch",
             ViewerWindow.CanDetachManualSearch(
                 3,
                 1,
                 4,
-                detachedBranchOpen: true,
-                isParserFilter: false,
-                commonPrefixCount: 2),
+                isParserFilter: false),
+            true);
+        AssertEqual(
+            "child uses levels before its split",
+            ViewerWindow.BranchUsesLocalLevel(parentPrefixCount: 3, localLevelIndex: 2),
+            true);
+        AssertEqual(
+            "child does not use level at its split",
+            ViewerWindow.BranchUsesLocalLevel(parentPrefixCount: 2, localLevelIndex: 2),
             false);
+        AssertEqual(
+            "detach rebases dependent child prefix",
+            ViewerWindow.RebaseChildPrefixAfterDetach(oldPrefixCount: 5, detachIndex: 2),
+            3);
+        AssertEqual(
+            "reattach restores dependent child prefix",
+            ViewerWindow.RebaseChildPrefixAfterReattach(childPrefixCount: 3, attachIndex: 2),
+            5);
+        AssertEqual(
+            "empty parent action reattaches",
+            DetachedFilterWindow.GetBranchActionText(hasParentContinuation: false, parentIsRoot: false),
+            "Reattach");
+        AssertEqual(
+            "root continuation action swaps with main",
+            DetachedFilterWindow.GetBranchActionText(hasParentContinuation: true, parentIsRoot: true),
+            "Swap with main");
+        AssertEqual(
+            "nested continuation action swaps with parent",
+            DetachedFilterWindow.GetBranchActionText(hasParentContinuation: true, parentIsRoot: false),
+            "Swap with parent");
     }
 
     private static void RunWindowHandleTargetResolution()
@@ -893,6 +919,13 @@ internal static class Program
         AssertEqual("second detach keeps its first identity", ReferenceEquals(secondDetached[0], parallel), true);
         AssertEqual("second detach keeps its second identity", ReferenceEquals(secondDetached[1], parallelSecond), true);
         AssertEqual("second detach leaves first branch unchanged", ReferenceEquals(detached[0], mainFirst), true);
+
+        var nested = new List<object>();
+        ViewerWindow.DetachBranchSuffix(detached, nested, startIndex: 1);
+        AssertEqual("nested detach leaves its local prefix", ReferenceEquals(detached[0], mainFirst), true);
+        AssertEqual("nested detach moves only its local suffix", ReferenceEquals(nested[0], mainSecond), true);
+        ViewerWindow.ReattachBranchSuffix(detached, nested);
+        AssertEqual("nested reattach restores its parent branch", ReferenceEquals(detached[1], mainSecond), true);
 
         object replacement = new();
         main.Add(replacement);
