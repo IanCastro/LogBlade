@@ -315,6 +315,17 @@ internal sealed class ViewportPaneWindow : IDisposable
         }
     }
 
+    public void Reparent(IntPtr parentHwnd)
+    {
+        if (_hwnd == IntPtr.Zero || NativeMethods.GetParent(_hwnd) == parentHwnd)
+        {
+            return;
+        }
+
+        NativeMethods.SetParent(_hwnd, parentHwnd);
+        _hasAppliedBounds = false;
+    }
+
     public void SetHighlightRules(IReadOnlyList<CompiledHighlightRule> rules)
     {
         _highlightRules = rules;

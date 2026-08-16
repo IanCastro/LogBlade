@@ -61,6 +61,10 @@ Cada nivel recebe somente os resultados aprovados pelo nivel anterior. A unidade
 
 Filters do parser formam um prefixo fixo da cascata. Searches manuais formam o sufixo editavel e recebem somente as linhas sobreviventes do ultimo Filter. Alterar um search manual inferior nao recalcula nem cancela os niveis fixos ja completos.
 
+Um Filter manual pode destacar seu proprio nivel e todos os niveis inferiores em uma unica janela filha. A cadeia continua linear e usa os mesmos readers: destacar ou reanexar nao reinicia a busca nem copia resultados. Enquanto a janela filha estiver aberta, a principal nao oferece a linha vazia para criar uma cadeia paralela. Somente uma cadeia pode ficar destacada, e Filters do parser permanecem na principal.
+
+Fechar a janela destacada pelo `X` remove a cadeia destacada depois de confirmacao. `Reattach` devolve os mesmos controles e panes para a principal. Trocar ou configurar o parser reanexa a cadeia antes de reconstruir os niveis fixos do parser.
+
 No exemplo `ERROR\nfailed`, se o primeiro nivel procurar `ERROR` e o segundo procurar `failed`, o segundo nivel nao encontra resultado: `failed` e uma linha irma do mesmo registro, mas nao passou pelo primeiro nivel.
 
 Alterar um nivel inferior, continuar uma busca, processar append ou retomar um checkpoint deve preservar essa mesma identidade de linha explicita.

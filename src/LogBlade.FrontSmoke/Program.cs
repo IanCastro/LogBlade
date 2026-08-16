@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -48,6 +49,7 @@ internal static class Program
             Run("parser processing equivalence", RunParserProcessingEquivalence);
             Run("search input visibility", RunSearchInputVisibility);
             Run("manual search reordering", RunManualSearchReordering);
+            Run("window handle target resolution", RunWindowHandleTargetResolution);
             Run("shift page selection", RunShiftPageSelection);
             Run("panel divider resize", RunPanelDividerResize);
             Run("viewport minimum height", RunViewportMinimumHeight);
@@ -800,6 +802,56 @@ internal static class Program
             "move button yields its space in a narrow row",
             ViewerWindow.CalculateSearchMoveUpButtonWidth(1, 0, 3, availableWidth: 28),
             0);
+        AssertEqual(
+            "first detached search cannot cross the branch boundary",
+            ViewerWindow.GetManualSearchMoveUpTargetIndex(2, 0, 4, detachedStartIndex: 2),
+            -1);
+        AssertEqual(
+            "later detached search can move within its branch",
+            ViewerWindow.GetManualSearchMoveUpTargetIndex(3, 0, 4, detachedStartIndex: 2),
+            2);
+        AssertEqual(
+            "manual active search can detach",
+            ViewerWindow.CanDetachManualSearch(2, 1, 4, detachedBranchOpen: false, isParserFilter: false),
+            true);
+        AssertEqual(
+            "parser filter cannot detach",
+            ViewerWindow.CanDetachManualSearch(0, 1, 4, detachedBranchOpen: false, isParserFilter: true),
+            false);
+        AssertEqual(
+            "second detached branch is blocked",
+            ViewerWindow.CanDetachManualSearch(2, 1, 4, detachedBranchOpen: true, isParserFilter: false),
+            false);
+    }
+
+    private static void RunWindowHandleTargetResolution()
+    {
+        var target = new WindowHandleTargetFixture();
+        GCHandle handle = GCHandle.Alloc(target);
+        try
+        {
+            IntPtr pointer = GCHandle.ToIntPtr(handle);
+            AssertEqual(
+                "matching window handle target resolves",
+                ReferenceEquals(WindowHandleTarget.Get<WindowHandleTargetFixture>(pointer), target),
+                true);
+            AssertEqual(
+                "different window handle target returns null",
+                WindowHandleTarget.Get<StringBuilder>(pointer) is null,
+                true);
+            AssertEqual(
+                "zero window handle target returns null",
+                WindowHandleTarget.Get<WindowHandleTargetFixture>(IntPtr.Zero) is null,
+                true);
+        }
+        finally
+        {
+            handle.Free();
+        }
+    }
+
+    private sealed class WindowHandleTargetFixture
+    {
     }
 
     private static ManualSearchMoveState SearchMoveState(
