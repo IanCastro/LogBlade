@@ -1793,6 +1793,7 @@ internal sealed class ViewerWindow
                 out string filter);
             string defaultName = GetOutputBaseName() + "-" + selectedSource.FileNameSuffix + "." + extension;
             if (!TryShowSaveOutputDialog(
+                    _hwnd,
                     filter,
                     "Export output",
                     extension,
@@ -1905,13 +1906,14 @@ internal sealed class ViewerWindow
 
     private void SaveCurrentOutput(IntPtr shortcutHwnd)
     {
+        SearchBranchState? detachedBranch = FindDetachedFilterBranchForControl(shortcutHwnd);
+        IntPtr dialogOwner = detachedBranch?.Window?.Hwnd ?? _hwnd;
         if (_detectedEncoding is null || _mainPane?.Reader is not ProjectedViewport mainViewport)
         {
-            ShowSaveError("Wait for the file to finish loading before saving.");
+            ShowSaveError("Wait for the file to finish loading before saving.", dialogOwner);
             return;
         }
 
-        SearchBranchState? detachedBranch = FindDetachedFilterBranchForControl(shortcutHwnd);
         bool detachedFocused = detachedBranch is not null;
         SearchBranchRuntime runtime = detachedBranch?.Runtime ?? _mainSearchRuntime;
         IReadOnlyList<SearchLevelState> levels = detachedBranch?.Levels ?? _searchLevels;
@@ -1928,7 +1930,7 @@ internal sealed class ViewerWindow
         {
             if (IsSearchSaveBlocked(runtime))
             {
-                ShowSaveError("Wait for the Filter to finish before saving its results.");
+                ShowSaveError("Wait for the Filter to finish before saving its results.", dialogOwner);
                 return;
             }
 
@@ -1936,7 +1938,7 @@ internal sealed class ViewerWindow
             if (resultIndex < 0 ||
                 levels[resultIndex].ResultsPane?.Reader is not ProjectedViewport { Source: FilteredLogRecordSource filteredSource })
             {
-                ShowSaveError("Filter results are not ready to be saved.");
+                ShowSaveError("Filter results are not ready to be saved.", dialogOwner);
                 return;
             }
 
@@ -1958,15 +1960,21 @@ internal sealed class ViewerWindow
             filter = "Log files (*.log)\0*.log\0All files\0*.*\0\0";
         }
 
-        if (!TryShowSaveOutputDialog(filter, dialogTitle, defaultExtension, defaultName, out string? outputPath) ||
-            outputPath is null)
-        {
-            return;
-        }
-
         try
         {
             using ILogRecordSource snapshot = source.CloneForWorker();
+            if (!TryShowSaveOutputDialog(
+                    dialogOwner,
+                    filter,
+                    dialogTitle,
+                    defaultExtension,
+                    defaultName,
+                    out string? outputPath) ||
+                outputPath is null)
+            {
+                return;
+            }
+
             if (saveSearch)
             {
                 LogOutputExporter.SaveSearchResults(snapshot, outputPath);
@@ -1976,9 +1984,10 @@ internal sealed class ViewerWindow
                 LogOutputExporter.SaveParsedLog(snapshot, outputPath);
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or
+            NotSupportedException or InvalidOperationException)
         {
-            ShowSaveError("Failed to save output: " + ex.Message);
+            ShowSaveError("Failed to save output: " + ex.Message, dialogOwner);
         }
     }
 
@@ -2022,6 +2031,7 @@ internal sealed class ViewerWindow
     }
 
     private bool TryShowSaveOutputDialog(
+        IntPtr ownerHwnd,
         string filter,
         string title,
         string defaultExtension,
@@ -2047,7 +2057,7 @@ internal sealed class ViewerWindow
             NativeMethods.OPENFILENAMEW ofn = new()
             {
                 lStructSize = Marshal.SizeOf<NativeMethods.OPENFILENAMEW>(),
-                hwndOwner = _hwnd,
+                hwndOwner = ownerHwnd,
                 lpstrFilter = filterBuffer,
                 lpstrFile = fileBuffer,
                 nMaxFile = fileBufferChars,
@@ -2062,7 +2072,9 @@ internal sealed class ViewerWindow
                 int dialogError = NativeMethods.CommDlgExtendedError();
                 if (dialogError != 0)
                 {
-                    ShowSaveError("Failed to open save dialog. Error: 0x" + dialogError.ToString("X"));
+                    ShowSaveError(
+                        "Failed to open save dialog. Error: 0x" + dialogError.ToString("X"),
+                        ownerHwnd);
                 }
 
                 return false;
@@ -2095,8 +2107,12 @@ internal sealed class ViewerWindow
         }
     }
 
-    private void ShowSaveError(string message) =>
-        NativeMethods.MessageBoxW(_hwnd, message, Program.AppTitle, NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
+    private void ShowSaveError(string message, IntPtr ownerHwnd = default) =>
+        NativeMethods.MessageBoxW(
+            ownerHwnd != IntPtr.Zero ? ownerHwnd : _hwnd,
+            message,
+            Program.AppTitle,
+            NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
 
     private void OpenFileInCurrentWindow()
     {
@@ -3919,11 +3935,11 @@ internal sealed class ViewerWindow
             return;
         }
 
-        if (IsSearchRuntimeBusy(sourceBranch.Runtime))
+        if (!IsSearchRuntimeDetachable(sourceBranch.Runtime))
         {
             NativeMethods.MessageBoxW(
                 sourceBranch.Window?.Hwnd ?? _hwnd,
-                "Wait for the active filter to finish before detaching this branch.",
+                "The Filter branch must finish successfully before it can be detached.",
                 Program.AppTitle,
                 NativeMethods.MB_OK | NativeMethods.MB_ICONINFORMATION);
             return;
@@ -4114,6 +4130,21 @@ internal sealed class ViewerWindow
         }
     }
 
+    private static bool IsSearchRuntimeDetachable(SearchBranchRuntime runtime)
+    {
+        lock (runtime.CancellationSync)
+        {
+            return IsSearchRuntimeDetachableState(
+                runtime.InProgress,
+                runtime.AppendPending,
+                runtime.AppendInProgress,
+                runtime.WaitingForPausedRequestId,
+                runtime.ActiveCancellation is not null,
+                runtime.Stale,
+                runtime.ErrorText);
+        }
+    }
+
     internal static bool IsSearchRuntimeBusyState(
         bool inProgress,
         bool appendPending,
@@ -4125,6 +4156,23 @@ internal sealed class ViewerWindow
         appendInProgress ||
         waitingForPausedRequestId != 0 ||
         hasActiveCancellation;
+
+    internal static bool IsSearchRuntimeDetachableState(
+        bool inProgress,
+        bool appendPending,
+        bool appendInProgress,
+        long waitingForPausedRequestId,
+        bool hasActiveCancellation,
+        bool stale,
+        string? errorText) =>
+        !IsSearchRuntimeBusyState(
+            inProgress,
+            appendPending,
+            appendInProgress,
+            waitingForPausedRequestId,
+            hasActiveCancellation) &&
+        !stale &&
+        string.IsNullOrEmpty(errorText);
 
     private void UpdateDetachedBranchActions()
     {
@@ -9279,11 +9327,136 @@ internal sealed class ViewerWindow
         double[] ratios = GetNormalizedVisibleSearchResultRatios(
             visibleSearchIndices,
             detachedHost);
+        if (detachedHost && visibleSearchIndices.Count > 0)
+        {
+            double[] visibleRatios = new double[visibleSearchIndices.Count];
+            for (int i = 0; i < visibleSearchIndices.Count; i++)
+            {
+                int searchIndex = visibleSearchIndices[i];
+                visibleRatios[i] = searchIndex >= 0 && searchIndex < ratios.Length
+                    ? ratios[searchIndex]
+                    : 0d;
+            }
+
+            int[] minimumHeights = GetVisiblePanelMinimumHeights(
+                includesMainPanel: false,
+                visibleSearchIndices,
+                detachedHost: true);
+            int[] visibleHeights = CalculateConstrainedPanelHeights(
+                availableResultHeight,
+                visibleRatios,
+                minimumHeights);
+            for (int i = 0; i < visibleSearchIndices.Count; i++)
+            {
+                int searchIndex = visibleSearchIndices[i];
+                if (searchIndex >= 0 && searchIndex < heights.Length)
+                {
+                    heights[searchIndex] = visibleHeights[i];
+                }
+            }
+
+            return heights;
+        }
+
         for (int i = 0; i < heights.Length; i++)
         {
             double ratio = i < ratios.Length ? ratios[i] : 0d;
             int desiredHeight = (int)Math.Round(Math.Max(0, availableResultHeight) * ratio);
             heights[i] = Math.Max(0, desiredHeight);
+        }
+
+        return heights;
+    }
+
+    internal static int[] CalculateConstrainedPanelHeights(
+        int availableHeight,
+        IReadOnlyList<double> panelRatios,
+        IReadOnlyList<int> minimumHeights)
+    {
+        int count = Math.Max(panelRatios.Count, minimumHeights.Count);
+        if (count == 0)
+        {
+            return Array.Empty<int>();
+        }
+
+        int[] sanitizedMinimums = new int[count];
+        long minimumTotal = 0;
+        for (int i = 0; i < count; i++)
+        {
+            int minimum = i < minimumHeights.Count ? Math.Max(0, minimumHeights[i]) : 0;
+            sanitizedMinimums[i] = minimum;
+            minimumTotal += minimum;
+        }
+
+        int totalHeight = Math.Max(
+            Math.Max(0, availableHeight),
+            (int)Math.Min(int.MaxValue, minimumTotal));
+        double[] minimumRatios = new double[count];
+        if (totalHeight > 0)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                minimumRatios[i] = sanitizedMinimums[i] / (double)totalHeight;
+            }
+        }
+
+        double[] constrainedRatios = ConstrainPanelRatiosToMinimums(
+            panelRatios,
+            minimumRatios);
+        int[] heights = new int[count];
+        double[] targets = new double[count];
+        int allocated = 0;
+        for (int i = 0; i < count; i++)
+        {
+            targets[i] = constrainedRatios[i] * totalHeight;
+            heights[i] = Math.Max(sanitizedMinimums[i], (int)Math.Floor(targets[i]));
+            allocated += heights[i];
+        }
+
+        while (allocated < totalHeight)
+        {
+            int bestIndex = 0;
+            double bestDeficit = double.NegativeInfinity;
+            for (int i = 0; i < count; i++)
+            {
+                double deficit = targets[i] - heights[i];
+                if (deficit > bestDeficit)
+                {
+                    bestDeficit = deficit;
+                    bestIndex = i;
+                }
+            }
+
+            heights[bestIndex]++;
+            allocated++;
+        }
+
+        while (allocated > totalHeight)
+        {
+            int bestIndex = -1;
+            double largestExcess = double.NegativeInfinity;
+            for (int i = 0; i < count; i++)
+            {
+                if (heights[i] <= sanitizedMinimums[i])
+                {
+                    continue;
+                }
+
+                double excess = heights[i] - targets[i];
+                if (excess > largestExcess)
+                {
+                    largestExcess = excess;
+                    bestIndex = i;
+                }
+            }
+
+            if (bestIndex < 0)
+            {
+                break;
+            }
+
+            heights[bestIndex]--;
+            allocated--;
         }
 
         return heights;
@@ -9311,6 +9484,7 @@ internal sealed class ViewerWindow
         }
 
         NativeMethods.RECT inner = InsetRect(contentRect, SearchHorizontalPadding, SearchVerticalPadding);
+        NativeMethods.RECT visibleInner = inner;
         int activeCount = Math.Min(_detachedActiveSearchLevelCount, _detachedSearchLevels.Count);
         List<int> visibleIndices = new();
         for (int i = 0; i < activeCount; i++)
@@ -9326,6 +9500,18 @@ internal sealed class ViewerWindow
             (levelCount * SearchInputRowHeight) +
             (Math.Max(0, levelCount - 1) * SearchLevelVerticalGap) +
             (visibleIndices.Count * SearchLevelVerticalGap);
+        int[] minimumPanelHeights = GetVisiblePanelMinimumHeights(
+            includesMainPanel: false,
+            visibleIndices,
+            detachedHost: true);
+        int minimumInnerHeight = CalculateMinimumLayoutClientHeight(
+            topBarHeight: 0,
+            fixedHeight,
+            minimumPanelHeights);
+        int layoutInnerHeight = CalculateLayoutClientHeight(
+            GetRectHeight(inner),
+            minimumInnerHeight);
+        inner.bottom = inner.top + layoutInnerHeight;
         int availableResultHeight = Math.Max(0, GetRectHeight(inner) - fixedHeight);
         int[] resultHeights = CalculateSearchResultHeights(
             availableResultHeight,
@@ -9468,15 +9654,18 @@ internal sealed class ViewerWindow
         }
 
         _detachedSearchLevelLayouts = layouts;
-        ApplyDetachedFilterLayout(window.Hwnd, layouts);
+        ApplyDetachedFilterLayout(window.Hwnd, layouts, visibleInner);
     }
 
-    private void ApplyDetachedFilterLayout(IntPtr hostHwnd, IReadOnlyList<SearchLevelLayout> layouts)
+    private void ApplyDetachedFilterLayout(
+        IntPtr hostHwnd,
+        IReadOnlyList<SearchLevelLayout> layouts,
+        NativeMethods.RECT visibleBounds)
     {
         for (int i = 0; i < _detachedSearchLevels.Count && i < layouts.Count; i++)
         {
             SearchLevelState level = _detachedSearchLevels[i];
-            SearchLevelLayout layout = layouts[i];
+            SearchLevelLayout layout = ClipSearchLevelLayout(layouts[i], visibleBounds);
             MoveSearchLevelControls(level, layout);
             bool controlsVisible = !IsZeroRect(layout.SearchEditRect);
             int show = controlsVisible ? NativeMethods.SW_SHOW : NativeMethods.SW_HIDE;
@@ -9507,6 +9696,38 @@ internal sealed class ViewerWindow
             IntPtr.Zero,
             IntPtr.Zero,
             NativeMethods.RDW_INVALIDATE | NativeMethods.RDW_FRAME | NativeMethods.RDW_ALLCHILDREN);
+    }
+
+    private static SearchLevelLayout ClipSearchLevelLayout(
+        SearchLevelLayout layout,
+        NativeMethods.RECT bounds) =>
+        new(
+            ClipRectToBounds(layout.InputVisibilityButtonRect, bounds),
+            ClipRectToBounds(layout.SearchDetachButtonRect, bounds),
+            ClipRectToBounds(layout.SearchEditRect, bounds),
+            ClipRectToBounds(layout.SearchMoveUpButtonRect, bounds),
+            ClipRectToBounds(layout.SearchRegexToggleRect, bounds),
+            ClipRectToBounds(layout.SearchIgnoreCaseToggleRect, bounds),
+            ClipRectToBounds(layout.SearchInvertMatchToggleRect, bounds),
+            ClipRectToBounds(layout.SearchResultsRect, bounds),
+            layout.SearchResultsDividerY >= bounds.top && layout.SearchResultsDividerY < bounds.bottom
+                ? layout.SearchResultsDividerY
+                : -1);
+
+    internal static NativeMethods.RECT ClipRectToBounds(
+        NativeMethods.RECT rect,
+        NativeMethods.RECT bounds)
+    {
+        NativeMethods.RECT clipped = new()
+        {
+            left = Math.Max(rect.left, bounds.left),
+            top = Math.Max(rect.top, bounds.top),
+            right = Math.Min(rect.right, bounds.right),
+            bottom = Math.Min(rect.bottom, bounds.bottom)
+        };
+        return clipped.right > clipped.left && clipped.bottom > clipped.top
+            ? clipped
+            : CreateZeroRect();
     }
 
     private static void MoveSearchLevelControls(SearchLevelState level, SearchLevelLayout layout)

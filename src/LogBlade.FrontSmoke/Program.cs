@@ -860,6 +860,39 @@ internal static class Program
                 waitingForPausedRequestId: 0,
                 hasActiveCancellation: false),
             false);
+        AssertEqual(
+            "successful runtime is detachable",
+            ViewerWindow.IsSearchRuntimeDetachableState(
+                inProgress: false,
+                appendPending: false,
+                appendInProgress: false,
+                waitingForPausedRequestId: 0,
+                hasActiveCancellation: false,
+                stale: false,
+                errorText: string.Empty),
+            true);
+        AssertEqual(
+            "runtime with Regex error cannot detach",
+            ViewerWindow.IsSearchRuntimeDetachableState(
+                inProgress: false,
+                appendPending: false,
+                appendInProgress: false,
+                waitingForPausedRequestId: 0,
+                hasActiveCancellation: false,
+                stale: false,
+                errorText: "Regex error"),
+            false);
+        AssertEqual(
+            "stale runtime cannot detach",
+            ViewerWindow.IsSearchRuntimeDetachableState(
+                inProgress: false,
+                appendPending: false,
+                appendInProgress: false,
+                waitingForPausedRequestId: 0,
+                hasActiveCancellation: false,
+                stale: true,
+                errorText: "Filter stale"),
+            false);
         var busyRuntimeStates = new[]
         {
             ("active search runtime blocks detach", true, false, false, 0L, false),
@@ -1473,6 +1506,51 @@ internal static class Program
                 availableHeight: (int)combinedPanelMinimum + 1,
                 minimumPanelHeights),
             true);
+
+        double[] detachedRatios = { 0.70d, 0.10d, 0.20d };
+        int[] detachedMinimumHeights = { 35, 51, 51 };
+        int[] constrainedHeights = ViewerWindow.CalculateConstrainedPanelHeights(
+            availableHeight: 137,
+            detachedRatios,
+            detachedMinimumHeights);
+        AssertEqual("detached minimum-height allocation count", constrainedHeights.Length, 3);
+        AssertEqual("detached first pane keeps minimum", constrainedHeights[0], 35);
+        AssertEqual("detached second pane keeps minimum", constrainedHeights[1], 51);
+        AssertEqual("detached third pane keeps minimum", constrainedHeights[2], 51);
+        int[] expandedDetachedHeights = ViewerWindow.CalculateConstrainedPanelHeights(
+            availableHeight: 200,
+            detachedRatios,
+            detachedMinimumHeights);
+        AssertEqual(
+            "detached expanded allocation preserves total height",
+            expandedDetachedHeights.Sum(),
+            200);
+        for (int i = 0; i < expandedDetachedHeights.Length; i++)
+        {
+            AssertEqual(
+                $"detached expanded pane {i} respects minimum",
+                expandedDetachedHeights[i] >= detachedMinimumHeights[i],
+                true);
+        }
+        AssertPanelRatios(
+            "detached layout does not overwrite configured ratios",
+            detachedRatios,
+            0.70d,
+            0.10d,
+            0.20d);
+
+        NativeMethods.RECT clipped = ViewerWindow.ClipRectToBounds(
+            new NativeMethods.RECT { left = 5, top = 80, right = 95, bottom = 130 },
+            new NativeMethods.RECT { left = 0, top = 0, right = 100, bottom = 100 });
+        AssertEqual("virtual pane clip keeps left", clipped.left, 5);
+        AssertEqual("virtual pane clip keeps top", clipped.top, 80);
+        AssertEqual("virtual pane clip keeps right", clipped.right, 95);
+        AssertEqual("virtual pane clip stops before footer", clipped.bottom, 100);
+        NativeMethods.RECT outside = ViewerWindow.ClipRectToBounds(
+            new NativeMethods.RECT { left = 5, top = 120, right = 95, bottom = 160 },
+            new NativeMethods.RECT { left = 0, top = 0, right = 100, bottom = 100 });
+        AssertEqual("offscreen virtual pane has zero width", outside.right - outside.left, 0);
+        AssertEqual("offscreen virtual pane has zero height", outside.bottom - outside.top, 0);
 
         AssertEqual(
             "enabled result keeps its divider",
