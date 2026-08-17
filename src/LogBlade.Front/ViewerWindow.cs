@@ -98,6 +98,8 @@ internal sealed class ViewerWindow
     private const int SearchMoveUpButtonWidth = 24;
     private const string SearchInputVisibilityGlyph = "\uE890";
     private const string SearchDetachGlyph = "\uE8A7";
+    private const string SearchReattachGlyph = "\uE72B";
+    private const string SearchSwapGlyph = "\uE8AB";
     private const string SearchMoveUpGlyph = "^";
     private const int SearchResizeHitSlopPx = 4;
     private const string NoParserText = "Choose a parser...";
@@ -222,6 +224,15 @@ internal sealed class ViewerWindow
         public bool IsParserFilter;
         public bool ShowInputPane = true;
         public double? CustomResultRatio;
+        public SearchBranchButtonAction BranchButtonAction;
+    }
+
+    private enum SearchBranchButtonAction
+    {
+        Detach,
+        Reattach,
+        SwapWithMain,
+        SwapWithParent
     }
 
     private sealed class SearchBranchState
@@ -3369,6 +3380,14 @@ internal sealed class ViewerWindow
             searchIndex < Math.Max(0, activeSearchCount);
     }
 
+    internal static bool UsesParentBranchAction(bool isRootBranch, int searchIndex) =>
+        !isRootBranch && searchIndex == 0;
+
+    internal static string GetBranchActionText(bool hasParentContinuation, bool parentIsRoot) =>
+        hasParentContinuation
+            ? parentIsRoot ? "Swap with main" : "Swap with parent"
+            : "Reattach";
+
     internal static bool BranchUsesLocalLevel(int parentPrefixCount, int localLevelIndex) =>
         localLevelIndex >= 0 && parentPrefixCount > localLevelIndex;
 
@@ -3913,7 +3932,6 @@ internal sealed class ViewerWindow
         var window = new DetachedFilterWindow(
             this,
             _hwnd,
-            _font,
             branch.Id,
             branch.Number);
         branch.Window = window;
@@ -4086,16 +4104,63 @@ internal sealed class ViewerWindow
 
     private void UpdateDetachedBranchActions()
     {
+        UpdateBranchActionButtons(_rootSearchBranch);
         foreach (SearchBranchState branch in _detachedSearchBranches)
         {
-            SearchBranchState? parent = branch.Parent;
-            bool hasParentContinuation = parent is not null &&
-                parent.ActiveLevelCount > branch.ParentPrefixCount;
-            branch.Window?.SetBranchAction(
-                hasParentContinuation,
-                parent?.IsRoot == true);
+            UpdateBranchActionButtons(branch);
             branch.Window?.InvalidateFooter();
         }
+    }
+
+    private void UpdateBranchActionButtons(SearchBranchState branch)
+    {
+        SearchBranchState? parent = branch.Parent;
+        bool hasParentContinuation = parent is not null &&
+            parent.ActiveLevelCount > branch.ParentPrefixCount;
+        for (int i = 0; i < branch.Levels.Count; i++)
+        {
+            SearchBranchButtonAction action = UsesParentBranchAction(branch.IsRoot, i)
+                ? hasParentContinuation
+                    ? parent?.IsRoot == true
+                        ? SearchBranchButtonAction.SwapWithMain
+                        : SearchBranchButtonAction.SwapWithParent
+                    : SearchBranchButtonAction.Reattach
+                : SearchBranchButtonAction.Detach;
+            SetBranchButtonAction(branch.Levels[i], action);
+        }
+    }
+
+    private void SetBranchButtonAction(SearchLevelState level, SearchBranchButtonAction action)
+    {
+        if (level.DetachButton == IntPtr.Zero || level.BranchButtonAction == action)
+        {
+            return;
+        }
+
+        level.BranchButtonAction = action;
+        string text = action switch
+        {
+            SearchBranchButtonAction.Reattach => GetBranchActionText(
+                hasParentContinuation: false,
+                parentIsRoot: false),
+            SearchBranchButtonAction.SwapWithMain => GetBranchActionText(
+                hasParentContinuation: true,
+                parentIsRoot: true),
+            SearchBranchButtonAction.SwapWithParent => GetBranchActionText(
+                hasParentContinuation: true,
+                parentIsRoot: false),
+            _ => "Detach filter branch"
+        };
+        string glyph = action switch
+        {
+            SearchBranchButtonAction.Reattach => SearchReattachGlyph,
+            SearchBranchButtonAction.SwapWithMain or SearchBranchButtonAction.SwapWithParent => SearchSwapGlyph,
+            _ => SearchDetachGlyph
+        };
+        NativeMethods.SetWindowTextW(level.DetachButton, glyph);
+        RemoveButtonTooltip(level.DetachButton, ref level.DetachTooltipText);
+        level.DetachTooltipText = AddButtonTooltip(level.DetachButton, text);
+        NativeMethods.InvalidateRect(level.DetachButton, IntPtr.Zero, false);
     }
 
     internal bool ConfirmRemoveDetachedFilterBranch(long branchId, IntPtr dialogOwner)
@@ -5916,7 +5981,15 @@ internal sealed class ViewerWindow
                     out SearchBranchState? detachedBranch,
                     out int detachIndex))
             {
-                DetachFilterBranch(detachedBranch ?? _rootSearchBranch, detachIndex);
+                if (detachedBranch is not null &&
+                    UsesParentBranchAction(detachedBranch.IsRoot, detachIndex))
+                {
+                    ReattachDetachedFilterBranch(detachedBranch.Id);
+                }
+                else
+                {
+                    DetachFilterBranch(detachedBranch ?? _rootSearchBranch, detachIndex);
+                }
             }
 
             return;

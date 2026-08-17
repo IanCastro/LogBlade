@@ -46,12 +46,12 @@ The view button at the start of an active Filter row shows or hides that Filter'
 input view. Hiding an input view does not discard its results.
 
 The detach button moves a temporary Filter and every Filter below it to another
-window. You can detach again from the main window or any detached window to build
-nested branches from different earlier results.
+window. In a detached window, the first branch button returns or swaps the branch;
+later Filter buttons can create nested branches from different earlier results.
 
-Use Reattach when the parent has no continuation. When both sides contain Filters,
-use Swap with main or Swap with parent. Closing a branch also closes its branches
-below it after confirmation.
+The first branch button uses Reattach when the parent has no continuation. When
+both sides contain Filters, it changes to Swap with main or Swap with parent.
+Closing a branch also closes its branches below it after confirmation.
 """),
         new(
             "Navigate large and changing logs",
@@ -153,12 +153,12 @@ The view button at the start of an active Filter row shows or hides that Filter'
 input view. Hiding an input view does not discard its results.
 
 The detach button moves a temporary Filter and every Filter below it to another
-window. You can detach again from the main window or any detached window to build
-nested branches from different earlier results.
+window. In a detached window, the first branch button returns or swaps the branch;
+later Filter buttons can create nested branches from different earlier results.
 
-Use Reattach when the parent has no continuation. When both sides contain Filters,
-use Swap with main or Swap with parent. Closing a branch also closes its branches
-below it after confirmation.
+The first branch button uses Reattach when the parent has no continuation. When
+both sides contain Filters, it changes to Swap with main or Swap with parent.
+Closing a branch also closes its branches below it after confirmation.
 
 LARGE AND CHANGING LOGS
 

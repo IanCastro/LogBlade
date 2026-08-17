@@ -154,7 +154,8 @@ internal static class Program
         AssertContentContains("LogBlade full guide", guide, "Open... loads a log file");
         AssertContentContains("LogBlade full guide", guide, "Configure parsers...");
         AssertContentContains("LogBlade full guide", guide, "FILTERING IN STAGES");
-        AssertContentContains("LogBlade full guide", guide, "any detached window");
+        AssertContentContains("LogBlade full guide", guide, "first branch button returns or swaps");
+        AssertContentContains("LogBlade full guide", guide, "later Filter buttons can create nested branches");
         AssertContentContains("LogBlade full guide", guide, "LARGE AND CHANGING LOGS");
         AssertContentContains("LogBlade full guide", guide, "HIGHLIGHTING");
         AssertEqual(
@@ -839,6 +840,18 @@ internal static class Program
                 isParserFilter: false),
             true);
         AssertEqual(
+            "main first filter keeps detach action",
+            ViewerWindow.UsesParentBranchAction(isRootBranch: true, searchIndex: 0),
+            false);
+        AssertEqual(
+            "detached first filter uses parent action",
+            ViewerWindow.UsesParentBranchAction(isRootBranch: false, searchIndex: 0),
+            true);
+        AssertEqual(
+            "detached later filter keeps detach action",
+            ViewerWindow.UsesParentBranchAction(isRootBranch: false, searchIndex: 1),
+            false);
+        AssertEqual(
             "child uses levels before its split",
             ViewerWindow.BranchUsesLocalLevel(parentPrefixCount: 3, localLevelIndex: 2),
             true);
@@ -856,15 +869,15 @@ internal static class Program
             5);
         AssertEqual(
             "empty parent action reattaches",
-            DetachedFilterWindow.GetBranchActionText(hasParentContinuation: false, parentIsRoot: false),
+            ViewerWindow.GetBranchActionText(hasParentContinuation: false, parentIsRoot: false),
             "Reattach");
         AssertEqual(
             "root continuation action swaps with main",
-            DetachedFilterWindow.GetBranchActionText(hasParentContinuation: true, parentIsRoot: true),
+            ViewerWindow.GetBranchActionText(hasParentContinuation: true, parentIsRoot: true),
             "Swap with main");
         AssertEqual(
             "nested continuation action swaps with parent",
-            DetachedFilterWindow.GetBranchActionText(hasParentContinuation: true, parentIsRoot: false),
+            ViewerWindow.GetBranchActionText(hasParentContinuation: true, parentIsRoot: false),
             "Swap with parent");
     }
 

@@ -61,11 +61,11 @@ Cada nivel recebe somente os resultados aprovados pelo nivel anterior. A unidade
 
 Filters do parser formam um prefixo fixo da cascata. Searches manuais formam o sufixo editavel e recebem somente as linhas sobreviventes do ultimo Filter. Alterar um search manual inferior nao recalcula nem cancela os niveis fixos ja completos.
 
-Um Filter manual pode destacar seu proprio nivel e todos os niveis inferiores em uma janela filha. O detach pode ser feito na principal ou em qualquer janela destacada, formando uma arvore sem limite fixo de profundidade ou quantidade. Filters do parser permanecem na principal e nao podem ser destacados.
+Um Filter manual pode destacar seu proprio nivel e todos os niveis inferiores em uma janela filha. Na principal, qualquer Filter manual pode iniciar uma branch. Em uma janela destacada, o primeiro botao retorna ou troca a branch com seu parent; os Filters seguintes podem iniciar branches aninhadas. Filters do parser permanecem na principal e nao podem ser destacados.
 
 Cada branch reutiliza somente os resultados dos Filters ancestrais que aparecem antes de seu ponto de separacao. Controles e resultados nao sao duplicados: cada nivel pertence a uma unica janela. Processamento, progresso, erro, stale, scroll, selecao e ratios sao proprios da branch. Alterar um nivel reinicia somente a branch e os descendentes cujo caminho utiliza esse nivel; branches laterais permanecem intactas.
 
-`Reattach` devolve a cadeia e toda a sua subarvore ao parent imediato quando ele nao possui uma continuacao naquele ponto. Se os dois lados possuem Filters, `Swap with main` ou `Swap with parent` troca somente os sufixos envolvidos e os descendentes que dependem deles, preservando as branches irmas e os resultados estaveis.
+O primeiro botao de uma janela destacada executa `Reattach`, devolvendo a cadeia e toda a sua subarvore ao parent imediato quando ele nao possui uma continuacao naquele ponto. Se os dois lados possuem Filters, ele muda para `Swap with main` ou `Swap with parent` e troca somente os sufixos envolvidos e os descendentes que dependem deles, preservando as branches irmas e os resultados estaveis.
 
 Fechar uma janela destacada pelo `X` informa quantas janelas descendentes serao removidas e, apos confirmacao, encerra toda a subarvore. Trocar ou configurar o parser preserva a arvore e reconstroi cada caminho a partir dos novos Filters fixos.
 

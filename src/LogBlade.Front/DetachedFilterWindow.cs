@@ -6,38 +6,29 @@ internal sealed class DetachedFilterWindow : IDisposable
     private const string WindowClassName = "LogBladeDetachedFilterWindow";
     private const int MinimumWidth = 620;
     private const int MinimumHeight = 320;
-    private const int ToolbarHeight = 38;
     private const int FooterHeight = 30;
-    private const int ToolbarPadding = 5;
-    private const int ReattachButtonWidth = 140;
-    private const int ReattachButtonHeight = 28;
+    private const int WindowPadding = 5;
 
     private static readonly NativeMethods.WindowProc s_wndProc = WindowProc;
     private static bool s_registered;
 
     private readonly ViewerWindow _owner;
     private readonly IntPtr _ownerHwnd;
-    private readonly IntPtr _font;
     private readonly long _branchId;
     private readonly int _branchNumber;
     private IntPtr _hwnd;
-    private IntPtr _reattachButton;
     private GCHandle _selfHandle;
     private bool _registeredAuxiliary;
     private bool _suppressCloseRequest;
-    private bool? _hasParentContinuationAction;
-    private bool? _parentIsRootAction;
 
     public DetachedFilterWindow(
         ViewerWindow owner,
         IntPtr ownerHwnd,
-        IntPtr font,
         long branchId,
         int branchNumber)
     {
         _owner = owner;
         _ownerHwnd = ownerHwnd;
-        _font = font;
         _branchId = branchId;
         _branchNumber = branchNumber;
     }
@@ -98,28 +89,6 @@ internal sealed class DetachedFilterWindow : IDisposable
             NativeMethods.DestroyWindow(_hwnd);
         }
     }
-
-    public void SetBranchAction(bool hasParentContinuation, bool parentIsRoot)
-    {
-        if (_reattachButton == IntPtr.Zero ||
-            (_hasParentContinuationAction == hasParentContinuation &&
-                _parentIsRootAction == parentIsRoot))
-        {
-            return;
-        }
-
-        _hasParentContinuationAction = hasParentContinuation;
-        _parentIsRootAction = parentIsRoot;
-        NativeMethods.SetWindowTextW(
-            _reattachButton,
-            GetBranchActionText(hasParentContinuation, parentIsRoot));
-        RequestLayout();
-    }
-
-    internal static string GetBranchActionText(bool hasParentContinuation, bool parentIsRoot) =>
-        hasParentContinuation
-            ? parentIsRoot ? "Swap with main" : "Swap with parent"
-            : "Reattach";
 
     public bool TryHandleTabNavigation(NativeMethods.MSG message)
     {
@@ -245,15 +214,7 @@ internal sealed class DetachedFilterWindow : IDisposable
                     SetMinimumSize(lParam);
                     return IntPtr.Zero;
                 case NativeMethods.WM_COMMAND:
-                    if (lParam == self._reattachButton && NativeMethods.HighWord(wParam) == NativeMethods.BN_CLICKED)
-                    {
-                        self._owner.ReattachDetachedFilterBranch(self._branchId);
-                    }
-                    else
-                    {
-                        NativeMethods.SendMessageW(self._ownerHwnd, msg, wParam, lParam);
-                    }
-
+                    NativeMethods.SendMessageW(self._ownerHwnd, msg, wParam, lParam);
                     return IntPtr.Zero;
                 case NativeMethods.WM_MOUSEMOVE:
                     self._owner.OnDetachedFilterMouseMove(self._branchId, lParam);
@@ -302,25 +263,6 @@ internal sealed class DetachedFilterWindow : IDisposable
     {
         _hwnd = hwnd;
         AppTheme.ApplyTopLevelWindow(hwnd);
-        _reattachButton = NativeMethods.CreateWindowExW(
-            0,
-            "BUTTON",
-            "Reattach",
-            NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_TABSTOP | NativeMethods.BS_PUSHBUTTON,
-            0,
-            0,
-            1,
-            1,
-            hwnd,
-            IntPtr.Zero,
-            NativeMethods.GetModuleHandleW(null),
-            IntPtr.Zero);
-        if (_reattachButton == IntPtr.Zero)
-        {
-            throw new InvalidOperationException("CreateWindowExW failed for reattach button.");
-        }
-
-        NativeMethods.SendMessageW(_reattachButton, NativeMethods.WM_SETFONT, _font, new IntPtr(1));
         AppTheme.ApplyChildren(hwnd);
         Layout();
     }
@@ -333,20 +275,12 @@ internal sealed class DetachedFilterWindow : IDisposable
         }
 
         NativeMethods.GetClientRect(_hwnd, out NativeMethods.RECT client);
-        int buttonTop = ToolbarPadding;
-        NativeMethods.MoveWindow(
-            _reattachButton,
-            Math.Max(ToolbarPadding, client.right - ToolbarPadding - ReattachButtonWidth),
-            buttonTop,
-            ReattachButtonWidth,
-            ReattachButtonHeight,
-            false);
         NativeMethods.RECT content = new()
         {
             left = client.left,
-            top = Math.Min(client.bottom, client.top + ToolbarHeight),
+            top = client.top,
             right = client.right,
-            bottom = Math.Max(client.top + ToolbarHeight, client.bottom - FooterHeight)
+            bottom = Math.Max(client.top, client.bottom - FooterHeight)
         };
         _owner.LayoutDetachedFilterBranch(_branchId, content);
     }
@@ -388,9 +322,9 @@ internal sealed class DetachedFilterWindow : IDisposable
         NativeMethods.FillRect(hdc, ref client, AppTheme.BackgroundBrush);
         NativeMethods.RECT footer = new()
         {
-            left = ToolbarPadding,
+            left = WindowPadding,
             top = Math.Max(client.top, client.bottom - FooterHeight + 3),
-            right = Math.Max(ToolbarPadding, client.right - ToolbarPadding),
+            right = Math.Max(WindowPadding, client.right - WindowPadding),
             bottom = Math.Max(client.top, client.bottom - 3)
         };
         _owner.PaintDetachedFilterFooter(_branchId, hdc, footer);
@@ -407,9 +341,6 @@ internal sealed class DetachedFilterWindow : IDisposable
 
         NativeMethods.SetWindowLongPtrW(hwnd, NativeMethods.GWLP_USERDATA, IntPtr.Zero);
         _hwnd = IntPtr.Zero;
-        _reattachButton = IntPtr.Zero;
-        _hasParentContinuationAction = null;
-        _parentIsRootAction = null;
         if (_selfHandle.IsAllocated)
         {
             _selfHandle.Free();
