@@ -3519,6 +3519,11 @@ internal sealed class ViewerWindow
             levels[inputIndex].ShowInputPane;
     }
 
+    internal static bool ShouldShowDetachedInputVisibilityButton(
+        int searchIndex,
+        int activeSearchCount) =>
+        searchIndex > 0 && searchIndex < Math.Max(0, activeSearchCount);
+
     private bool IsSearchResultVisible(int resultIndex)
         => IsSearchResultVisible(resultIndex, detachedHost: false);
 
@@ -3914,6 +3919,16 @@ internal sealed class ViewerWindow
             return;
         }
 
+        if (IsSearchRuntimeBusy(sourceBranch.Runtime))
+        {
+            NativeMethods.MessageBoxW(
+                sourceBranch.Window?.Hwnd ?? _hwnd,
+                "Wait for the active filter to finish before detaching this branch.",
+                Program.AppTitle,
+                NativeMethods.MB_OK | NativeMethods.MB_ICONINFORMATION);
+            return;
+        }
+
         ReadBranchLevelsFromControls(sourceBranch);
         EndSearchResultsResize();
         int previousActiveCount = sourceBranch.ActiveLevelCount;
@@ -4088,19 +4103,28 @@ internal sealed class ViewerWindow
 
     private static bool IsSearchRuntimeBusy(SearchBranchRuntime runtime)
     {
-        if (runtime.InProgress ||
-            runtime.AppendPending ||
-            runtime.AppendInProgress ||
-            runtime.WaitingForPausedRequestId != 0)
-        {
-            return true;
-        }
-
         lock (runtime.CancellationSync)
         {
-            return runtime.ActiveCancellation is not null;
+            return IsSearchRuntimeBusyState(
+                runtime.InProgress,
+                runtime.AppendPending,
+                runtime.AppendInProgress,
+                runtime.WaitingForPausedRequestId,
+                runtime.ActiveCancellation is not null);
         }
     }
+
+    internal static bool IsSearchRuntimeBusyState(
+        bool inProgress,
+        bool appendPending,
+        bool appendInProgress,
+        long waitingForPausedRequestId,
+        bool hasActiveCancellation) =>
+        inProgress ||
+        appendPending ||
+        appendInProgress ||
+        waitingForPausedRequestId != 0 ||
+        hasActiveCancellation;
 
     private void UpdateDetachedBranchActions()
     {
@@ -4249,6 +4273,11 @@ internal sealed class ViewerWindow
             ReparentSearchLevel(_searchLevels[i], _hwnd);
         }
 
+        ApplySearchLevelsTabOrder(
+            _hwnd,
+            _searchLevels,
+            _mainPane?.Hwnd ?? NativeMethods.HWND_TOP);
+
         foreach (SearchBranchState branch in _detachedSearchBranches)
         {
             IntPtr detachedHost = branch.Window?.Hwnd ?? IntPtr.Zero;
@@ -4261,6 +4290,11 @@ internal sealed class ViewerWindow
             {
                 ReparentSearchLevel(level, detachedHost);
             }
+
+            ApplySearchLevelsTabOrder(
+                detachedHost,
+                branch.Levels,
+                NativeMethods.HWND_TOP);
 
             AppTheme.ApplyChildren(detachedHost);
         }
@@ -4305,6 +4339,66 @@ internal sealed class ViewerWindow
         ReparentControl(level.InvertMatchCheckbox, parent);
         level.ResultsPane?.Reparent(parent);
     }
+
+    private static void ApplySearchLevelsTabOrder(
+        IntPtr parent,
+        IReadOnlyList<SearchLevelState> levels,
+        IntPtr insertAfter)
+    {
+        foreach (SearchLevelState level in levels)
+        {
+            IntPtr[] controls = CreateSearchLevelTabOrder(
+                level.InputVisibilityButton,
+                level.DetachButton,
+                level.SearchEdit,
+                level.MoveUpButton,
+                level.RegexCheckbox,
+                level.IgnoreCaseCheckbox,
+                level.InvertMatchCheckbox,
+                level.ResultsPane?.Hwnd ?? IntPtr.Zero);
+            foreach (IntPtr control in controls)
+            {
+                if (control == IntPtr.Zero || NativeMethods.GetParent(control) != parent)
+                {
+                    continue;
+                }
+
+                NativeMethods.SetWindowPos(
+                    control,
+                    insertAfter,
+                    0,
+                    0,
+                    0,
+                    0,
+                    NativeMethods.SWP_NOMOVE |
+                        NativeMethods.SWP_NOSIZE |
+                        NativeMethods.SWP_NOREDRAW |
+                        NativeMethods.SWP_NOACTIVATE);
+                insertAfter = control;
+            }
+        }
+    }
+
+    internal static IntPtr[] CreateSearchLevelTabOrder(
+        IntPtr inputVisibilityButton,
+        IntPtr detachButton,
+        IntPtr searchEdit,
+        IntPtr moveUpButton,
+        IntPtr regexCheckbox,
+        IntPtr ignoreCaseCheckbox,
+        IntPtr invertMatchCheckbox,
+        IntPtr resultsPane) =>
+        new[]
+        {
+            inputVisibilityButton,
+            detachButton,
+            searchEdit,
+            moveUpButton,
+            regexCheckbox,
+            ignoreCaseCheckbox,
+            invertMatchCheckbox,
+            resultsPane
+        };
 
     private static void ReparentControl(IntPtr control, IntPtr parent)
     {
@@ -9258,7 +9352,7 @@ internal sealed class ViewerWindow
             NativeMethods.RECT visibilityRect = CreateZeroRect();
             NativeMethods.RECT detachRect = CreateZeroRect();
             int editLeft = inputRow.left;
-            if (i < activeCount)
+            if (ShouldShowDetachedInputVisibilityButton(i, activeCount))
             {
                 int width = Math.Min(SearchInputVisibilityButtonWidth, GetRectWidth(inputRow));
                 visibilityRect = new NativeMethods.RECT

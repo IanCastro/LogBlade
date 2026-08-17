@@ -852,6 +852,86 @@ internal static class Program
             ViewerWindow.UsesParentBranchAction(isRootBranch: false, searchIndex: 1),
             false);
         AssertEqual(
+            "stable search runtime can detach",
+            ViewerWindow.IsSearchRuntimeBusyState(
+                inProgress: false,
+                appendPending: false,
+                appendInProgress: false,
+                waitingForPausedRequestId: 0,
+                hasActiveCancellation: false),
+            false);
+        var busyRuntimeStates = new[]
+        {
+            ("active search runtime blocks detach", true, false, false, 0L, false),
+            ("pending append blocks detach", false, true, false, 0L, false),
+            ("active append blocks detach", false, false, true, 0L, false),
+            ("paused search transition blocks detach", false, false, false, 42L, false),
+            ("active cancellation blocks detach", false, false, false, 0L, true)
+        };
+        foreach ((string name, bool inProgress, bool appendPending, bool appendInProgress,
+            long waitingForPausedRequestId, bool hasActiveCancellation) in busyRuntimeStates)
+        {
+            AssertEqual(
+                name,
+                ViewerWindow.IsSearchRuntimeBusyState(
+                    inProgress,
+                    appendPending,
+                    appendInProgress,
+                    waitingForPausedRequestId,
+                    hasActiveCancellation),
+                true);
+        }
+        AssertEqual(
+            "detached first input visibility button is hidden",
+            ViewerWindow.ShouldShowDetachedInputVisibilityButton(0, 3),
+            false);
+        AssertEqual(
+            "detached later input visibility button is shown",
+            ViewerWindow.ShouldShowDetachedInputVisibilityButton(1, 3),
+            true);
+        AssertEqual(
+            "detached trailing input visibility button is hidden",
+            ViewerWindow.ShouldShowDetachedInputVisibilityButton(3, 3),
+            false);
+        AssertEqual(
+            "detached window handles plain Tab",
+            DetachedFilterWindow.IsTabNavigationMessage(
+                message: NativeMethods.WM_KEYDOWN,
+                wParam: new IntPtr(NativeMethods.VK_TAB),
+                controlDown: false),
+            true);
+        AssertEqual(
+            "detached window preserves Ctrl+Tab",
+            DetachedFilterWindow.IsTabNavigationMessage(
+                message: NativeMethods.WM_KEYDOWN,
+                wParam: new IntPtr(NativeMethods.VK_TAB),
+                controlDown: true),
+            false);
+        AssertEqual(
+            "detached window ignores non-key messages with pointer-sized wParam",
+            DetachedFilterWindow.IsTabNavigationMessage(
+                message: NativeMethods.WM_COMMAND,
+                wParam: new IntPtr(long.MaxValue),
+                controlDown: false),
+            false);
+        IntPtr[] searchTabOrder = ViewerWindow.CreateSearchLevelTabOrder(
+            inputVisibilityButton: new IntPtr(1),
+            detachButton: new IntPtr(2),
+            searchEdit: new IntPtr(3),
+            moveUpButton: new IntPtr(4),
+            regexCheckbox: new IntPtr(5),
+            ignoreCaseCheckbox: new IntPtr(6),
+            invertMatchCheckbox: new IntPtr(7),
+            resultsPane: new IntPtr(8));
+        AssertEqual("search control tab order count", searchTabOrder.Length, 8);
+        for (int i = 0; i < searchTabOrder.Length; i++)
+        {
+            AssertEqual(
+                $"search control tab order [{i}]",
+                searchTabOrder[i],
+                new IntPtr(i + 1));
+        }
+        AssertEqual(
             "child uses levels before its split",
             ViewerWindow.BranchUsesLocalLevel(parentPrefixCount: 3, localLevelIndex: 2),
             true);

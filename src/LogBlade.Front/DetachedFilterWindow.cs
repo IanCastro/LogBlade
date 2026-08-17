@@ -93,8 +93,7 @@ internal sealed class DetachedFilterWindow : IDisposable
     public bool TryHandleTabNavigation(NativeMethods.MSG message)
     {
         if (_hwnd == IntPtr.Zero ||
-            message.message != NativeMethods.WM_KEYDOWN ||
-            message.wParam.ToInt32() != NativeMethods.VK_TAB ||
+            !IsTabNavigationMessage(message.message, message.wParam, IsControlKeyDown()) ||
             !Contains(message.hwnd))
         {
             return false;
@@ -111,6 +110,14 @@ internal sealed class DetachedFilterWindow : IDisposable
 
         return true;
     }
+
+    internal static bool IsTabNavigationMessage(
+        uint message,
+        IntPtr wParam,
+        bool controlDown) =>
+        message == NativeMethods.WM_KEYDOWN &&
+        wParam == new IntPtr(NativeMethods.VK_TAB) &&
+        !controlDown;
 
     public bool Contains(IntPtr hwnd) =>
         hwnd == _hwnd || (_hwnd != IntPtr.Zero && NativeMethods.IsChild(_hwnd, hwnd));
@@ -306,6 +313,9 @@ internal sealed class DetachedFilterWindow : IDisposable
 
         return IntPtr.Zero;
     }
+
+    private static bool IsControlKeyDown() =>
+        (NativeMethods.GetKeyState(NativeMethods.VK_CONTROL) & unchecked((short)0x8000)) != 0;
 
     private static void SetMinimumSize(IntPtr lParam)
     {
