@@ -4,8 +4,6 @@ using System.Runtime.InteropServices;
 internal sealed class DetachedFilterWindow : IDisposable
 {
     private const string WindowClassName = "LogBladeDetachedFilterWindow";
-    private const int MinimumWidth = 620;
-    private const int MinimumHeight = 320;
     private const int FooterHeight = 30;
     private const int WindowPadding = 5;
 
@@ -217,9 +215,6 @@ internal sealed class DetachedFilterWindow : IDisposable
                             NativeMethods.RDW_FRAME |
                             NativeMethods.RDW_ALLCHILDREN);
                     return IntPtr.Zero;
-                case NativeMethods.WM_GETMINMAXINFO:
-                    SetMinimumSize(lParam);
-                    return IntPtr.Zero;
                 case NativeMethods.WM_COMMAND:
                     NativeMethods.SendMessageW(self._ownerHwnd, msg, wParam, lParam);
                     return IntPtr.Zero;
@@ -316,14 +311,6 @@ internal sealed class DetachedFilterWindow : IDisposable
 
     private static bool IsControlKeyDown() =>
         (NativeMethods.GetKeyState(NativeMethods.VK_CONTROL) & unchecked((short)0x8000)) != 0;
-
-    private static void SetMinimumSize(IntPtr lParam)
-    {
-        NativeMethods.MINMAXINFO info = Marshal.PtrToStructure<NativeMethods.MINMAXINFO>(lParam);
-        info.ptMinTrackSize.x = MinimumWidth;
-        info.ptMinTrackSize.y = MinimumHeight;
-        Marshal.StructureToPtr(info, lParam, fDeleteOld: false);
-    }
 
     private void PaintBackground(IntPtr hwnd)
     {

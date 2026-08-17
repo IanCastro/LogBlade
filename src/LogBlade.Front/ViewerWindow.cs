@@ -1679,9 +1679,14 @@ internal sealed class ViewerWindow
             return;
         }
 
+        SearchBranchState? focusedDetachedBranch = FindDetachedFilterBranchForControl(shortcutHwnd);
+        IntPtr requestedExportOwner = focusedDetachedBranch?.Window?.Hwnd ?? _hwnd;
+
         if (_detectedEncoding is null || _mainPane?.Reader is not ProjectedViewport mainViewport)
         {
-            ShowSaveError("Wait for the file to finish loading before exporting.");
+            ShowSaveError(
+                "Wait for the file to finish loading before exporting.",
+                ResolveDialogOwner(requestedExportOwner));
             return;
         }
 
@@ -1696,7 +1701,6 @@ internal sealed class ViewerWindow
                 supportsHeaders: false,
                 supportsTextExclusion: false));
 
-            SearchBranchState? focusedDetachedBranch = FindDetachedFilterBranchForControl(shortcutHwnd);
             int stableSearchResultCount = GetStableSearchResultCountForExport();
             int lastMainSourceIndex = 0;
             for (int i = 0; i < stableSearchResultCount; i++)
@@ -1770,10 +1774,7 @@ internal sealed class ViewerWindow
             _exportWindowOpen = true;
             try
             {
-                IntPtr exportOwner = focusedDetachedBranch?.Window is DetachedFilterWindow detachedWindow
-                    ? detachedWindow.Hwnd
-                    : _hwnd;
-                request = window.ShowModal(exportOwner);
+                request = window.ShowModal(ResolveDialogOwner(requestedExportOwner));
             }
             finally
             {
@@ -1793,7 +1794,7 @@ internal sealed class ViewerWindow
                 out string filter);
             string defaultName = GetOutputBaseName() + "-" + selectedSource.FileNameSuffix + "." + extension;
             if (!TryShowSaveOutputDialog(
-                    _hwnd,
+                    ResolveDialogOwner(requestedExportOwner),
                     filter,
                     "Export output",
                     extension,
@@ -1809,7 +1810,9 @@ internal sealed class ViewerWindow
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or
             NotSupportedException or InvalidOperationException)
         {
-            ShowSaveError("Failed to export output: " + ex.Message);
+            ShowSaveError(
+                "Failed to export output: " + ex.Message,
+                ResolveDialogOwner(requestedExportOwner));
         }
         finally
         {
@@ -2107,12 +2110,33 @@ internal sealed class ViewerWindow
         }
     }
 
-    private void ShowSaveError(string message, IntPtr ownerHwnd = default) =>
+    private void ShowSaveError(string message, IntPtr ownerHwnd = default)
+    {
+        IntPtr preferredOwner = ownerHwnd != IntPtr.Zero ? ownerHwnd : _hwnd;
         NativeMethods.MessageBoxW(
-            ownerHwnd != IntPtr.Zero ? ownerHwnd : _hwnd,
+            ResolveDialogOwner(preferredOwner),
             message,
             Program.AppTitle,
             NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
+    }
+
+    private IntPtr ResolveDialogOwner(IntPtr preferredOwner) =>
+        SelectAvailableDialogOwner(preferredOwner, _hwnd, NativeMethods.IsWindow);
+
+    internal static IntPtr SelectAvailableDialogOwner(
+        IntPtr preferredOwner,
+        IntPtr fallbackOwner,
+        Func<IntPtr, bool> isWindow)
+    {
+        if (preferredOwner != IntPtr.Zero && isWindow(preferredOwner))
+        {
+            return preferredOwner;
+        }
+
+        return fallbackOwner != IntPtr.Zero && isWindow(fallbackOwner)
+            ? fallbackOwner
+            : IntPtr.Zero;
+    }
 
     private void OpenFileInCurrentWindow()
     {
@@ -9665,7 +9689,7 @@ internal sealed class ViewerWindow
         for (int i = 0; i < _detachedSearchLevels.Count && i < layouts.Count; i++)
         {
             SearchLevelState level = _detachedSearchLevels[i];
-            SearchLevelLayout layout = ClipSearchLevelLayout(layouts[i], visibleBounds);
+            SearchLevelLayout layout = ClipSearchLevelControls(layouts[i], visibleBounds);
             MoveSearchLevelControls(level, layout);
             bool controlsVisible = !IsZeroRect(layout.SearchEditRect);
             int show = controlsVisible ? NativeMethods.SW_SHOW : NativeMethods.SW_HIDE;
@@ -9688,7 +9712,8 @@ internal sealed class ViewerWindow
             NativeMethods.ShowWindow(level.InvertMatchCheckbox, show);
             level.ResultsPane?.SetBounds(
                 layout.SearchResultsRect,
-                i < _detachedActiveSearchLevelCount && !IsZeroRect(layout.SearchResultsRect));
+                i < _detachedActiveSearchLevelCount && !IsZeroRect(layout.SearchResultsRect),
+                visibleBounds);
         }
 
         NativeMethods.RedrawWindow(
@@ -9698,7 +9723,7 @@ internal sealed class ViewerWindow
             NativeMethods.RDW_INVALIDATE | NativeMethods.RDW_FRAME | NativeMethods.RDW_ALLCHILDREN);
     }
 
-    private static SearchLevelLayout ClipSearchLevelLayout(
+    private static SearchLevelLayout ClipSearchLevelControls(
         SearchLevelLayout layout,
         NativeMethods.RECT bounds) =>
         new(
@@ -9709,7 +9734,7 @@ internal sealed class ViewerWindow
             ClipRectToBounds(layout.SearchRegexToggleRect, bounds),
             ClipRectToBounds(layout.SearchIgnoreCaseToggleRect, bounds),
             ClipRectToBounds(layout.SearchInvertMatchToggleRect, bounds),
-            ClipRectToBounds(layout.SearchResultsRect, bounds),
+            layout.SearchResultsRect,
             layout.SearchResultsDividerY >= bounds.top && layout.SearchResultsDividerY < bounds.bottom
                 ? layout.SearchResultsDividerY
                 : -1);

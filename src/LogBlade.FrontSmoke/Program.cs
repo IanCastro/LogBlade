@@ -947,6 +947,29 @@ internal static class Program
                 wParam: new IntPtr(long.MaxValue),
                 controlDown: false),
             false);
+        IntPtr preferredDialogOwner = new(101);
+        IntPtr fallbackDialogOwner = new(202);
+        AssertEqual(
+            "export keeps a valid detached owner",
+            ViewerWindow.SelectAvailableDialogOwner(
+                preferredDialogOwner,
+                fallbackDialogOwner,
+                hwnd => hwnd == preferredDialogOwner),
+            preferredDialogOwner);
+        AssertEqual(
+            "export falls back after detached owner is destroyed",
+            ViewerWindow.SelectAvailableDialogOwner(
+                preferredDialogOwner,
+                fallbackDialogOwner,
+                hwnd => hwnd == fallbackDialogOwner),
+            fallbackDialogOwner);
+        AssertEqual(
+            "export has no owner when both windows are destroyed",
+            ViewerWindow.SelectAvailableDialogOwner(
+                preferredDialogOwner,
+                fallbackDialogOwner,
+                _ => false),
+            IntPtr.Zero);
         IntPtr[] searchTabOrder = ViewerWindow.CreateSearchLevelTabOrder(
             inputVisibilityButton: new IntPtr(1),
             detachButton: new IntPtr(2),
@@ -1551,6 +1574,32 @@ internal static class Program
             new NativeMethods.RECT { left = 0, top = 0, right = 100, bottom = 100 });
         AssertEqual("offscreen virtual pane has zero width", outside.right - outside.left, 0);
         AssertEqual("offscreen virtual pane has zero height", outside.bottom - outside.top, 0);
+
+        ViewportClipState fullClip = ViewportPaneWindow.CalculateClipState(
+            new NativeMethods.RECT { left = 10, top = 20, right = 110, bottom = 80 },
+            new NativeMethods.RECT { left = 0, top = 0, right = 200, bottom = 200 });
+        AssertEqual("fully visible pane does not use a region", fullClip.Kind, ViewportClipKind.None);
+
+        ViewportClipState bottomClip = ViewportPaneWindow.CalculateClipState(
+            new NativeMethods.RECT { left = 10, top = 80, right = 110, bottom = 140 },
+            new NativeMethods.RECT { left = 10, top = 0, right = 110, bottom = 100 });
+        AssertEqual("partially visible pane uses a region", bottomClip.Kind, ViewportClipKind.Partial);
+        AssertEqual("pane clip is relative on the left", bottomClip.RelativeRect.left, 0);
+        AssertEqual("pane clip is relative on the top", bottomClip.RelativeRect.top, 0);
+        AssertEqual("pane clip preserves virtual width", bottomClip.RelativeRect.right, 100);
+        AssertEqual("pane clip stops at visible host bottom", bottomClip.RelativeRect.bottom, 20);
+
+        ViewportClipState topClip = ViewportPaneWindow.CalculateClipState(
+            new NativeMethods.RECT { left = 10, top = -20, right = 110, bottom = 40 },
+            new NativeMethods.RECT { left = 10, top = 0, right = 110, bottom = 100 });
+        AssertEqual("top-clipped pane uses a region", topClip.Kind, ViewportClipKind.Partial);
+        AssertEqual("top clip uses window-relative coordinates", topClip.RelativeRect.top, 20);
+        AssertEqual("top clip keeps the virtual bottom", topClip.RelativeRect.bottom, 60);
+
+        ViewportClipState hiddenClip = ViewportPaneWindow.CalculateClipState(
+            new NativeMethods.RECT { left = 10, top = 120, right = 110, bottom = 180 },
+            new NativeMethods.RECT { left = 10, top = 0, right = 110, bottom = 100 });
+        AssertEqual("fully clipped pane is outside", hiddenClip.Kind, ViewportClipKind.Outside);
 
         AssertEqual(
             "enabled result keeps its divider",

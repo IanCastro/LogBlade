@@ -17,6 +17,17 @@ internal enum ViewportRequestKind
     RefreshHighlighting
 }
 
+internal enum ViewportClipKind
+{
+    None,
+    Partial,
+    Outside
+}
+
+internal readonly record struct ViewportClipState(
+    ViewportClipKind Kind,
+    NativeMethods.RECT RelativeRect);
+
 internal readonly record struct ViewportRequest(long Id, ViewportRequestKind Kind, int DeltaLines, double RequestedPercentage, long RequestedOffset, long RequestedRowOrdinal, int VisibleLines, bool SelectRowAfterLoad);
 
 internal sealed class ViewportWorkerResult
@@ -104,6 +115,8 @@ internal sealed class ViewportPaneWindow : IDisposable
     private bool _isVisible = true;
     private bool _hasAppliedBounds;
     private NativeMethods.RECT _appliedBounds;
+    private bool _hasAppliedClipRegion;
+    private NativeMethods.RECT _appliedClipRegion;
     private bool _disposed;
     private bool _usefulPaintNotified;
     private bool _hasFocus;
@@ -288,31 +301,60 @@ internal sealed class ViewportPaneWindow : IDisposable
         AppTheme.ApplyControl(_hwnd);
     }
 
-    public void SetBounds(NativeMethods.RECT rect, bool visible)
+    public void SetBounds(NativeMethods.RECT rect, bool visible) =>
+        SetBounds(rect, visible, clipBounds: null);
+
+    public void SetBounds(
+        NativeMethods.RECT rect,
+        bool visible,
+        NativeMethods.RECT clipBounds) =>
+        SetBounds(rect, visible, (NativeMethods.RECT?)clipBounds);
+
+    private void SetBounds(
+        NativeMethods.RECT rect,
+        bool visible,
+        NativeMethods.RECT? clipBounds)
     {
         int width = GetRectWidth(rect);
         int height = GetRectHeight(rect);
-        bool nextVisible = visible && width > 0 && height > 0;
+        ViewportClipState clipState = clipBounds.HasValue
+            ? CalculateClipState(rect, clipBounds.Value)
+            : new ViewportClipState(ViewportClipKind.None, default);
+        bool nextVisible =
+            visible &&
+            width > 0 &&
+            height > 0 &&
+            clipState.Kind != ViewportClipKind.Outside;
+        bool hadAppliedBounds = _hasAppliedBounds;
         bool boundsChanged = !_hasAppliedBounds || !RectEquals(_appliedBounds, rect);
-        bool visibilityChanged = !_hasAppliedBounds || _isVisible != nextVisible;
-        if (!boundsChanged && !visibilityChanged)
+        bool clipChanged = clipState.Kind == ViewportClipKind.Partial
+            ? !_hasAppliedClipRegion || !RectEquals(_appliedClipRegion, clipState.RelativeRect)
+            : _hasAppliedClipRegion;
+        bool visibilityChanged = !hadAppliedBounds || _isVisible != nextVisible;
+        if (!boundsChanged && !clipChanged && !visibilityChanged)
         {
             return;
         }
-
-        _hasAppliedBounds = true;
-        _appliedBounds = rect;
-        _isVisible = nextVisible;
 
         if (boundsChanged)
         {
             NativeMethods.MoveWindow(_hwnd, rect.left, rect.top, width, height, false);
         }
 
+        if (!ApplyClipState(clipState))
+        {
+            nextVisible = false;
+            visibilityChanged = !hadAppliedBounds || _isVisible != nextVisible;
+        }
+
         if (visibilityChanged)
         {
             NativeMethods.ShowWindow(_hwnd, nextVisible ? NativeMethods.SW_SHOW : NativeMethods.SW_HIDE);
         }
+
+        _hasAppliedBounds = true;
+        _appliedBounds = rect;
+        _isVisible = nextVisible;
     }
 
     public void Reparent(IntPtr parentHwnd)
@@ -322,8 +364,91 @@ internal sealed class ViewportPaneWindow : IDisposable
             return;
         }
 
+        ClearClipRegion();
         NativeMethods.SetParent(_hwnd, parentHwnd);
         _hasAppliedBounds = false;
+    }
+
+    internal static ViewportClipState CalculateClipState(
+        NativeMethods.RECT windowBounds,
+        NativeMethods.RECT visibleBounds)
+    {
+        NativeMethods.RECT intersection = new()
+        {
+            left = Math.Max(windowBounds.left, visibleBounds.left),
+            top = Math.Max(windowBounds.top, visibleBounds.top),
+            right = Math.Min(windowBounds.right, visibleBounds.right),
+            bottom = Math.Min(windowBounds.bottom, visibleBounds.bottom)
+        };
+        if (intersection.right <= intersection.left || intersection.bottom <= intersection.top)
+        {
+            return new ViewportClipState(ViewportClipKind.Outside, default);
+        }
+
+        if (RectEquals(intersection, windowBounds))
+        {
+            return new ViewportClipState(ViewportClipKind.None, default);
+        }
+
+        return new ViewportClipState(
+            ViewportClipKind.Partial,
+            new NativeMethods.RECT
+            {
+                left = intersection.left - windowBounds.left,
+                top = intersection.top - windowBounds.top,
+                right = intersection.right - windowBounds.left,
+                bottom = intersection.bottom - windowBounds.top
+            });
+    }
+
+    private bool ApplyClipState(ViewportClipState state)
+    {
+        if (state.Kind != ViewportClipKind.Partial)
+        {
+            return ClearClipRegion();
+        }
+
+        if (_hasAppliedClipRegion && RectEquals(_appliedClipRegion, state.RelativeRect))
+        {
+            return true;
+        }
+
+        IntPtr region = NativeMethods.CreateRectRgn(
+            state.RelativeRect.left,
+            state.RelativeRect.top,
+            state.RelativeRect.right,
+            state.RelativeRect.bottom);
+        if (region == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        if (NativeMethods.SetWindowRgn(_hwnd, region, bRedraw: false) == 0)
+        {
+            NativeMethods.DeleteObject(region);
+            return false;
+        }
+
+        _hasAppliedClipRegion = true;
+        _appliedClipRegion = state.RelativeRect;
+        return true;
+    }
+
+    private bool ClearClipRegion()
+    {
+        if (!_hasAppliedClipRegion)
+        {
+            return true;
+        }
+
+        if (NativeMethods.SetWindowRgn(_hwnd, IntPtr.Zero, bRedraw: false) == 0)
+        {
+            return false;
+        }
+
+        _hasAppliedClipRegion = false;
+        _appliedClipRegion = default;
+        return true;
     }
 
     public void SetHighlightRules(IReadOnlyList<CompiledHighlightRule> rules)
