@@ -18,6 +18,7 @@ internal sealed class DetachedFilterWindow : IDisposable
     private GCHandle _selfHandle;
     private bool _registeredAuxiliary;
     private bool _suppressCloseRequest;
+    private NativeMethods.RECT _footerRect;
 
     public DetachedFilterWindow(
         ViewerWindow owner,
@@ -139,19 +140,12 @@ internal sealed class DetachedFilterWindow : IDisposable
 
     public void InvalidateFooter()
     {
-        if (_hwnd == IntPtr.Zero)
+        if (_hwnd == IntPtr.Zero || IsZeroRect(_footerRect))
         {
             return;
         }
 
-        NativeMethods.GetClientRect(_hwnd, out NativeMethods.RECT client);
-        NativeMethods.RECT footer = new()
-        {
-            left = client.left,
-            top = Math.Max(client.top, client.bottom - FooterHeight),
-            right = client.right,
-            bottom = client.bottom
-        };
+        NativeMethods.RECT footer = _footerRect;
         NativeMethods.InvalidateRect(_hwnd, ref footer, false);
     }
 
@@ -206,14 +200,7 @@ internal sealed class DetachedFilterWindow : IDisposable
                 case NativeMethods.WM_CTLCOLORSTATIC:
                     return AppTheme.HandleControlColor(msg, wParam, lParam, AppTheme.BackgroundBrush);
                 case NativeMethods.WM_SIZE:
-                    self.Layout();
-                    NativeMethods.RedrawWindow(
-                        hwnd,
-                        IntPtr.Zero,
-                        IntPtr.Zero,
-                        NativeMethods.RDW_INVALIDATE |
-                            NativeMethods.RDW_FRAME |
-                            NativeMethods.RDW_ALLCHILDREN);
+                    self.RequestLayout();
                     return IntPtr.Zero;
                 case NativeMethods.WM_COMMAND:
                     NativeMethods.SendMessageW(self._ownerHwnd, msg, wParam, lParam);
@@ -277,14 +264,32 @@ internal sealed class DetachedFilterWindow : IDisposable
         }
 
         NativeMethods.GetClientRect(_hwnd, out NativeMethods.RECT client);
-        NativeMethods.RECT content = new()
-        {
-            left = client.left,
-            top = client.top,
-            right = client.right,
-            bottom = Math.Max(client.top, client.bottom - FooterHeight)
-        };
-        _owner.LayoutDetachedFilterBranch(_branchId, content);
+        _footerRect = _owner.LayoutDetachedFilterBranch(_branchId, client);
+    }
+
+    internal static DetachedFilterLayoutBounds CalculateVirtualLayoutBounds(
+        NativeMethods.RECT clientRect,
+        int minimumContentHeight)
+    {
+        int actualHeight = Math.Max(0, clientRect.bottom - clientRect.top);
+        int minimumHeight = Math.Max(0, minimumContentHeight) + FooterHeight;
+        int layoutHeight = Math.Max(actualHeight, minimumHeight);
+        int footerTop = clientRect.top + layoutHeight - FooterHeight;
+        return new DetachedFilterLayoutBounds(
+            new NativeMethods.RECT
+            {
+                left = clientRect.left,
+                top = clientRect.top,
+                right = clientRect.right,
+                bottom = footerTop
+            },
+            new NativeMethods.RECT
+            {
+                left = clientRect.left,
+                top = footerTop,
+                right = clientRect.right,
+                bottom = footerTop + FooterHeight
+            });
     }
 
     private IntPtr GetDirectChild(IntPtr hwnd)
@@ -319,14 +324,21 @@ internal sealed class DetachedFilterWindow : IDisposable
         NativeMethods.FillRect(hdc, ref client, AppTheme.BackgroundBrush);
         NativeMethods.RECT footer = new()
         {
-            left = WindowPadding,
-            top = Math.Max(client.top, client.bottom - FooterHeight + 3),
-            right = Math.Max(WindowPadding, client.right - WindowPadding),
-            bottom = Math.Max(client.top, client.bottom - 3)
+            left = _footerRect.left + WindowPadding,
+            top = _footerRect.top + 3,
+            right = Math.Max(_footerRect.left + WindowPadding, _footerRect.right - WindowPadding),
+            bottom = Math.Max(_footerRect.top + 3, _footerRect.bottom - 3)
         };
-        _owner.PaintDetachedFilterFooter(_branchId, hdc, footer);
+        if (!IsZeroRect(footer))
+        {
+            _owner.PaintDetachedFilterFooter(_branchId, hdc, footer);
+        }
+
         NativeMethods.EndPaint(hwnd, ref paint);
     }
+
+    private static bool IsZeroRect(NativeMethods.RECT rect) =>
+        rect.right <= rect.left || rect.bottom <= rect.top;
 
     private void OnNcDestroy(IntPtr hwnd)
     {
@@ -346,3 +358,7 @@ internal sealed class DetachedFilterWindow : IDisposable
         _owner.OnDetachedFilterWindowDestroyed(this);
     }
 }
+
+internal readonly record struct DetachedFilterLayoutBounds(
+    NativeMethods.RECT ContentRect,
+    NativeMethods.RECT FooterRect);

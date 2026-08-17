@@ -54,7 +54,7 @@ internal static class Program
             Run("shift page selection", RunShiftPageSelection);
             Run("panel divider resize", RunPanelDividerResize);
             Run("viewport minimum height", RunViewportMinimumHeight);
-            Run("undersized layout clipping", RunUndersizedLayoutClipping);
+            Run("undersized virtual layout", RunUndersizedVirtualLayout);
             Run("viewport focus restore", RunViewportFocusRestore);
             Run("output export", () => RunOutputExport(tempRoot));
             Run("window state store", () => RunWindowStateStore(tempRoot));
@@ -1452,7 +1452,7 @@ internal static class Program
             51);
     }
 
-    private static void RunUndersizedLayoutClipping()
+    private static void RunUndersizedVirtualLayout()
     {
         const int topBarHeight = 30;
         int fixedSearchHeight = ViewerWindow.CalculateSearchFixedAreaHeight(
@@ -1562,44 +1562,35 @@ internal static class Program
             0.10d,
             0.20d);
 
-        NativeMethods.RECT clipped = ViewerWindow.ClipRectToBounds(
-            new NativeMethods.RECT { left = 5, top = 80, right = 95, bottom = 130 },
-            new NativeMethods.RECT { left = 0, top = 0, right = 100, bottom = 100 });
-        AssertEqual("virtual pane clip keeps left", clipped.left, 5);
-        AssertEqual("virtual pane clip keeps top", clipped.top, 80);
-        AssertEqual("virtual pane clip keeps right", clipped.right, 95);
-        AssertEqual("virtual pane clip stops before footer", clipped.bottom, 100);
-        NativeMethods.RECT outside = ViewerWindow.ClipRectToBounds(
-            new NativeMethods.RECT { left = 5, top = 120, right = 95, bottom = 160 },
-            new NativeMethods.RECT { left = 0, top = 0, right = 100, bottom = 100 });
-        AssertEqual("offscreen virtual pane has zero width", outside.right - outside.left, 0);
-        AssertEqual("offscreen virtual pane has zero height", outside.bottom - outside.top, 0);
+        DetachedFilterLayoutBounds fittingDetachedLayout =
+            DetachedFilterWindow.CalculateVirtualLayoutBounds(
+                new NativeMethods.RECT { left = 0, top = 0, right = 900, bottom = 620 },
+                minimumContentHeight: 400);
+        AssertEqual(
+            "fitting detached content uses available height before footer",
+            fittingDetachedLayout.ContentRect.bottom,
+            590);
+        AssertEqual(
+            "fitting detached footer remains at the physical bottom",
+            fittingDetachedLayout.FooterRect.bottom,
+            620);
 
-        ViewportClipState fullClip = ViewportPaneWindow.CalculateClipState(
-            new NativeMethods.RECT { left = 10, top = 20, right = 110, bottom = 80 },
-            new NativeMethods.RECT { left = 0, top = 0, right = 200, bottom = 200 });
-        AssertEqual("fully visible pane does not use a region", fullClip.Kind, ViewportClipKind.None);
-
-        ViewportClipState bottomClip = ViewportPaneWindow.CalculateClipState(
-            new NativeMethods.RECT { left = 10, top = 80, right = 110, bottom = 140 },
-            new NativeMethods.RECT { left = 10, top = 0, right = 110, bottom = 100 });
-        AssertEqual("partially visible pane uses a region", bottomClip.Kind, ViewportClipKind.Partial);
-        AssertEqual("pane clip is relative on the left", bottomClip.RelativeRect.left, 0);
-        AssertEqual("pane clip is relative on the top", bottomClip.RelativeRect.top, 0);
-        AssertEqual("pane clip preserves virtual width", bottomClip.RelativeRect.right, 100);
-        AssertEqual("pane clip stops at visible host bottom", bottomClip.RelativeRect.bottom, 20);
-
-        ViewportClipState topClip = ViewportPaneWindow.CalculateClipState(
-            new NativeMethods.RECT { left = 10, top = -20, right = 110, bottom = 40 },
-            new NativeMethods.RECT { left = 10, top = 0, right = 110, bottom = 100 });
-        AssertEqual("top-clipped pane uses a region", topClip.Kind, ViewportClipKind.Partial);
-        AssertEqual("top clip uses window-relative coordinates", topClip.RelativeRect.top, 20);
-        AssertEqual("top clip keeps the virtual bottom", topClip.RelativeRect.bottom, 60);
-
-        ViewportClipState hiddenClip = ViewportPaneWindow.CalculateClipState(
-            new NativeMethods.RECT { left = 10, top = 120, right = 110, bottom = 180 },
-            new NativeMethods.RECT { left = 10, top = 0, right = 110, bottom = 100 });
-        AssertEqual("fully clipped pane is outside", hiddenClip.Kind, ViewportClipKind.Outside);
+        DetachedFilterLayoutBounds clippedDetachedLayout =
+            DetachedFilterWindow.CalculateVirtualLayoutBounds(
+                new NativeMethods.RECT { left = 0, top = 0, right = 900, bottom = 180 },
+                minimumContentHeight: 400);
+        AssertEqual(
+            "small detached window keeps the virtual content minimum",
+            clippedDetachedLayout.ContentRect.bottom,
+            400);
+        AssertEqual(
+            "small detached footer follows the virtual canvas",
+            clippedDetachedLayout.FooterRect.top,
+            400);
+        AssertEqual(
+            "small detached footer may fall below the physical client",
+            clippedDetachedLayout.FooterRect.bottom,
+            430);
 
         AssertEqual(
             "enabled result keeps its divider",
