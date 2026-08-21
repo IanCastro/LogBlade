@@ -293,16 +293,13 @@ internal sealed class ViewportPaneWindow : IDisposable
         int width = GetRectWidth(rect);
         int height = GetRectHeight(rect);
         bool nextVisible = visible && width > 0 && height > 0;
+        bool hadAppliedBounds = _hasAppliedBounds;
         bool boundsChanged = !_hasAppliedBounds || !RectEquals(_appliedBounds, rect);
-        bool visibilityChanged = !_hasAppliedBounds || _isVisible != nextVisible;
+        bool visibilityChanged = !hadAppliedBounds || _isVisible != nextVisible;
         if (!boundsChanged && !visibilityChanged)
         {
             return;
         }
-
-        _hasAppliedBounds = true;
-        _appliedBounds = rect;
-        _isVisible = nextVisible;
 
         if (boundsChanged)
         {
@@ -313,6 +310,21 @@ internal sealed class ViewportPaneWindow : IDisposable
         {
             NativeMethods.ShowWindow(_hwnd, nextVisible ? NativeMethods.SW_SHOW : NativeMethods.SW_HIDE);
         }
+
+        _hasAppliedBounds = true;
+        _appliedBounds = rect;
+        _isVisible = nextVisible;
+    }
+
+    public void Reparent(IntPtr parentHwnd)
+    {
+        if (_hwnd == IntPtr.Zero || NativeMethods.GetParent(_hwnd) == parentHwnd)
+        {
+            return;
+        }
+
+        NativeMethods.SetParent(_hwnd, parentHwnd);
+        _hasAppliedBounds = false;
     }
 
     public void SetHighlightRules(IReadOnlyList<CompiledHighlightRule> rules)

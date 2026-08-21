@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -48,10 +49,12 @@ internal static class Program
             Run("parser processing equivalence", RunParserProcessingEquivalence);
             Run("search input visibility", RunSearchInputVisibility);
             Run("manual search reordering", RunManualSearchReordering);
+            Run("detached filter branches", RunDetachedFilterBranches);
+            Run("window handle target resolution", RunWindowHandleTargetResolution);
             Run("shift page selection", RunShiftPageSelection);
             Run("panel divider resize", RunPanelDividerResize);
             Run("viewport minimum height", RunViewportMinimumHeight);
-            Run("undersized layout clipping", RunUndersizedLayoutClipping);
+            Run("undersized virtual layout", RunUndersizedVirtualLayout);
             Run("viewport focus restore", RunViewportFocusRestore);
             Run("output export", () => RunOutputExport(tempRoot));
             Run("window state store", () => RunWindowStateStore(tempRoot));
@@ -138,6 +141,8 @@ internal static class Program
         AssertContentContains("LogBlade guide features", featureText, "Highlight important records");
         AssertContentContains("LogBlade guide features", featureText, "Ctrl+Shift+C");
         AssertContentContains("LogBlade guide features", featureText, "Ctrl+Shift+S");
+        AssertContentContains("LogBlade guide features", featureText, "nested branches");
+        AssertContentContains("LogBlade guide features", featureText, "Swap with parent");
         AssertContentContains("LogBlade guide features", featureText, "Use the .* button");
         AssertEqual(
             "opening data is not a key feature",
@@ -149,6 +154,8 @@ internal static class Program
         AssertContentContains("LogBlade full guide", guide, "Open... loads a log file");
         AssertContentContains("LogBlade full guide", guide, "Configure parsers...");
         AssertContentContains("LogBlade full guide", guide, "FILTERING IN STAGES");
+        AssertContentContains("LogBlade full guide", guide, "first branch button returns or swaps");
+        AssertContentContains("LogBlade full guide", guide, "later Filter buttons can create nested branches");
         AssertContentContains("LogBlade full guide", guide, "LARGE AND CHANGING LOGS");
         AssertContentContains("LogBlade full guide", guide, "HIGHLIGHTING");
         AssertEqual(
@@ -800,6 +807,296 @@ internal static class Program
             "move button yields its space in a narrow row",
             ViewerWindow.CalculateSearchMoveUpButtonWidth(1, 0, 3, availableWidth: 28),
             0);
+        AssertEqual(
+            "search cannot move across a child split",
+            ViewerWindow.GetManualSearchMoveUpTargetIndex(2, 0, 4, new[] { 2 }),
+            -1);
+        AssertEqual(
+            "search can move before a later child split",
+            ViewerWindow.GetManualSearchMoveUpTargetIndex(2, 0, 4, new[] { 3 }),
+            1);
+        AssertEqual(
+            "manual active search can detach",
+            ViewerWindow.CanDetachManualSearch(2, 1, 4, isParserFilter: false),
+            true);
+        AssertEqual(
+            "parser filter cannot detach",
+            ViewerWindow.CanDetachManualSearch(0, 1, 4, isParserFilter: true),
+            false);
+        AssertEqual(
+            "active branch filter can detach",
+            ViewerWindow.CanDetachManualSearch(
+                2,
+                1,
+                4,
+                isParserFilter: false),
+            true);
+        AssertEqual(
+            "deeper suffix can create a nested branch",
+            ViewerWindow.CanDetachManualSearch(
+                3,
+                1,
+                4,
+                isParserFilter: false),
+            true);
+        AssertEqual(
+            "main first filter keeps detach action",
+            ViewerWindow.UsesParentBranchAction(isRootBranch: true, searchIndex: 0),
+            false);
+        AssertEqual(
+            "detached first filter uses parent action",
+            ViewerWindow.UsesParentBranchAction(isRootBranch: false, searchIndex: 0),
+            true);
+        AssertEqual(
+            "detached later filter keeps detach action",
+            ViewerWindow.UsesParentBranchAction(isRootBranch: false, searchIndex: 1),
+            false);
+        AssertEqual(
+            "stable search runtime can detach",
+            ViewerWindow.IsSearchRuntimeBusyState(
+                inProgress: false,
+                appendPending: false,
+                appendInProgress: false,
+                waitingForPausedRequestId: 0,
+                hasActiveCancellation: false),
+            false);
+        AssertEqual(
+            "successful runtime is detachable",
+            ViewerWindow.IsSearchRuntimeDetachableState(
+                inProgress: false,
+                appendPending: false,
+                appendInProgress: false,
+                waitingForPausedRequestId: 0,
+                hasActiveCancellation: false,
+                stale: false,
+                errorText: string.Empty),
+            true);
+        AssertEqual(
+            "runtime with Regex error cannot detach",
+            ViewerWindow.IsSearchRuntimeDetachableState(
+                inProgress: false,
+                appendPending: false,
+                appendInProgress: false,
+                waitingForPausedRequestId: 0,
+                hasActiveCancellation: false,
+                stale: false,
+                errorText: "Regex error"),
+            false);
+        AssertEqual(
+            "stale runtime cannot detach",
+            ViewerWindow.IsSearchRuntimeDetachableState(
+                inProgress: false,
+                appendPending: false,
+                appendInProgress: false,
+                waitingForPausedRequestId: 0,
+                hasActiveCancellation: false,
+                stale: true,
+                errorText: "Filter stale"),
+            false);
+        var busyRuntimeStates = new[]
+        {
+            ("active search runtime blocks detach", true, false, false, 0L, false),
+            ("pending append blocks detach", false, true, false, 0L, false),
+            ("active append blocks detach", false, false, true, 0L, false),
+            ("paused search transition blocks detach", false, false, false, 42L, false),
+            ("active cancellation blocks detach", false, false, false, 0L, true)
+        };
+        foreach ((string name, bool inProgress, bool appendPending, bool appendInProgress,
+            long waitingForPausedRequestId, bool hasActiveCancellation) in busyRuntimeStates)
+        {
+            AssertEqual(
+                name,
+                ViewerWindow.IsSearchRuntimeBusyState(
+                    inProgress,
+                    appendPending,
+                    appendInProgress,
+                    waitingForPausedRequestId,
+                    hasActiveCancellation),
+                true);
+        }
+        AssertEqual(
+            "detached first input visibility button is hidden",
+            ViewerWindow.ShouldShowDetachedInputVisibilityButton(0, 3),
+            false);
+        AssertEqual(
+            "detached later input visibility button is shown",
+            ViewerWindow.ShouldShowDetachedInputVisibilityButton(1, 3),
+            true);
+        AssertEqual(
+            "detached trailing input visibility button is hidden",
+            ViewerWindow.ShouldShowDetachedInputVisibilityButton(3, 3),
+            false);
+        AssertEqual(
+            "detached window handles plain Tab",
+            DetachedFilterWindow.IsTabNavigationMessage(
+                message: NativeMethods.WM_KEYDOWN,
+                wParam: new IntPtr(NativeMethods.VK_TAB),
+                controlDown: false),
+            true);
+        AssertEqual(
+            "detached window preserves Ctrl+Tab",
+            DetachedFilterWindow.IsTabNavigationMessage(
+                message: NativeMethods.WM_KEYDOWN,
+                wParam: new IntPtr(NativeMethods.VK_TAB),
+                controlDown: true),
+            false);
+        AssertEqual(
+            "detached window ignores non-key messages with pointer-sized wParam",
+            DetachedFilterWindow.IsTabNavigationMessage(
+                message: NativeMethods.WM_COMMAND,
+                wParam: new IntPtr(long.MaxValue),
+                controlDown: false),
+            false);
+        IntPtr preferredDialogOwner = new(101);
+        IntPtr fallbackDialogOwner = new(202);
+        AssertEqual(
+            "export keeps a valid detached owner",
+            ViewerWindow.SelectAvailableDialogOwner(
+                preferredDialogOwner,
+                fallbackDialogOwner,
+                hwnd => hwnd == preferredDialogOwner),
+            preferredDialogOwner);
+        AssertEqual(
+            "export falls back after detached owner is destroyed",
+            ViewerWindow.SelectAvailableDialogOwner(
+                preferredDialogOwner,
+                fallbackDialogOwner,
+                hwnd => hwnd == fallbackDialogOwner),
+            fallbackDialogOwner);
+        AssertEqual(
+            "export has no owner when both windows are destroyed",
+            ViewerWindow.SelectAvailableDialogOwner(
+                preferredDialogOwner,
+                fallbackDialogOwner,
+                _ => false),
+            IntPtr.Zero);
+        IntPtr[] searchTabOrder = ViewerWindow.CreateSearchLevelTabOrder(
+            inputVisibilityButton: new IntPtr(1),
+            detachButton: new IntPtr(2),
+            searchEdit: new IntPtr(3),
+            moveUpButton: new IntPtr(4),
+            regexCheckbox: new IntPtr(5),
+            ignoreCaseCheckbox: new IntPtr(6),
+            invertMatchCheckbox: new IntPtr(7),
+            resultsPane: new IntPtr(8));
+        AssertEqual("search control tab order count", searchTabOrder.Length, 8);
+        for (int i = 0; i < searchTabOrder.Length; i++)
+        {
+            AssertEqual(
+                $"search control tab order [{i}]",
+                searchTabOrder[i],
+                new IntPtr(i + 1));
+        }
+        AssertEqual(
+            "child uses levels before its split",
+            ViewerWindow.BranchUsesLocalLevel(parentPrefixCount: 3, localLevelIndex: 2),
+            true);
+        AssertEqual(
+            "child does not use level at its split",
+            ViewerWindow.BranchUsesLocalLevel(parentPrefixCount: 2, localLevelIndex: 2),
+            false);
+        AssertEqual(
+            "detach rebases dependent child prefix",
+            ViewerWindow.RebaseChildPrefixAfterDetach(oldPrefixCount: 5, detachIndex: 2),
+            3);
+        AssertEqual(
+            "reattach restores dependent child prefix",
+            ViewerWindow.RebaseChildPrefixAfterReattach(childPrefixCount: 3, attachIndex: 2),
+            5);
+        AssertEqual(
+            "empty parent action reattaches",
+            ViewerWindow.GetBranchActionText(hasParentContinuation: false, parentIsRoot: false),
+            "Reattach");
+        AssertEqual(
+            "root continuation action swaps with main",
+            ViewerWindow.GetBranchActionText(hasParentContinuation: true, parentIsRoot: true),
+            "Swap with main");
+        AssertEqual(
+            "nested continuation action swaps with parent",
+            ViewerWindow.GetBranchActionText(hasParentContinuation: true, parentIsRoot: false),
+            "Swap with parent");
+    }
+
+    private static void RunWindowHandleTargetResolution()
+    {
+        var target = new WindowHandleTargetFixture();
+        GCHandle handle = GCHandle.Alloc(target);
+        try
+        {
+            IntPtr pointer = GCHandle.ToIntPtr(handle);
+            AssertEqual(
+                "matching window handle target resolves",
+                ReferenceEquals(WindowHandleTarget.Get<WindowHandleTargetFixture>(pointer), target),
+                true);
+            AssertEqual(
+                "different window handle target returns null",
+                WindowHandleTarget.Get<StringBuilder>(pointer) is null,
+                true);
+            AssertEqual(
+                "zero window handle target returns null",
+                WindowHandleTarget.Get<WindowHandleTargetFixture>(IntPtr.Zero) is null,
+                true);
+        }
+        finally
+        {
+            handle.Free();
+        }
+    }
+
+    private static void RunDetachedFilterBranches()
+    {
+        object common = new();
+        object mainFirst = new();
+        object mainSecond = new();
+        var main = new List<object> { common, mainFirst, mainSecond };
+        var detached = new List<object>();
+        var secondDetached = new List<object>();
+
+        ViewerWindow.DetachBranchSuffix(main, detached, startIndex: 1);
+        AssertEqual("detach preserves common prefix", main.Count, 1);
+        AssertEqual("detach keeps common identity", ReferenceEquals(main[0], common), true);
+        AssertEqual("detach moves complete suffix", detached.Count, 2);
+        AssertEqual("detach keeps first suffix identity", ReferenceEquals(detached[0], mainFirst), true);
+        AssertEqual("detach keeps second suffix identity", ReferenceEquals(detached[1], mainSecond), true);
+
+        object parallel = new();
+        object parallelSecond = new();
+        main.Add(parallel);
+        main.Add(parallelSecond);
+        ViewerWindow.DetachBranchSuffix(main, secondDetached, startIndex: 1);
+        AssertEqual("second detach preserves common prefix", main.Count, 1);
+        AssertEqual("second detach keeps its first identity", ReferenceEquals(secondDetached[0], parallel), true);
+        AssertEqual("second detach keeps its second identity", ReferenceEquals(secondDetached[1], parallelSecond), true);
+        AssertEqual("second detach leaves first branch unchanged", ReferenceEquals(detached[0], mainFirst), true);
+
+        var nested = new List<object>();
+        ViewerWindow.DetachBranchSuffix(detached, nested, startIndex: 1);
+        AssertEqual("nested detach leaves its local prefix", ReferenceEquals(detached[0], mainFirst), true);
+        AssertEqual("nested detach moves only its local suffix", ReferenceEquals(nested[0], mainSecond), true);
+        ViewerWindow.ReattachBranchSuffix(detached, nested);
+        AssertEqual("nested reattach restores its parent branch", ReferenceEquals(detached[1], mainSecond), true);
+
+        object replacement = new();
+        main.Add(replacement);
+        ViewerWindow.SwapBranchSuffix(main, detached, commonPrefixCount: 1);
+        AssertEqual("swap preserves common prefix", ReferenceEquals(main[0], common), true);
+        AssertEqual("detached suffix becomes main", ReferenceEquals(main[1], mainFirst), true);
+        AssertEqual("main suffix becomes detached", ReferenceEquals(detached[0], replacement), true);
+        AssertEqual("swap leaves sibling branch unchanged", ReferenceEquals(secondDetached[0], parallel), true);
+
+        ViewerWindow.SwapBranchSuffix(main, detached, commonPrefixCount: 1);
+        AssertEqual("second swap restores main suffix", ReferenceEquals(main[1], replacement), true);
+        AssertEqual("second swap restores detached suffix", ReferenceEquals(detached[0], mainFirst), true);
+
+        main.RemoveAt(1);
+        ViewerWindow.ReattachBranchSuffix(main, detached);
+        AssertEqual("reattach empties detached list", detached.Count, 0);
+        AssertEqual("reattach preserves first identity", ReferenceEquals(main[1], mainFirst), true);
+        AssertEqual("reattach preserves second identity", ReferenceEquals(main[2], mainSecond), true);
+    }
+
+    private sealed class WindowHandleTargetFixture
+    {
     }
 
     private static ManualSearchMoveState SearchMoveState(
@@ -1155,7 +1452,7 @@ internal static class Program
             51);
     }
 
-    private static void RunUndersizedLayoutClipping()
+    private static void RunUndersizedVirtualLayout()
     {
         const int topBarHeight = 30;
         int fixedSearchHeight = ViewerWindow.CalculateSearchFixedAreaHeight(
@@ -1231,6 +1528,113 @@ internal static class Program
             ViewerWindow.HasPanelResizeCapacity(
                 availableHeight: (int)combinedPanelMinimum + 1,
                 minimumPanelHeights),
+            true);
+
+        double[] detachedRatios = { 0.70d, 0.10d, 0.20d };
+        int[] detachedMinimumHeights = { 35, 51, 51 };
+        int[] constrainedHeights = ViewerWindow.CalculateConstrainedPanelHeights(
+            availableHeight: 137,
+            detachedRatios,
+            detachedMinimumHeights);
+        AssertEqual("detached minimum-height allocation count", constrainedHeights.Length, 3);
+        AssertEqual("detached first pane keeps minimum", constrainedHeights[0], 35);
+        AssertEqual("detached second pane keeps minimum", constrainedHeights[1], 51);
+        AssertEqual("detached third pane keeps minimum", constrainedHeights[2], 51);
+        int[] expandedDetachedHeights = ViewerWindow.CalculateConstrainedPanelHeights(
+            availableHeight: 200,
+            detachedRatios,
+            detachedMinimumHeights);
+        AssertEqual(
+            "detached expanded allocation preserves total height",
+            expandedDetachedHeights.Sum(),
+            200);
+        for (int i = 0; i < expandedDetachedHeights.Length; i++)
+        {
+            AssertEqual(
+                $"detached expanded pane {i} respects minimum",
+                expandedDetachedHeights[i] >= detachedMinimumHeights[i],
+                true);
+        }
+        AssertPanelRatios(
+            "detached layout does not overwrite configured ratios",
+            detachedRatios,
+            0.70d,
+            0.10d,
+            0.20d);
+
+        DetachedFilterLayoutBounds fittingDetachedLayout =
+            DetachedFilterWindow.CalculateVirtualLayoutBounds(
+                new NativeMethods.RECT { left = 0, top = 0, right = 900, bottom = 620 },
+                minimumContentHeight: 400);
+        AssertEqual(
+            "fitting detached content uses available height before footer",
+            fittingDetachedLayout.ContentRect.bottom,
+            590);
+        AssertEqual(
+            "fitting detached footer remains at the physical bottom",
+            fittingDetachedLayout.FooterRect.bottom,
+            620);
+
+        DetachedFilterLayoutBounds clippedDetachedLayout =
+            DetachedFilterWindow.CalculateVirtualLayoutBounds(
+                new NativeMethods.RECT { left = 0, top = 0, right = 900, bottom = 180 },
+                minimumContentHeight: 400);
+        AssertEqual(
+            "small detached window keeps the virtual content minimum",
+            clippedDetachedLayout.ContentRect.bottom,
+            400);
+        AssertEqual(
+            "small detached footer follows the virtual canvas",
+            clippedDetachedLayout.FooterRect.top,
+            400);
+        AssertEqual(
+            "small detached footer may fall below the physical client",
+            clippedDetachedLayout.FooterRect.bottom,
+            430);
+
+        NativeMethods.RECT physicalClient = new()
+        {
+            left = 0,
+            top = 0,
+            right = 900,
+            bottom = 180
+        };
+        AssertEqual(
+            "partially visible virtual control remains visible",
+            ViewerWindow.RectIntersectsBounds(
+                new NativeMethods.RECT { left = 4, top = 170, right = 896, bottom = 194 },
+                physicalClient),
+            true);
+        AssertEqual(
+            "control below the physical client is hidden",
+            ViewerWindow.RectIntersectsBounds(
+                new NativeMethods.RECT { left = 4, top = 180, right = 896, bottom = 204 },
+                physicalClient),
+            false);
+        AssertEqual(
+            "zero-sized control is hidden",
+            ViewerWindow.RectIntersectsBounds(default, physicalClient),
+            false);
+        NativeMethods.RECT visibleOption = new()
+        {
+            left = 700,
+            top = 20,
+            right = 780,
+            bottom = 44
+        };
+        AssertEqual(
+            "search option is hidden when the search edit does not fit",
+            ViewerWindow.ShouldShowControlWithinBounds(
+                allowedByLayout: false,
+                visibleOption,
+                physicalClient),
+            false);
+        AssertEqual(
+            "search option is shown when layout and client both allow it",
+            ViewerWindow.ShouldShowControlWithinBounds(
+                allowedByLayout: true,
+                visibleOption,
+                physicalClient),
             true);
 
         AssertEqual(
