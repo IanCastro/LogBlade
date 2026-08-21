@@ -2554,15 +2554,6 @@ internal sealed class ViewerWindow
 
     private void ApplyParserRuleChange()
     {
-        ForEachDetachedSearchBranch(
-            branch =>
-            {
-                NativeMethods.KillTimer(_hwnd, branch.DebounceTimerId);
-                branch.Runtime.LatestRequestId = ++_nextSearchRequestId;
-                CancelSearch(branch.Runtime);
-                branch.Runtime.RestartAfterPrefixCompletes = true;
-            });
-
         DisplayParserRule? parserRule = GetEffectiveParserRule();
         if (parserRule is not null)
         {
@@ -2580,6 +2571,15 @@ internal sealed class ViewerWindow
         {
             return;
         }
+
+        ForEachDetachedSearchBranch(
+            branch =>
+            {
+                NativeMethods.KillTimer(_hwnd, branch.DebounceTimerId);
+                branch.Runtime.LatestRequestId = ++_nextSearchRequestId;
+                CancelSearch(branch.Runtime);
+                branch.Runtime.RestartAfterPrefixCompletes = true;
+            });
 
         ApplyParserFilterSearchLevels(parserRule);
         RestartSearchAfterInputChange(dispatchImmediately: true);
@@ -2835,6 +2835,7 @@ internal sealed class ViewerWindow
                 CancelSearch(branch.Runtime);
                 ResetSearchRuntimeDisplay(branch.Runtime);
                 SetDetachedSearchResultStatusFromLevel(0, string.Empty);
+                branch.Window?.InvalidateFooter();
             });
         StopFileWatcher();
         _detectedEncoding = null;
@@ -9685,39 +9686,58 @@ internal sealed class ViewerWindow
         }
 
         _detachedSearchLevelLayouts = layouts;
-        ApplyDetachedFilterLayout(layouts);
+        ApplyDetachedFilterLayout(layouts, clientRect);
         return hostLayout.FooterRect;
     }
 
-    private void ApplyDetachedFilterLayout(IReadOnlyList<SearchLevelLayout> layouts)
+    private void ApplyDetachedFilterLayout(
+        IReadOnlyList<SearchLevelLayout> layouts,
+        NativeMethods.RECT visibleClientRect)
     {
         for (int i = 0; i < _detachedSearchLevels.Count && i < layouts.Count; i++)
         {
             SearchLevelState level = _detachedSearchLevels[i];
             SearchLevelLayout layout = layouts[i];
             MoveSearchLevelControls(level, layout);
-            bool controlsVisible = !IsZeroRect(layout.SearchEditRect);
-            int show = controlsVisible ? NativeMethods.SW_SHOW : NativeMethods.SW_HIDE;
-            NativeMethods.ShowWindow(
+            bool searchControlsFit = !IsZeroRect(layout.SearchEditRect);
+            ShowControlWithinBounds(
                 level.InputVisibilityButton,
-                IsZeroRect(layout.InputVisibilityButtonRect) ? NativeMethods.SW_HIDE : NativeMethods.SW_SHOW);
-            NativeMethods.ShowWindow(
+                layout.InputVisibilityButtonRect,
+                visibleClientRect);
+            ShowControlWithinBounds(
                 level.DetachButton,
-                controlsVisible && !IsZeroRect(layout.SearchDetachButtonRect)
-                    ? NativeMethods.SW_SHOW
-                    : NativeMethods.SW_HIDE);
-            NativeMethods.ShowWindow(level.SearchEdit, show);
-            NativeMethods.ShowWindow(
+                layout.SearchDetachButtonRect,
+                visibleClientRect,
+                searchControlsFit);
+            ShowControlWithinBounds(
+                level.SearchEdit,
+                layout.SearchEditRect,
+                visibleClientRect,
+                searchControlsFit);
+            ShowControlWithinBounds(
                 level.MoveUpButton,
-                controlsVisible && !IsZeroRect(layout.SearchMoveUpButtonRect)
-                    ? NativeMethods.SW_SHOW
-                    : NativeMethods.SW_HIDE);
-            NativeMethods.ShowWindow(level.RegexCheckbox, show);
-            NativeMethods.ShowWindow(level.IgnoreCaseCheckbox, show);
-            NativeMethods.ShowWindow(level.InvertMatchCheckbox, show);
+                layout.SearchMoveUpButtonRect,
+                visibleClientRect,
+                searchControlsFit);
+            ShowControlWithinBounds(
+                level.RegexCheckbox,
+                layout.SearchRegexToggleRect,
+                visibleClientRect,
+                searchControlsFit);
+            ShowControlWithinBounds(
+                level.IgnoreCaseCheckbox,
+                layout.SearchIgnoreCaseToggleRect,
+                visibleClientRect,
+                searchControlsFit);
+            ShowControlWithinBounds(
+                level.InvertMatchCheckbox,
+                layout.SearchInvertMatchToggleRect,
+                visibleClientRect,
+                searchControlsFit);
             level.ResultsPane?.SetBounds(
                 layout.SearchResultsRect,
-                i < _detachedActiveSearchLevelCount && !IsZeroRect(layout.SearchResultsRect));
+                i < _detachedActiveSearchLevelCount &&
+                    RectIntersectsBounds(layout.SearchResultsRect, visibleClientRect));
         }
     }
 
@@ -10114,6 +10134,8 @@ internal sealed class ViewerWindow
 
     private void ApplyLayout(LayoutRedrawMode redrawMode)
     {
+        NativeMethods.GetClientRect(_hwnd, out NativeMethods.RECT visibleClientRect);
+
         if (_openButton != IntPtr.Zero)
         {
             NativeMethods.MoveWindow(
@@ -10212,7 +10234,8 @@ internal sealed class ViewerWindow
 
         _mainPane?.SetBounds(
             _layout.ViewerRect,
-            IsMainPanelVisibleForResize());
+            IsMainPanelVisibleForResize() &&
+                RectIntersectsBounds(_layout.ViewerRect, visibleClientRect));
 
         for (int i = 0; i < _searchLevels.Count && i < _layout.SearchLevelLayouts.Length; i++)
         {
@@ -10267,24 +10290,43 @@ internal sealed class ViewerWindow
                 GetRectWidth(levelLayout.SearchInvertMatchToggleRect),
                 GetRectHeight(levelLayout.SearchInvertMatchToggleRect),
                 false);
-            bool controlsVisible = !IsZeroRect(levelLayout.SearchEditRect);
-            int showControlsCommand = controlsVisible ? NativeMethods.SW_SHOW : NativeMethods.SW_HIDE;
-            NativeMethods.ShowWindow(
+            bool searchControlsFit = !IsZeroRect(levelLayout.SearchEditRect);
+            ShowControlWithinBounds(
                 level.InputVisibilityButton,
-                IsZeroRect(levelLayout.InputVisibilityButtonRect) ? NativeMethods.SW_HIDE : NativeMethods.SW_SHOW);
-            NativeMethods.ShowWindow(
+                levelLayout.InputVisibilityButtonRect,
+                visibleClientRect);
+            ShowControlWithinBounds(
                 level.DetachButton,
-                IsZeroRect(levelLayout.SearchDetachButtonRect) ? NativeMethods.SW_HIDE : NativeMethods.SW_SHOW);
-            NativeMethods.ShowWindow(level.SearchEdit, showControlsCommand);
-            NativeMethods.ShowWindow(
+                levelLayout.SearchDetachButtonRect,
+                visibleClientRect);
+            ShowControlWithinBounds(
+                level.SearchEdit,
+                levelLayout.SearchEditRect,
+                visibleClientRect,
+                searchControlsFit);
+            ShowControlWithinBounds(
                 level.MoveUpButton,
-                controlsVisible && !IsZeroRect(levelLayout.SearchMoveUpButtonRect)
-                    ? NativeMethods.SW_SHOW
-                    : NativeMethods.SW_HIDE);
-            NativeMethods.ShowWindow(level.RegexCheckbox, showControlsCommand);
-            NativeMethods.ShowWindow(level.IgnoreCaseCheckbox, showControlsCommand);
-            NativeMethods.ShowWindow(level.InvertMatchCheckbox, showControlsCommand);
-            bool resultsVisible = i < _activeSearchLevelCount && !IsZeroRect(levelLayout.SearchResultsRect);
+                levelLayout.SearchMoveUpButtonRect,
+                visibleClientRect,
+                searchControlsFit);
+            ShowControlWithinBounds(
+                level.RegexCheckbox,
+                levelLayout.SearchRegexToggleRect,
+                visibleClientRect,
+                searchControlsFit);
+            ShowControlWithinBounds(
+                level.IgnoreCaseCheckbox,
+                levelLayout.SearchIgnoreCaseToggleRect,
+                visibleClientRect,
+                searchControlsFit);
+            ShowControlWithinBounds(
+                level.InvertMatchCheckbox,
+                levelLayout.SearchInvertMatchToggleRect,
+                visibleClientRect,
+                searchControlsFit);
+            bool resultsVisible =
+                i < _activeSearchLevelCount &&
+                RectIntersectsBounds(levelLayout.SearchResultsRect, visibleClientRect);
             level.ResultsPane?.SetBounds(levelLayout.SearchResultsRect, resultsVisible);
         }
 
@@ -10698,6 +10740,33 @@ internal sealed class ViewerWindow
     }
 
     private static bool IsZeroRect(NativeMethods.RECT rect) => GetRectWidth(rect) <= 0 || GetRectHeight(rect) <= 0;
+
+    internal static bool RectIntersectsBounds(
+        NativeMethods.RECT rect,
+        NativeMethods.RECT bounds) =>
+        !IsZeroRect(rect) &&
+        !IsZeroRect(bounds) &&
+        rect.left < bounds.right &&
+        rect.right > bounds.left &&
+        rect.top < bounds.bottom &&
+        rect.bottom > bounds.top;
+
+    private static void ShowControlWithinBounds(
+        IntPtr control,
+        NativeMethods.RECT rect,
+        NativeMethods.RECT bounds,
+        bool allowedByLayout = true) =>
+        NativeMethods.ShowWindow(
+            control,
+            ShouldShowControlWithinBounds(allowedByLayout, rect, bounds)
+                ? NativeMethods.SW_SHOW
+                : NativeMethods.SW_HIDE);
+
+    internal static bool ShouldShowControlWithinBounds(
+        bool allowedByLayout,
+        NativeMethods.RECT rect,
+        NativeMethods.RECT bounds) =>
+        allowedByLayout && RectIntersectsBounds(rect, bounds);
 
     private static int GetRectWidth(NativeMethods.RECT rect) => Math.Max(0, rect.right - rect.left);
 

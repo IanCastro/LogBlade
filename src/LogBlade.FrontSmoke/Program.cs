@@ -1592,6 +1592,51 @@ internal static class Program
             clippedDetachedLayout.FooterRect.bottom,
             430);
 
+        NativeMethods.RECT physicalClient = new()
+        {
+            left = 0,
+            top = 0,
+            right = 900,
+            bottom = 180
+        };
+        AssertEqual(
+            "partially visible virtual control remains visible",
+            ViewerWindow.RectIntersectsBounds(
+                new NativeMethods.RECT { left = 4, top = 170, right = 896, bottom = 194 },
+                physicalClient),
+            true);
+        AssertEqual(
+            "control below the physical client is hidden",
+            ViewerWindow.RectIntersectsBounds(
+                new NativeMethods.RECT { left = 4, top = 180, right = 896, bottom = 204 },
+                physicalClient),
+            false);
+        AssertEqual(
+            "zero-sized control is hidden",
+            ViewerWindow.RectIntersectsBounds(default, physicalClient),
+            false);
+        NativeMethods.RECT visibleOption = new()
+        {
+            left = 700,
+            top = 20,
+            right = 780,
+            bottom = 44
+        };
+        AssertEqual(
+            "search option is hidden when the search edit does not fit",
+            ViewerWindow.ShouldShowControlWithinBounds(
+                allowedByLayout: false,
+                visibleOption,
+                physicalClient),
+            false);
+        AssertEqual(
+            "search option is shown when layout and client both allow it",
+            ViewerWindow.ShouldShowControlWithinBounds(
+                allowedByLayout: true,
+                visibleOption,
+                physicalClient),
+            true);
+
         AssertEqual(
             "enabled result keeps its divider",
             ViewerWindow.GetSearchPanelDividerIndex(
