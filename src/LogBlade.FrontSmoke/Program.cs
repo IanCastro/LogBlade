@@ -3278,6 +3278,54 @@ internal static class Program
             WindowStateStore.LoadLastOpenedFilePath(path),
             Path.GetFullPath(replacementPath));
 
+        string supersedingPath = Path.Combine(tempRoot, "superseding.log");
+        WindowStateStore.SavePreservingLastOpenedFilePath(path, settings, supersedingPath);
+        AssertEqual(
+            "window state does not consume superseded path",
+            WindowStateStore.ClearLastOpenedFilePathIfMatches(path, replacementPath),
+            false);
+        AssertEqual(
+            "window state preserves superseding path",
+            WindowStateStore.LoadLastOpenedFilePath(path),
+            Path.GetFullPath(supersedingPath));
+
+        WindowStateSettings memoryWindowSettings = new()
+        {
+            Left = 20,
+            Top = 30,
+            Width = 800,
+            Height = 600,
+            WindowState = WindowStateStore.NormalState
+        };
+        WindowStateStore.SavePreservingLastOpenedFilePath(
+            path,
+            memoryWindowSettings,
+            successfullyOpenedFilePath: null);
+        AssertEqual(
+            "window state restored memory window preserves newer path",
+            WindowStateStore.LoadLastOpenedFilePath(path),
+            Path.GetFullPath(supersedingPath));
+        AssertEqual(
+            "window state consumes matching path",
+            WindowStateStore.ClearLastOpenedFilePathIfMatches(path, supersedingPath),
+            true);
+        AssertEqual(
+            "window state consumed path is empty",
+            WindowStateStore.LoadLastOpenedFilePath(path),
+            null);
+
+        WindowStateStore.SavePreservingLastOpenedFilePath(path, settings, supersedingPath);
+        AssertEqual(
+            "window state restored file close saves path again",
+            WindowStateStore.LoadLastOpenedFilePath(path),
+            Path.GetFullPath(supersedingPath));
+
+        WindowStateStore.SavePreservingLastOpenedFilePath(path, settings, replacementPath);
+        AssertEqual(
+            "window state last file window closed wins",
+            WindowStateStore.LoadLastOpenedFilePath(path),
+            Path.GetFullPath(replacementPath));
+
         WindowStateStore.ClearLastOpenedFilePath(path);
         AssertEqual("window state clears missing file", WindowStateStore.LoadLastOpenedFilePath(path), null);
 
@@ -3308,7 +3356,8 @@ internal static class Program
             path => string.Equals(path, savedPath, StringComparison.Ordinal));
         AssertEqual("startup restores saved file kind", restored.Kind, StartupContentKind.File);
         AssertEqual("startup restores saved file path", restored.FilePath, savedPath);
-        AssertEqual("startup restored file remains saved", restored.ClearSavedFilePath, false);
+        AssertEqual("startup restored file is not cleared before load", restored.ClearSavedFilePath, false);
+        AssertEqual("startup restored file is consumed after load", restored.ConsumeSavedFilePath, true);
 
         StartupContentSelection missing = StartupContentSelector.Select(
             Array.Empty<string>(),
@@ -3316,6 +3365,7 @@ internal static class Program
             _ => false);
         AssertEqual("startup missing saved file uses untitled", missing.Kind, StartupContentKind.Untitled);
         AssertEqual("startup missing saved file clears path", missing.ClearSavedFilePath, true);
+        AssertEqual("startup missing saved file is not consumed", missing.ConsumeSavedFilePath, false);
 
         StartupContentSelection empty = StartupContentSelector.Select(
             Array.Empty<string>(),
@@ -3323,6 +3373,7 @@ internal static class Program
             _ => true);
         AssertEqual("startup without saved file uses untitled", empty.Kind, StartupContentKind.Untitled);
         AssertEqual("startup without saved file does not clear", empty.ClearSavedFilePath, false);
+        AssertEqual("startup without saved file does not consume", empty.ConsumeSavedFilePath, false);
 
         const string explicitPath = @"C:\logs\explicit.log";
         StartupContentSelection explicitFile = StartupContentSelector.Select(
@@ -3332,6 +3383,7 @@ internal static class Program
         AssertEqual("startup explicit file has priority", explicitFile.Kind, StartupContentKind.File);
         AssertEqual("startup explicit file path", explicitFile.FilePath, explicitPath);
         AssertEqual("startup explicit file does not clear saved", explicitFile.ClearSavedFilePath, false);
+        AssertEqual("startup explicit file does not consume saved", explicitFile.ConsumeSavedFilePath, false);
 
         StartupContentSelection pasted = StartupContentSelector.Select(
             new[] { StartupContentSelector.PastedStdinArgument },
@@ -3340,6 +3392,7 @@ internal static class Program
         AssertEqual("startup pasted stdin has priority", pasted.Kind, StartupContentKind.PastedStdin);
         AssertEqual("startup pasted stdin has no file", pasted.FilePath, null);
         AssertEqual("startup pasted stdin does not clear saved", pasted.ClearSavedFilePath, false);
+        AssertEqual("startup pasted stdin does not consume saved", pasted.ConsumeSavedFilePath, false);
     }
 
     private static void RunApplicationSettingsStore(string tempRoot)

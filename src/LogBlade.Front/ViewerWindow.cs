@@ -32,6 +32,7 @@ internal sealed class OpenWorkerResult
     public InitialViewportPosition InitialPosition { get; set; }
     public bool SelectRowAfterLoad { get; set; }
     public long SelectedOffset { get; set; }
+    public string? SavedFilePathToConsume { get; set; }
 }
 
 internal sealed class SearchWorkerResult
@@ -127,6 +128,7 @@ internal sealed class ViewerWindow
 
     private LogContentSource _contentSource;
     private string? _lastSuccessfullyOpenedFilePath;
+    private string? _savedFilePathToConsumeOnInitialOpen;
     private ContentFileSizeState _contentFileSize;
     private string _configuredThemeName;
     private IntPtr _hwnd;
@@ -548,10 +550,14 @@ internal sealed class ViewerWindow
     {
     }
 
-    internal ViewerWindow(LogContentSource contentSource, string configuredThemeName)
+    internal ViewerWindow(
+        LogContentSource contentSource,
+        string configuredThemeName,
+        string? savedFilePathToConsumeOnInitialOpen = null)
     {
         _contentSource = contentSource;
         _configuredThemeName = configuredThemeName;
+        _savedFilePathToConsumeOnInitialOpen = savedFilePathToConsumeOnInitialOpen;
         _contentFileSize = contentSource.IsFile
             ? default
             : ContentFileSizeState.Known(contentSource.Length);
@@ -2987,6 +2993,8 @@ internal sealed class ViewerWindow
             return;
         }
 
+        string? savedFilePathToConsume = _savedFilePathToConsumeOnInitialOpen;
+        _savedFilePathToConsumeOnInitialOpen = null;
         long openRequestId = ++_nextOpenRequestId;
         _latestOpenRequestId = openRequestId;
         NativeMethods.KillTimer(_hwnd, SearchDebounceTimerId);
@@ -3040,8 +3048,11 @@ internal sealed class ViewerWindow
         DisplayParserRule? workerParserRule = GetEffectiveMainParserRule();
         ThreadPool.QueueUserWorkItem(_ =>
         {
-            var result = new OpenWorkerResult();
-            result.RequestId = openRequestId;
+            var result = new OpenWorkerResult
+            {
+                RequestId = openRequestId,
+                SavedFilePathToConsume = savedFilePathToConsume
+            };
             try
             {
                 AppLog.Instance.Info("file.open.begin", "begin", new LogField("source", workerSource.DisplayName));
@@ -3107,6 +3118,11 @@ internal sealed class ViewerWindow
         {
             if (_contentSource.FilePath is string openedFilePath)
             {
+                if (result.SavedFilePathToConsume is string savedFilePath)
+                {
+                    ConsumeSavedFilePath(savedFilePath);
+                }
+
                 _lastSuccessfullyOpenedFilePath = openedFilePath;
             }
 
@@ -3157,6 +3173,29 @@ internal sealed class ViewerWindow
         result.Reader?.Dispose();
         _mainPane?.SetStatus("Failed to open file.");
         NativeMethods.MessageBoxW(_hwnd, "Failed to open file: " + (result.Message ?? "unknown error"), Program.AppTitle, NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
+    }
+
+    private static void ConsumeSavedFilePath(string savedFilePath)
+    {
+        try
+        {
+            bool cleared = WindowStateStore.ClearLastOpenedFilePathIfMatches(savedFilePath);
+            AppLog.Instance.Info(
+                "window.state.file_consumed",
+                cleared ? "consumed" : "superseded",
+                new LogField("file", savedFilePath));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+            ArgumentException or NotSupportedException)
+        {
+            AppLog.Instance.Error(
+                "window.state.file_consume_failed",
+                "failed",
+                new LogField("path", WindowStateStore.StorePath),
+                new LogField("file", savedFilePath),
+                new LogField("type", ex.GetType().FullName ?? ex.GetType().Name),
+                new LogField("reason", ex.Message));
+        }
     }
 
     private void StartFileWatcher()

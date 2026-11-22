@@ -12,7 +12,8 @@ internal enum StartupContentKind
 internal readonly record struct StartupContentSelection(
     StartupContentKind Kind,
     string? FilePath,
-    bool ClearSavedFilePath);
+    bool ClearSavedFilePath,
+    bool ConsumeSavedFilePath);
 
 internal static class StartupContentSelector
 {
@@ -28,23 +29,47 @@ internal static class StartupContentSelector
         if (args.Count > 0)
         {
             return string.Equals(args[0], PastedStdinArgument, StringComparison.Ordinal)
-                ? new StartupContentSelection(StartupContentKind.PastedStdin, null, ClearSavedFilePath: false)
-                : new StartupContentSelection(StartupContentKind.File, args[0], ClearSavedFilePath: false);
+                ? new StartupContentSelection(
+                    StartupContentKind.PastedStdin,
+                    null,
+                    ClearSavedFilePath: false,
+                    ConsumeSavedFilePath: false)
+                : new StartupContentSelection(
+                    StartupContentKind.File,
+                    args[0],
+                    ClearSavedFilePath: false,
+                    ConsumeSavedFilePath: false);
         }
 
         if (savedFilePath is null)
         {
-            return new StartupContentSelection(StartupContentKind.Untitled, null, ClearSavedFilePath: false);
+            return new StartupContentSelection(
+                StartupContentKind.Untitled,
+                null,
+                ClearSavedFilePath: false,
+                ConsumeSavedFilePath: false);
         }
 
         if (string.IsNullOrWhiteSpace(savedFilePath))
         {
-            return new StartupContentSelection(StartupContentKind.Untitled, null, ClearSavedFilePath: true);
+            return new StartupContentSelection(
+                StartupContentKind.Untitled,
+                null,
+                ClearSavedFilePath: true,
+                ConsumeSavedFilePath: false);
         }
 
         return fileExists(savedFilePath)
-            ? new StartupContentSelection(StartupContentKind.File, savedFilePath, ClearSavedFilePath: false)
-            : new StartupContentSelection(StartupContentKind.Untitled, null, ClearSavedFilePath: true);
+            ? new StartupContentSelection(
+                StartupContentKind.File,
+                savedFilePath,
+                ClearSavedFilePath: false,
+                ConsumeSavedFilePath: true)
+            : new StartupContentSelection(
+                StartupContentKind.Untitled,
+                null,
+                ClearSavedFilePath: true,
+                ConsumeSavedFilePath: false);
     }
 }
 
@@ -153,7 +178,12 @@ internal static class Program
                 StartupContentKind.PastedStdin => ReadPastedContent(),
                 _ => LogContentSource.FromMemory("Untitled", Array.Empty<byte>())
             };
-            var viewer = new ViewerWindow(contentSource, themeName);
+            var viewer = new ViewerWindow(
+                contentSource,
+                themeName,
+                contentSelection.ConsumeSavedFilePath
+                    ? contentSelection.FilePath
+                    : null);
             viewer.Run();
             return 0;
         }

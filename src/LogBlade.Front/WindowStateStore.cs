@@ -37,6 +37,9 @@ internal static class WindowStateStore
     public static void ClearLastOpenedFilePath()
         => ClearLastOpenedFilePath(StorePath);
 
+    public static bool ClearLastOpenedFilePathIfMatches(string expectedPath)
+        => ClearLastOpenedFilePathIfMatches(StorePath, expectedPath);
+
     public static void SavePreservingLastOpenedFilePath(
         WindowStateSettings settings,
         string? successfullyOpenedFilePath)
@@ -68,6 +71,24 @@ internal static class WindowStateStore
 
         settings.LastOpenedFilePath = null;
         Save(path, settings);
+    }
+
+    internal static bool ClearLastOpenedFilePathIfMatches(string path, string expectedPath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(expectedPath);
+        WindowStateSettings? settings = LoadUnvalidated(path);
+        if (settings?.LastOpenedFilePath is not string savedPath ||
+            !string.Equals(
+                Path.GetFullPath(savedPath),
+                Path.GetFullPath(expectedPath),
+                StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        settings.LastOpenedFilePath = null;
+        Save(path, settings);
+        return true;
     }
 
     internal static void SavePreservingLastOpenedFilePath(

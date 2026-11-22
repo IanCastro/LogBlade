@@ -17,6 +17,14 @@ O front projeta esses registros em rows visuais. No viewer principal, ele separa
 
 Navegacao entre registros consulta o source do backend. Navegacao entre segmentos do mesmo registro acontece somente na projecao do front.
 
+## Inicializacao sem argumentos
+
+- Ao fechar uma janela que abriu um arquivo com sucesso, seu caminho passa a ser o candidato global de restauracao. A ultima janela com arquivo fechada vence; janelas somente em memoria preservam o candidato existente.
+- Uma inicializacao sem argumentos restaura esse arquivo uma unica vez. O caminho e consumido somente depois que a abertura inicial termina com sucesso.
+- Enquanto a janela restaurada permanece aberta, o candidato fica vazio e outra inicializacao sem argumentos abre como `Untitled`. Ao fechar, a janela restaurada grava novamente seu arquivo e volta a ser o ultimo candidato.
+- O consumo remove somente o mesmo caminho restaurado. Um candidato mais novo gravado por outra instancia durante o carregamento e preservado, e a ultima janela com arquivo fechada continua vencendo.
+- Falha de abertura mantem o candidato para nova tentativa. Caminho inexistente e removido e a janela abre como `Untitled`.
+
 ## Pipeline do parser
 
 1. O arquivo e lido como linhas fisicas.
