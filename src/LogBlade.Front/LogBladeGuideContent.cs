@@ -89,7 +89,7 @@ A single click selects a row or cell. Double-click starts text selection, which 
 be dragged across wrapped or parser-generated lines.
 
 Ctrl+C copies the selection. Ctrl+Shift+C includes column headers when copying
-Filter results.
+Filter results. For content kept in memory, Delete removes selected source lines.
 """),
         new(
             "Save and export output",
@@ -124,6 +124,8 @@ OPENING DATA
 
 Open... loads a log file in the current window.
 Paste loads clipboard text into memory without creating a temporary file.
+For content kept in memory, Ctrl+Shift+V appends clipboard lines. Files remain
+read-only.
 
 PARSERS
 
@@ -182,7 +184,8 @@ A single click selects a row or cell. Double-click starts text selection, which 
 be dragged across wrapped or parser-generated lines.
 
 Ctrl+C copies the selection. Ctrl+Shift+C includes column headers when copying
-Filter results.
+Filter results. For content kept in memory, Delete removes selected source lines
+from the viewer or any Filter result. Text selections are not deleted.
 
 SAVING AND EXPORT
 

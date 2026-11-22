@@ -232,6 +232,7 @@ internal static class NativeMethods
     public const int VK_NEXT = 0x22;
     public const int VK_HOME = 0x24;
     public const int VK_END = 0x23;
+    public const int VK_DELETE = 0x2E;
     public const int VK_A = 0x41;
     public const int VK_C = 0x43;
     public const int VK_O = 0x4F;

@@ -80,6 +80,15 @@ Alterar um nivel inferior, continuar uma busca, processar append ou retomar um c
 - `ExplicitRowIndex` distingue qual linha explicita gerou cada resultado.
 - Navegacao e sincronizacao usam os offsets originais; selecao e exibicao usam tambem o indice da linha explicita.
 
+## Edicao de conteudo em memoria
+
+- Fontes abertas por arquivo permanecem somente leitura.
+- Em uma fonte mantida em memoria, `Ctrl+Shift+V` adiciona o texto do clipboard ao final. Uma quebra CRLF e inserida entre os conteudos somente quando nenhum dos lados ja possui uma quebra na fronteira.
+- `Del` remove as rows selecionadas no viewer principal ou em qualquer resultado de Filter, inclusive em branches destacadas. Selecao textual nao e removida.
+- A exclusao usa os offsets do registro logico original. Linhas explicitas ou segmentos visuais do mesmo registro removem o registro original inteiro uma unica vez.
+- Terminadores CR, LF e CRLF pertencentes as linhas removidas tambem sao eliminados. O encoding e o BOM da fonte sao preservados.
+- Depois de qualquer edicao, parser e Filters sao recalculados sobre o novo conteudo. Append posiciona o viewer no final. Delete preserva a primeira linha visivel quando ela nao foi removida; caso contrario, posiciona na primeira linha restante no offset removido.
+
 ## Selecao e copia
 
 - Quebras de linha geradas pelo parser sao preservadas ao copiar o texto exibido.

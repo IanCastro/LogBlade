@@ -78,6 +78,22 @@ internal class ProjectedViewport :
     public IReadOnlyList<ViewportRowSelectionKey> CurrentRowSelectionKeys => _selectionKeys;
     public IReadOnlyList<ViewportTextSegmentKey> CurrentTextSegmentKeys => _textSegmentKeys;
 
+    public bool TryGetFirstVisibleSourceOffset(out long sourceOffset)
+    {
+        sourceOffset = 0;
+        if (_rows.Count == 0)
+        {
+            return false;
+        }
+
+        ProjectedViewportRow firstRow = _rows[0];
+        sourceOffset = Math.Clamp(
+            (long)Math.Round(GetSourcePositionForDisplayCharacter(firstRow.Record, firstRow.Start)),
+            firstRow.Record.Key.StartOffset,
+            firstRow.Record.Key.EndOffset);
+        return true;
+    }
+
     public void UseCurrentSourceRecords(int count)
     {
         ThrowIfDisposed();
@@ -392,35 +408,66 @@ internal class ProjectedViewport :
             return Array.Empty<ViewportSelectedRow>();
         }
 
-        HashSet<LogRecordKey> excluded = new();
-        for (int i = 0; i < excludedKeys.Count; i++)
-        {
-            ViewportRowSelectionKey key = excludedKeys[i];
-            excluded.Add(ToRecordKey(key));
-        }
-
         List<ViewportSelectedRow> selected = new();
-        if (selectAll)
+        foreach (LogViewportRecord record in EnumerateSelectedRecords(
+            selectAll,
+            ranges,
+            excludedKeys))
         {
-            AppendSelectedRange(null, null, excluded, emitted: null, target: selected);
-        }
-        else
-        {
-            HashSet<LogRecordKey> emitted = new();
-            for (int i = 0; i < ranges.Count; i++)
+            IReadOnlyList<string>? cells = null;
+            if (record.Cells is not null && record.Cells.Count > 1)
             {
-                AppendSelectedRange(
-                    ToRecordKey(ranges[i].Start),
-                    ToRecordKey(ranges[i].End),
-                    excluded,
-                    emitted,
-                    selected);
+                string[] copy = new string[record.Cells.Count - 1];
+                for (int i = 1; i < record.Cells.Count; i++)
+                {
+                    copy[i - 1] = record.Cells[i];
+                }
+
+                cells = copy;
             }
+
+            int selectionIndex = _wrapLongLines ? 0 : record.Key.ExplicitRowIndex;
+            selected.Add(new ViewportSelectedRow(
+                new ViewportRowSelectionKey(record.Key.StartOffset, record.Key.EndOffset, selectionIndex),
+                record.DisplayText,
+                cells));
         }
 
         if (!selectAll && ranges.Count > 1)
         {
             selected.Sort((left, right) => left.Key.CompareTo(right.Key));
+        }
+
+        return selected;
+    }
+
+    public IReadOnlyList<ViewportRowSelectionKey> ReadSelectedRowKeys(
+        bool selectAll,
+        IReadOnlyList<ViewportRowSelectionRange> ranges,
+        IReadOnlyList<ViewportRowSelectionKey> excludedKeys)
+    {
+        ThrowIfDisposed();
+        if (!selectAll && ranges.Count == 0)
+        {
+            return Array.Empty<ViewportRowSelectionKey>();
+        }
+
+        List<ViewportRowSelectionKey> selected = new();
+        foreach (LogViewportRecord record in EnumerateSelectedRecords(
+            selectAll,
+            ranges,
+            excludedKeys))
+        {
+            int selectionIndex = _wrapLongLines ? 0 : record.Key.ExplicitRowIndex;
+            selected.Add(new ViewportRowSelectionKey(
+                record.Key.StartOffset,
+                record.Key.EndOffset,
+                selectionIndex));
+        }
+
+        if (!selectAll && ranges.Count > 1)
+        {
+            selected.Sort();
         }
 
         return selected;
@@ -646,37 +693,42 @@ internal class ProjectedViewport :
         _topVisualIndex = target;
     }
 
-    private void AppendSelectedRange(
-        LogRecordKey? start,
-        LogRecordKey? end,
-        HashSet<LogRecordKey> excluded,
-        HashSet<LogRecordKey>? emitted,
-        List<ViewportSelectedRow> target)
+    private IEnumerable<LogViewportRecord> EnumerateSelectedRecords(
+        bool selectAll,
+        IReadOnlyList<ViewportRowSelectionRange> ranges,
+        IReadOnlyList<ViewportRowSelectionKey> excludedKeys)
     {
-        foreach (LogViewportRecord record in _source.EnumerateRecords(start, end))
+        HashSet<LogRecordKey> excluded = new();
+        for (int i = 0; i < excludedKeys.Count; i++)
         {
-            if (excluded.Contains(record.Key) || (emitted is not null && !emitted.Add(record.Key)))
-            {
-                continue;
-            }
+            excluded.Add(ToRecordKey(excludedKeys[i]));
+        }
 
-            IReadOnlyList<string>? cells = null;
-            if (record.Cells is not null && record.Cells.Count > 1)
+        if (selectAll)
+        {
+            foreach (LogViewportRecord record in _source.EnumerateRecords(null, null))
             {
-                string[] copy = new string[record.Cells.Count - 1];
-                for (int i = 1; i < record.Cells.Count; i++)
+                if (!excluded.Contains(record.Key))
                 {
-                    copy[i - 1] = record.Cells[i];
+                    yield return record;
                 }
-
-                cells = copy;
             }
 
-            int selectionIndex = _wrapLongLines ? 0 : record.Key.ExplicitRowIndex;
-            target.Add(new ViewportSelectedRow(
-                new ViewportRowSelectionKey(record.Key.StartOffset, record.Key.EndOffset, selectionIndex),
-                record.DisplayText,
-                cells));
+            yield break;
+        }
+
+        HashSet<LogRecordKey> emitted = new();
+        for (int i = 0; i < ranges.Count; i++)
+        {
+            foreach (LogViewportRecord record in _source.EnumerateRecords(
+                ToRecordKey(ranges[i].Start),
+                ToRecordKey(ranges[i].End)))
+            {
+                if (!excluded.Contains(record.Key) && emitted.Add(record.Key))
+                {
+                    yield return record;
+                }
+            }
         }
     }
 

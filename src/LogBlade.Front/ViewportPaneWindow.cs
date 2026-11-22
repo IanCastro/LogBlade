@@ -90,6 +90,7 @@ internal sealed class ViewportPaneWindow : IDisposable
     private readonly Action<ViewportPaneWindow>? _onStale;
     private readonly Action<ViewportPaneWindow, ViewportRowSelectionKey>? _onRowActivated;
     private readonly Action? _onPasteRequested;
+    private readonly Action<ViewportPaneWindow>? _onDeleteRowsRequested;
     private readonly Func<ViewportPaneWindow, int, bool>? _onHostVerticalResizeHit;
     private readonly Func<ViewportPaneWindow, int, bool>? _onHostVerticalResizeBegin;
 
@@ -194,6 +195,7 @@ internal sealed class ViewportPaneWindow : IDisposable
         Action<ViewportPaneWindow>? onStale = null,
         Action<ViewportPaneWindow, ViewportRowSelectionKey>? onRowActivated = null,
         Action? onPasteRequested = null,
+        Action<ViewportPaneWindow>? onDeleteRowsRequested = null,
         Func<ViewportPaneWindow, int, bool>? onHostVerticalResizeHit = null,
         Func<ViewportPaneWindow, int, bool>? onHostVerticalResizeBegin = null)
     {
@@ -207,6 +209,7 @@ internal sealed class ViewportPaneWindow : IDisposable
         _onStale = onStale;
         _onRowActivated = onRowActivated;
         _onPasteRequested = onPasteRequested;
+        _onDeleteRowsRequested = onDeleteRowsRequested;
         _onHostVerticalResizeHit = onHostVerticalResizeHit;
         _onHostVerticalResizeBegin = onHostVerticalResizeBegin;
     }
@@ -437,6 +440,49 @@ internal sealed class ViewportPaneWindow : IDisposable
         if (_hwnd != IntPtr.Zero)
         {
             NativeMethods.SetFocus(_hwnd);
+        }
+    }
+
+    public bool TryGetSelectedRowKeys(out IReadOnlyList<ViewportRowSelectionKey> selectedKeys)
+    {
+        selectedKeys = Array.Empty<ViewportRowSelectionKey>();
+        if (_reader is not ISelectableViewportReader selectableReader ||
+            (!_selectionSelectAllRows && _selectionRanges.Count == 0))
+        {
+            return false;
+        }
+
+        ViewportRowSelectionKey[] excluded = new ViewportRowSelectionKey[_selectionExcludedRows.Count];
+        _selectionExcludedRows.CopyTo(excluded);
+        try
+        {
+            selectedKeys = selectableReader.ReadSelectedRowKeys(
+                _selectionSelectAllRows,
+                _selectionRanges,
+                excluded);
+        }
+        catch (FilteredLineStaleException)
+        {
+            _onStale?.Invoke(this);
+            return false;
+        }
+
+        return selectedKeys.Count > 0;
+    }
+
+    public bool TryGetFirstVisibleSourceOffset(out long sourceOffset)
+    {
+        sourceOffset = 0;
+        return _reader is ProjectedViewport projected &&
+            projected.TryGetFirstVisibleSourceOffset(out sourceOffset);
+    }
+
+    public void SelectRowByOffset(long offset)
+    {
+        SelectLoadedRowByOffset(offset);
+        if (_hwnd != IntPtr.Zero)
+        {
+            NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
         }
     }
 
@@ -3568,9 +3614,15 @@ internal sealed class ViewportPaneWindow : IDisposable
             return;
         }
 
-        if (key == NativeMethods.VK_V && control)
+        if (key == NativeMethods.VK_V && control && !shift)
         {
             _onPasteRequested?.Invoke();
+            return;
+        }
+
+        if (key == NativeMethods.VK_DELETE && !control && !shift)
+        {
+            _onDeleteRowsRequested?.Invoke(this);
             return;
         }
 

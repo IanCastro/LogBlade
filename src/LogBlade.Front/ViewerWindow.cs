@@ -8,6 +8,19 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
+internal enum InitialViewportPosition
+{
+    Start,
+    End,
+    Offset
+}
+
+internal readonly record struct OpenNavigation(
+    InitialViewportPosition Position,
+    long Offset = 0,
+    bool SelectRow = false,
+    long? SelectionOffset = null);
+
 internal sealed class OpenWorkerResult
 {
     public long RequestId { get; set; }
@@ -16,6 +29,9 @@ internal sealed class OpenWorkerResult
     public DetectedEncodingInfo? DetectedEncoding { get; set; }
     public LogRecordSource? Reader { get; set; }
     public int PreloadedVisibleLines { get; set; }
+    public InitialViewportPosition InitialPosition { get; set; }
+    public bool SelectRowAfterLoad { get; set; }
+    public long SelectedOffset { get; set; }
 }
 
 internal sealed class SearchWorkerResult
@@ -877,7 +893,8 @@ internal sealed class ViewerWindow
             italicFont: _italicFont,
             boldItalicFont: _boldItalicFont,
             onUsefulPaint: OnMainPaneUsefulPaint,
-            onPasteRequested: OpenClipboardText);
+            onPasteRequested: OpenClipboardText,
+            onDeleteRowsRequested: DeleteSelectedMemoryRows);
         _mainPane.Create(_hwnd, hInstance);
         _mainPane.SetHighlightRules(_compiledHighlightRules);
         _mainPane.SetStatus("Loading file...");
@@ -1593,7 +1610,7 @@ internal sealed class ViewerWindow
             return true;
         }
 
-        if (key == NativeMethods.VK_V && IsControlKeyDown())
+        if (key == NativeMethods.VK_V && IsControlKeyDown() && !IsShiftKeyDown())
         {
             OpenClipboardText();
             return true;
@@ -1604,14 +1621,28 @@ internal sealed class ViewerWindow
 
     private bool TryHandleGlobalShortcut(NativeMethods.MSG message)
     {
-        if (message.message != NativeMethods.WM_KEYDOWN ||
-            message.wParam.ToInt32() != NativeMethods.VK_S ||
-            !IsControlKeyDown())
+        if (message.message != NativeMethods.WM_KEYDOWN || !IsControlKeyDown())
         {
             return false;
         }
 
-        if (IsShiftKeyDown())
+        int key = message.wParam.ToInt32();
+        bool shift = IsShiftKeyDown();
+        if (key == NativeMethods.VK_V &&
+            shift &&
+            !_contentSource.IsFile &&
+            IsViewerShortcutTarget(message.hwnd))
+        {
+            AppendClipboardTextToMemory(message.hwnd);
+            return true;
+        }
+
+        if (key != NativeMethods.VK_S)
+        {
+            return false;
+        }
+
+        if (shift)
         {
             ExportCurrentOutput(message.hwnd);
         }
@@ -1621,6 +1652,24 @@ internal sealed class ViewerWindow
         }
 
         return true;
+    }
+
+    private bool IsViewerShortcutTarget(IntPtr hwnd)
+    {
+        if (hwnd == _hwnd || (_hwnd != IntPtr.Zero && NativeMethods.IsChild(_hwnd, hwnd)))
+        {
+            return true;
+        }
+
+        foreach (SearchBranchState branch in _detachedSearchBranches)
+        {
+            if (branch.Window?.Contains(hwnd) == true)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private bool TryHandleTabNavigation(NativeMethods.MSG message)
@@ -2333,6 +2382,119 @@ internal sealed class ViewerWindow
         OpenClipboardTextInNewWindow(text);
     }
 
+    private void AppendClipboardTextToMemory(IntPtr shortcutHwnd)
+    {
+        if (_contentSource.IsFile)
+        {
+            return;
+        }
+
+        IntPtr owner = ResolveViewerShortcutOwner(shortcutHwnd);
+        if (!TryGetClipboardText(out string text) || text.Length == 0)
+        {
+            NativeMethods.MessageBoxW(
+                owner,
+                "Clipboard does not contain text.",
+                Program.AppTitle,
+                NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
+            return;
+        }
+
+        try
+        {
+            DetectedEncodingInfo detected = _detectedEncoding ??
+                LogEncodingDetector.DetectEncoding(_contentSource);
+            byte[] content = MemoryContentEditor.Append(_contentSource, detected, text);
+            string displayName = _contentSource.DisplayName;
+            LoadContentSource(
+                LogContentSource.FromMemory(displayName, content),
+                new OpenNavigation(InitialViewportPosition.End));
+            AppLog.Instance.Info(
+                "memory.append",
+                "completed",
+                new LogField("source", displayName),
+                new LogField("characterCount", text.Length.ToString()),
+                new LogField("byteCount", content.Length.ToString()));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+            ArgumentException or InvalidOperationException or OverflowException or EncoderFallbackException)
+        {
+            AppLog.Instance.Error(
+                "memory.append.failed",
+                "failed",
+                new LogField("source", _contentSource.DisplayName),
+                new LogField("type", ex.GetType().FullName ?? ex.GetType().Name),
+                new LogField("reason", ex.Message));
+            NativeMethods.MessageBoxW(
+                owner,
+                "Failed to append clipboard text: " + ex.Message,
+                Program.AppTitle,
+                NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
+        }
+    }
+
+    private void DeleteSelectedMemoryRows(ViewportPaneWindow pane)
+    {
+        if (_contentSource.IsFile || !pane.TryGetSelectedRowKeys(out IReadOnlyList<ViewportRowSelectionKey> selectedRows))
+        {
+            return;
+        }
+
+        IntPtr owner = ResolveDialogOwner(NativeMethods.GetParent(pane.Hwnd));
+        try
+        {
+            long? viewportOffset = null;
+            if (_mainPane is not null &&
+                _mainPane.TryGetFirstVisibleSourceOffset(out long firstVisibleOffset))
+            {
+                viewportOffset = firstVisibleOffset;
+            }
+
+            DetectedEncodingInfo detected = _detectedEncoding ??
+                LogEncodingDetector.DetectEncoding(_contentSource);
+            MemoryContentEditResult edit = MemoryContentEditor.DeleteRows(
+                _contentSource,
+                detected,
+                selectedRows,
+                viewportOffset);
+            string displayName = _contentSource.DisplayName;
+            LoadContentSource(
+                LogContentSource.FromMemory(displayName, edit.Content),
+                new OpenNavigation(
+                    InitialViewportPosition.Offset,
+                    edit.ViewportOffset,
+                    SelectRow: true,
+                    SelectionOffset: edit.AnchorOffset));
+            AppLog.Instance.Info(
+                "memory.delete_rows",
+                "completed",
+                new LogField("source", displayName),
+                new LogField("selectedRowCount", selectedRows.Count.ToString()),
+                new LogField("byteCount", edit.Content.Length.ToString()));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+            ArgumentException or InvalidOperationException or OverflowException)
+        {
+            AppLog.Instance.Error(
+                "memory.delete_rows.failed",
+                "failed",
+                new LogField("source", _contentSource.DisplayName),
+                new LogField("type", ex.GetType().FullName ?? ex.GetType().Name),
+                new LogField("reason", ex.Message));
+            NativeMethods.MessageBoxW(
+                owner,
+                "Failed to delete selected lines: " + ex.Message,
+                Program.AppTitle,
+                NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
+        }
+    }
+
+    private IntPtr ResolveViewerShortcutOwner(IntPtr shortcutHwnd)
+    {
+        SearchBranchState? branch = FindDetachedFilterBranchForControl(shortcutHwnd);
+        return ResolveDialogOwner(branch?.Window?.Hwnd ?? _hwnd);
+    }
+
     private bool ShouldLoadPastedTextInCurrentWindow()
         => !_contentSource.IsFile &&
             string.Equals(_contentSource.DisplayName, "Untitled", StringComparison.Ordinal) &&
@@ -2791,6 +2953,7 @@ internal sealed class ViewerWindow
             onStale: OnFilteredPaneStale,
             onRowActivated: OnFilteredRowActivated,
             onPasteRequested: OpenClipboardText,
+            onDeleteRowsRequested: DeleteSelectedMemoryRows,
             onHostVerticalResizeHit: OnResultsPaneResizeHit,
             onHostVerticalResizeBegin: OnResultsPaneResizeBegin);
         level.ResultsPane.Create(_hwnd, hInstance);
@@ -2801,7 +2964,9 @@ internal sealed class ViewerWindow
         return level;
     }
 
-    private void LoadContentSource(LogContentSource contentSource)
+    private void LoadContentSource(
+        LogContentSource contentSource,
+        OpenNavigation navigation = default)
     {
         _contentSource = contentSource;
         _contentFileSize = contentSource.IsFile
@@ -2812,10 +2977,10 @@ internal sealed class ViewerWindow
             NativeMethods.SetWindowTextW(_hwnd, ComposeWindowTitle());
         }
 
-        BeginBackgroundOpen();
+        BeginBackgroundOpen(navigation);
     }
 
-    private void BeginBackgroundOpen()
+    private void BeginBackgroundOpen(OpenNavigation navigation = default)
     {
         if (_closing || _hwnd == IntPtr.Zero || _mainPane is null)
         {
@@ -2882,9 +3047,24 @@ internal sealed class ViewerWindow
                 AppLog.Instance.Info("file.open.begin", "begin", new LogField("source", workerSource.DisplayName));
                 result.DetectedEncoding = LogEncodingDetector.DetectEncoding(workerSource);
                 result.Reader = new LogRecordSource(workerSource, result.DetectedEncoding.Value.Encoding, result.DetectedEncoding.Value.DataOffset, workerParserRule);
-                result.Reader.ReadFromPercentage(0d, visibleLines + 1);
+                switch (navigation.Position)
+                {
+                    case InitialViewportPosition.End:
+                        result.Reader.ReadFromPercentage(100d, visibleLines + 1);
+                        break;
+                    case InitialViewportPosition.Offset:
+                        result.Reader.ReadFromOffset(navigation.Offset, visibleLines + 1);
+                        break;
+                    default:
+                        result.Reader.ReadFromPercentage(0d, visibleLines + 1);
+                        break;
+                }
+
                 result.Success = true;
                 result.PreloadedVisibleLines = visibleLines;
+                result.InitialPosition = navigation.Position;
+                result.SelectRowAfterLoad = navigation.SelectRow;
+                result.SelectedOffset = navigation.SelectionOffset ?? navigation.Offset;
             }
             catch (Exception ex)
             {
@@ -2933,8 +3113,21 @@ internal sealed class ViewerWindow
             _detectedEncoding = result.DetectedEncoding;
             RememberObservedContentFileSize(result.Reader.ConfirmedFileSize);
             var projected = new ProjectedViewport(result.Reader, wrapLongLines: true);
-            projected.UseCurrentSourceRecords(result.PreloadedVisibleLines);
+            if (result.InitialPosition == InitialViewportPosition.End)
+            {
+                projected.ReadFromPercentage(100d, result.PreloadedVisibleLines);
+            }
+            else
+            {
+                projected.UseCurrentSourceRecords(result.PreloadedVisibleLines);
+            }
+
             _mainPane.SetReader(projected, result.PreloadedVisibleLines);
+            if (result.SelectRowAfterLoad)
+            {
+                _mainPane.SelectRowByOffset(result.SelectedOffset);
+            }
+
             StartFileWatcher();
             if (result.DetectedEncoding is DetectedEncodingInfo detected)
             {

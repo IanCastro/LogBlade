@@ -75,6 +75,10 @@ internal interface IRowOrdinalViewportReader : IViewportReader
 internal interface ISelectableViewportReader : IViewportReader
 {
     IReadOnlyList<ViewportRowSelectionKey> CurrentRowSelectionKeys { get; }
+    IReadOnlyList<ViewportRowSelectionKey> ReadSelectedRowKeys(
+        bool selectAll,
+        IReadOnlyList<ViewportRowSelectionRange> ranges,
+        IReadOnlyList<ViewportRowSelectionKey> excludedKeys);
     IReadOnlyList<ViewportSelectedRow> ReadSelectedRows(
         bool selectAll,
         IReadOnlyList<ViewportRowSelectionRange> ranges,

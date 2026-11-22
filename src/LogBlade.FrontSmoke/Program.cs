@@ -18,6 +18,7 @@ internal static class Program
         {
             Run("main projection", () => RunMainProjection(tempRoot));
             Run("memory projection", RunMemoryProjection);
+            Run("memory content editing", RunMemoryContentEditing);
             Run("pasted text serialization", RunPastedTextSerialization);
             Run("pasted text launch failure", RunPastedTextLaunchFailure);
             Run("pasted text transfer state", RunPastedTextTransferState);
@@ -140,6 +141,7 @@ internal static class Program
         AssertContentContains("LogBlade guide features", featureText, "Later parser stages receive only the lines kept");
         AssertContentContains("LogBlade guide features", featureText, "Highlight important records");
         AssertContentContains("LogBlade guide features", featureText, "Ctrl+Shift+C");
+        AssertContentContains("LogBlade guide features", featureText, "Delete removes selected source lines");
         AssertContentContains("LogBlade guide features", featureText, "Ctrl+Shift+S");
         AssertContentContains("LogBlade guide features", featureText, "nested branches");
         AssertContentContains("LogBlade guide features", featureText, "Swap with parent");
@@ -152,6 +154,7 @@ internal static class Program
         string guide = LogBladeGuideContent.FullText;
         AssertContentContains("LogBlade full guide", guide, "OPENING DATA");
         AssertContentContains("LogBlade full guide", guide, "Open... loads a log file");
+        AssertContentContains("LogBlade full guide", guide, "Ctrl+Shift+V appends clipboard lines");
         AssertContentContains("LogBlade full guide", guide, "Configure parsers...");
         AssertContentContains("LogBlade full guide", guide, "FILTERING IN STAGES");
         AssertContentContains("LogBlade full guide", guide, "first branch button returns or swaps");
@@ -2143,6 +2146,162 @@ internal static class Program
         AssertSequence("memory search projection", searchViewport.CurrentRows, secondLine);
     }
 
+    private static void RunMemoryContentEditing()
+    {
+        LogContentSource empty = LogContentSource.FromMemory("Untitled", Array.Empty<byte>());
+        DetectedEncodingInfo emptyDetected = LogEncodingDetector.DetectEncoding(empty);
+        byte[] initialized = MemoryContentEditor.Append(empty, emptyDetected, "início");
+        LogContentSource initializedSource = LogContentSource.FromMemory("Untitled", initialized);
+        DetectedEncodingInfo initializedDetected = LogEncodingDetector.DetectEncoding(initializedSource);
+        AssertEqual("empty append initializes UTF-8", initializedDetected.Kind, LogEncodingKind.Utf8);
+        AssertEqual("empty append preserves Unicode", DecodeContent(initialized, initializedDetected), "início");
+
+        LogContentSource noTerminator = LogContentSource.FromMemory("Pasted text", CreateUtf8BomContent("alpha"));
+        DetectedEncodingInfo utf8 = LogEncodingDetector.DetectEncoding(noTerminator);
+        byte[] separated = MemoryContentEditor.Append(noTerminator, utf8, "beta");
+        AssertEqual("append adds separator", DecodeContent(separated, utf8), "alpha\r\nbeta");
+        AssertByteSequence(
+            "append preserves BOM",
+            separated[..Encoding.UTF8.GetPreamble().Length],
+            Encoding.UTF8.GetPreamble());
+
+        LogContentSource trailingBreak = LogContentSource.FromMemory("Pasted text", CreateUtf8BomContent("alpha\n"));
+        byte[] afterTrailingBreak = MemoryContentEditor.Append(
+            trailingBreak,
+            LogEncodingDetector.DetectEncoding(trailingBreak),
+            "beta");
+        AssertEqual("append reuses trailing break", DecodeContent(afterTrailingBreak, utf8), "alpha\nbeta");
+
+        LogContentSource leadingBreak = LogContentSource.FromMemory("Pasted text", CreateUtf8BomContent("alpha"));
+        byte[] beforeLeadingBreak = MemoryContentEditor.Append(
+            leadingBreak,
+            LogEncodingDetector.DetectEncoding(leadingBreak),
+            "\nbeta");
+        AssertEqual("append reuses leading break", DecodeContent(beforeLeadingBreak, utf8), "alpha\nbeta");
+
+        const string mixedLines = "one\r\ntwo\nthree\rfour";
+        LogContentSource mixedSource = LogContentSource.FromMemory("Pasted text", CreateUtf8BomContent(mixedLines));
+        DetectedEncodingInfo mixedDetected = LogEncodingDetector.DetectEncoding(mixedSource);
+        ViewportRowSelectionKey two = new(8, 11, 0);
+        ViewportRowSelectionKey duplicateTwo = new(8, 11, 1);
+        ViewportRowSelectionKey three = new(12, 17, 0);
+        MemoryContentEditResult middleDeleted = MemoryContentEditor.DeleteRows(
+            mixedSource,
+            mixedDetected,
+            new[] { three, duplicateTwo, two },
+            viewportOffset: 3);
+        AssertEqual("delete merges records and terminators", DecodeContent(middleDeleted.Content, mixedDetected), "one\r\nfour");
+        AssertEqual("delete anchor", middleDeleted.AnchorOffset, 8L);
+        AssertEqual("delete preserves visible row", middleDeleted.ViewportOffset, 3L);
+
+        MemoryContentEditResult removedBeforeViewport = MemoryContentEditor.DeleteRows(
+            mixedSource,
+            mixedDetected,
+            new[] { new ViewportRowSelectionKey(3, 6, 0) },
+            viewportOffset: 18);
+        AssertEqual("delete remaps visible row after earlier removal", removedBeforeViewport.ViewportOffset, 13L);
+
+        MemoryContentEditResult removedViewport = MemoryContentEditor.DeleteRows(
+            mixedSource,
+            mixedDetected,
+            new[]
+            {
+                new ViewportRowSelectionKey(3, 6, 0),
+                three
+            },
+            viewportOffset: 12);
+        AssertEqual("delete falls back when visible row is removed", removedViewport.ViewportOffset, 3L);
+
+        MemoryContentEditResult edgesDeleted = MemoryContentEditor.DeleteRows(
+            mixedSource,
+            mixedDetected,
+            new[]
+            {
+                new ViewportRowSelectionKey(3, 6, 0),
+                new ViewportRowSelectionKey(18, 22, 0)
+            });
+        AssertEqual("delete noncontiguous first and last", DecodeContent(edgesDeleted.Content, mixedDetected), "two\nthree\r");
+
+        MemoryContentEditResult allDeleted = MemoryContentEditor.DeleteRows(
+            mixedSource,
+            mixedDetected,
+            new[]
+            {
+                new ViewportRowSelectionKey(3, 6, 0),
+                two,
+                three,
+                new ViewportRowSelectionKey(18, 22, 0)
+            });
+        AssertEqual("delete all keeps only BOM", allDeleted.Content.Length, Encoding.UTF8.GetPreamble().Length);
+        AssertEqual("delete all has no text", DecodeContent(allDeleted.Content, mixedDetected), string.Empty);
+
+        Encoding utf16 = Encoding.Unicode;
+        byte[] utf16Preamble = utf16.GetPreamble();
+        byte[] utf16Payload = utf16.GetBytes("first\r\nsecond");
+        byte[] utf16Content = new byte[utf16Preamble.Length + utf16Payload.Length];
+        Buffer.BlockCopy(utf16Preamble, 0, utf16Content, 0, utf16Preamble.Length);
+        Buffer.BlockCopy(utf16Payload, 0, utf16Content, utf16Preamble.Length, utf16Payload.Length);
+        LogContentSource utf16Source = LogContentSource.FromMemory("Pasted text", utf16Content);
+        DetectedEncodingInfo utf16Detected = LogEncodingDetector.DetectEncoding(utf16Source);
+        long firstEnd = utf16Detected.DataOffset + utf16.GetByteCount("first");
+        MemoryContentEditResult utf16Deleted = MemoryContentEditor.DeleteRows(
+            utf16Source,
+            utf16Detected,
+            new[] { new ViewportRowSelectionKey(utf16Detected.DataOffset, firstEnd, 0) });
+        AssertEqual("delete UTF-16 row", DecodeContent(utf16Deleted.Content, utf16Detected), "second");
+
+        LogContentSource parsedSource = LogContentSource.FromMemory(
+            "Pasted text",
+            CreateUtf8BomContent("alpha|beta\r\nkeep\r\n"));
+        DetectedEncodingInfo parsedDetected = LogEncodingDetector.DetectEncoding(parsedSource);
+        var multilineParser = new DisplayParserRule
+        {
+            Name = "multiline-output",
+            Stages = new List<DisplayParserStage>
+            {
+                new()
+                {
+                    Mode = DisplayParserMode.RegexReplace,
+                    Rule = "\\|",
+                    Template = "\\n"
+                }
+            }
+        };
+        using (var parsedViewport = new ProjectedViewport(
+            new LogRecordSource(parsedSource, parsedDetected.Encoding, parsedDetected.DataOffset, multilineParser),
+            wrapLongLines: true))
+        {
+            parsedViewport.ReadFromPercentage(0d, 3);
+            AssertSequence("parser output rows before delete", parsedViewport.CurrentRows, "alpha", "beta", "keep");
+            ViewportRowSelectionKey generatedRow = parsedViewport.CurrentRowSelectionKeys[1];
+            IReadOnlyList<ViewportRowSelectionKey> sourceRows = parsedViewport.ReadSelectedRowKeys(
+                selectAll: false,
+                new[] { new ViewportRowSelectionRange(generatedRow, generatedRow) },
+                Array.Empty<ViewportRowSelectionKey>());
+            MemoryContentEditResult parsedDeleted = MemoryContentEditor.DeleteRows(
+                parsedSource,
+                parsedDetected,
+                sourceRows);
+            AssertEqual("delete parser-generated row removes source record", DecodeContent(parsedDeleted.Content, parsedDetected), "keep\r\n");
+        }
+
+        LogContentSource jsonSource = LogContentSource.FromMemory(
+            "Pasted text",
+            CreateUtf8BomContent("{\r\n\"value\":\"joined\"\r\n}\r\nkeep\r\n"));
+        DetectedEncodingInfo jsonDetected = LogEncodingDetector.DetectEncoding(jsonSource);
+        using var jsonViewport = new ProjectedViewport(
+            new LogRecordSource(jsonSource, jsonDetected.Encoding, jsonDetected.DataOffset, JsonParser("${value}")),
+            wrapLongLines: true);
+        jsonViewport.ReadFromPercentage(0d, 2);
+        AssertSequence("combined JSON rows before delete", jsonViewport.CurrentRows, "joined", "keep");
+        ViewportRowSelectionKey combinedRecord = jsonViewport.CurrentRowSelectionKeys[0];
+        MemoryContentEditResult jsonDeleted = MemoryContentEditor.DeleteRows(
+            jsonSource,
+            jsonDetected,
+            new[] { combinedRecord });
+        AssertEqual("delete combined JSON removes physical group", DecodeContent(jsonDeleted.Content, jsonDetected), "keep\r\n");
+    }
+
     private static void RunPastedTextSerialization()
     {
         string[] samples =
@@ -2507,6 +2666,14 @@ internal static class Program
             Array.Empty<ViewportRowSelectionRange>(),
             new[] { wrappedSegment });
         AssertSelectedRows("selection exclusion removes logical record", excluded, "line-1", "line-2");
+
+        IReadOnlyList<ViewportRowSelectionKey> selectedKeys = viewport.ReadSelectedRowKeys(
+            selectAll: false,
+            new[] { new ViewportRowSelectionRange(wrappedSegment, last) },
+            Array.Empty<ViewportRowSelectionKey>());
+        AssertEqual("selection key count", selectedKeys.Count, 3);
+        AssertEqual("selection key preserves first record", selectedKeys[0].StartOffset, wrappedSegment.StartOffset);
+        AssertEqual("selection key preserves last record", selectedKeys[^1].StartOffset, last.StartOffset);
 
         string capturePath = WriteLog(tempRoot, "selection-captures.log", "aaabccc xx aabcc\r\nplain\r\n");
         using FilteredLogRecordSource captureSource = LogSearchBuilder.BuildFilteredReader(
@@ -3674,6 +3841,12 @@ internal static class Program
         payload.CopyTo(content, preamble.Length);
         return content;
     }
+
+    private static string DecodeContent(byte[] content, DetectedEncodingInfo detectedEncoding) =>
+        detectedEncoding.Encoding.GetString(
+            content,
+            checked((int)detectedEncoding.DataOffset),
+            checked(content.Length - (int)detectedEncoding.DataOffset));
 
     private static void AssertByteSequence(string name, byte[] actual, byte[] expected)
     {
