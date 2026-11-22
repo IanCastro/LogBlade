@@ -27,6 +27,10 @@ Navegacao entre registros consulta o source do backend. Navegacao entre segmento
 
 ## Pipeline do parser
 
+Cada parser pode definir uma `File name Regex` opcional. Ao abrir um arquivo, o front compara o nome completo retornado por `Path.GetFileName`, incluindo a extensao, sem diferenciar maiusculas de minusculas. A correspondencia cobre o nome inteiro automaticamente; o usuario nao precisa adicionar `^` e `$`.
+
+Os parsers sao avaliados na ordem exibida em `Configure Parser Rules`, e o primeiro match e selecionado. Sem match, a selecao atual e preservada. A selecao automatica ocorre somente na abertura de arquivos e nao e aplicada a fontes mantidas em memoria. Uma Regex invalida introduzida diretamente no JSON e ignorada para selecao automatica e registrada no log, sem impedir o uso manual do parser.
+
 1. O arquivo e lido como linhas fisicas.
 2. A cadeia de parser e executada antes de qualquer quebra visual.
 3. O parser pode combinar linhas fisicas em um registro logico e pode produzir texto com varias linhas explicitas.

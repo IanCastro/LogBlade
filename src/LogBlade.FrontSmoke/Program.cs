@@ -48,6 +48,7 @@ internal static class Program
             Run("parser rule sample bounds", RunParserRuleSampleBounds);
             Run("parser stage sample preservation", RunParserStageSamplePreservation);
             Run("parser processing equivalence", RunParserProcessingEquivalence);
+            Run("automatic parser selection", RunAutomaticParserSelection);
             Run("search input visibility", RunSearchInputVisibility);
             Run("manual search reordering", RunManualSearchReordering);
             Run("detached filter branches", RunDetachedFilterBranches);
@@ -119,6 +120,8 @@ internal static class Program
         AssertContentContains("Regex reference", reference, "Lookarounds and backreferences in patterns are not supported by NonBacktracking.");
         AssertContentContains("Regex reference", reference, "Filter captures");
         AssertContentContains("Regex reference", reference, "Displayed as result columns");
+        AssertContentContains("Regex reference", reference, "File name Regex");
+        AssertContentContains("Regex reference", reference, "Complete file name, including extension");
     }
 
     private static void RunLogBladeGuideContent()
@@ -136,6 +139,7 @@ internal static class Program
             LogBladeGuideContent.Features.Select(feature =>
                 feature.Title + "\n" + feature.Summary + "\n" + feature.Details));
         AssertContentContains("LogBlade guide features", featureText, "Build reusable parsers");
+        AssertContentContains("LogBlade guide features", featureText, "File name Regex");
         AssertContentContains("LogBlade guide features", featureText, "Filters saved in a parser");
         AssertContentContains("LogBlade guide features", featureText, "Filters added while viewing a log");
         AssertContentContains("LogBlade guide features", featureText, "Later parser stages receive only the lines kept");
@@ -156,6 +160,7 @@ internal static class Program
         AssertContentContains("LogBlade full guide", guide, "Open... loads a log file");
         AssertContentContains("LogBlade full guide", guide, "Ctrl+Shift+V appends clipboard lines");
         AssertContentContains("LogBlade full guide", guide, "Configure parsers...");
+        AssertContentContains("LogBlade full guide", guide, "first matching parser");
         AssertContentContains("LogBlade full guide", guide, "FILTERING IN STAGES");
         AssertContentContains("LogBlade full guide", guide, "first branch button returns or swaps");
         AssertContentContains("LogBlade full guide", guide, "later Filter buttons can create nested branches");
@@ -579,6 +584,7 @@ internal static class Program
         DisplayParserRule original = new()
         {
             Name = "Original",
+            FileNameRegex = @"original-.*\.log",
             Sample = "sample-a",
             Stages = new List<DisplayParserStage>
             {
@@ -618,6 +624,7 @@ internal static class Program
 
         DisplayParserRule equivalent = original.Clone();
         equivalent.Name = "Renamed";
+        equivalent.FileNameRegex = @"renamed-.*\.log";
         equivalent.Sample = "sample-b";
         equivalent.Stages[0].UseRegex = false;
         equivalent.Stages[0].IgnoreCase = false;
@@ -661,6 +668,94 @@ internal static class Program
             "parser processing accepts matching null",
             DisplayParserRuleProcessingComparer.AreEquivalent(null, null),
             true);
+    }
+
+    private static void RunAutomaticParserSelection()
+    {
+        var rules = new List<DisplayParserRule>
+        {
+            new() { Name = "Disabled", FileNameRegex = null },
+            new() { Name = "Orders", FileNameRegex = @"orders-.*\.log" },
+            new() { Name = "Specific", FileNameRegex = @"orders-2026\.log" }
+        };
+
+        AssertEqual(
+            "automatic parser first matching rule wins",
+            ViewerWindow.ResolveParserRuleIndexForFile(
+                rules,
+                @"C:\logs\orders-2026.log",
+                currentRuleIndex: -1),
+            1);
+        (rules[1], rules[2]) = (rules[2], rules[1]);
+        int reorderedMatch = ViewerWindow.ResolveParserRuleIndexForFile(
+            rules,
+            @"C:\logs\orders-2026.log",
+            currentRuleIndex: -1);
+        AssertEqual("automatic parser reordered first match index", reorderedMatch, 1);
+        AssertEqual("automatic parser reordered first match rule", rules[reorderedMatch].Name, "Specific");
+        (rules[1], rules[2]) = (rules[2], rules[1]);
+        AssertEqual(
+            "automatic parser matches only file name",
+            ViewerWindow.ResolveParserRuleIndexForFile(
+                rules,
+                @"C:\orders-folder\ORDERS-2027.LOG",
+                currentRuleIndex: -1),
+            1);
+        AssertEqual(
+            "automatic parser no match preserves current selection",
+            ViewerWindow.ResolveParserRuleIndexForFile(
+                rules,
+                @"C:\logs\unmatched.log",
+                currentRuleIndex: 2),
+            2);
+        AssertEqual(
+            "automatic parser no match without selection stays empty",
+            ViewerWindow.ResolveParserRuleIndexForFile(
+                rules,
+                @"C:\logs\unmatched.log",
+                currentRuleIndex: -1),
+            -1);
+
+        rules.Insert(0, new DisplayParserRule { Name = "Invalid", FileNameRegex = "[" });
+        int invalidPatternCount = 0;
+        AssertEqual(
+            "automatic parser skips invalid pattern",
+            ViewerWindow.ResolveParserRuleIndexForFile(
+                rules,
+                @"C:\logs\orders-2026.log",
+                currentRuleIndex: -1,
+                (_, _) => invalidPatternCount++),
+            2);
+        AssertEqual("automatic parser reports invalid pattern", invalidPatternCount, 1);
+
+        DisplayParserRule validRule = new()
+        {
+            Name = "Valid",
+            FileNameRegex = @"valid-.*\.log",
+            Stages = new List<DisplayParserStage>
+            {
+                new() { Mode = DisplayParserMode.Regex, Rule = "(.*)", Template = "$0" }
+            }
+        };
+        DisplayParserRuleConfigurationValidator.Validate(validRule);
+        AssertEqual(
+            "automatic parser clone preserves file name regex",
+            validRule.Clone().FileNameRegex,
+            validRule.FileNameRegex);
+        DisplayParserRule ruleWithoutAssociation = validRule.Clone();
+        ruleWithoutAssociation.FileNameRegex = null;
+        string ruleWithoutAssociationJson = JsonSerializer.Serialize(
+            ruleWithoutAssociation,
+            LogBladeJsonSerializerContext.Default.DisplayParserRule);
+        AssertEqual(
+            "automatic parser omits empty association from json",
+            ruleWithoutAssociationJson.Contains("FileNameRegex", StringComparison.Ordinal),
+            false);
+        DisplayParserRule invalidRule = validRule.Clone();
+        invalidRule.FileNameRegex = "[";
+        AssertThrows<ArgumentException>(
+            "automatic parser configuration rejects invalid pattern",
+            () => DisplayParserRuleConfigurationValidator.Validate(invalidRule));
     }
 
     private static void AssertParserProcessingDifferent(
@@ -3904,6 +3999,7 @@ internal static class Program
             new()
             {
                 Name = "Current",
+                FileNameRegex = @"current-.*\.log",
                 Stages = new List<DisplayParserStage>
                 {
                     new()
@@ -3927,6 +4023,7 @@ internal static class Program
             true);
         AssertEqual("valid parser rule count", loadedParserRules.Count, 1);
         AssertEqual("valid parser rule name", loadedParserRules[0].Name, "Current");
+        AssertEqual("valid parser rule file name regex", loadedParserRules[0].FileNameRegex, @"current-.*\.log");
         AssertEqual("valid parser rules have no error", parserError is null, true);
 
         File.WriteAllText(parserPath, "{broken", new UTF8Encoding(false));
@@ -4121,6 +4218,21 @@ internal static class Program
         {
             throw new InvalidOperationException($"{name}: expected '{expected}', got '{actual}'.");
         }
+    }
+
+    private static void AssertThrows<TException>(string name, Action action)
+        where TException : Exception
+    {
+        try
+        {
+            action();
+        }
+        catch (TException)
+        {
+            return;
+        }
+
+        throw new InvalidOperationException($"{name}: expected exception {typeof(TException).Name}.");
     }
 
     private static void AssertNear(string name, double actual, double expected, double tolerance)

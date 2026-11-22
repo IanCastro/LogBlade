@@ -21,6 +21,7 @@ internal sealed class ParserStageEditorWindow
     private const int IdFilterRegex = 110;
     private const int IdFilterIgnoreCase = 111;
     private const int IdFilterInvertMatch = 112;
+    private const int IdFileNameRegexEdit = 113;
 
     private readonly DisplayParserStage? _initialStage;
     private readonly IReadOnlyList<DisplayParserRule>? _existingRules;
@@ -28,6 +29,7 @@ internal sealed class ParserStageEditorWindow
     private readonly List<DisplayParserStage> _previousStages;
     private string _ruleSample;
     private readonly string? _initialRuleName;
+    private readonly string? _initialFileNameRegex;
     private readonly Dictionary<DisplayParserMode, ParserStageDraft> _drafts = new();
     private readonly Action<DisplayParserStage?>? _onPreviewChanged;
     private readonly Action<DisplayParserRule?>? _onRulePreviewChanged;
@@ -39,6 +41,8 @@ internal sealed class ParserStageEditorWindow
     private GCHandle _selfHandle;
     private IntPtr _nameLabel;
     private IntPtr _nameEdit;
+    private IntPtr _fileNameRegexLabel;
+    private IntPtr _fileNameRegexEdit;
     private IntPtr _typeLabel;
     private IntPtr _regexRadio;
     private IntPtr _jsonRadio;
@@ -130,6 +134,7 @@ internal sealed class ParserStageEditorWindow
             onRulePreviewChanged,
             saveRule)
     {
+        _initialFileNameRegex = initialRule.FileNameRegex;
     }
 
     private ParserStageEditorWindow(
@@ -363,6 +368,9 @@ internal sealed class ParserStageEditorWindow
             _nameLabel = CreateLabel("Nome");
             _nameEdit = CreateEdit(IdNameEdit, multiline: false, readOnly: false);
             NativeMethods.SetWindowTextW(_nameEdit, _initialRuleName ?? string.Empty);
+            _fileNameRegexLabel = CreateLabel("File name Regex");
+            _fileNameRegexEdit = CreateEdit(IdFileNameRegexEdit, multiline: false, readOnly: false);
+            NativeMethods.SetWindowTextW(_fileNameRegexEdit, _initialFileNameRegex ?? string.Empty);
         }
 
         _typeLabel = CreateLabel("Tipo");
@@ -583,7 +591,7 @@ internal sealed class ParserStageEditorWindow
         int width = Math.Max(_createRuleMode ? 620 : 520, client.right - client.left);
         int height = Math.Max(560, client.bottom - client.top);
         const int margin = 16;
-        const int labelWidth = 78;
+        int labelWidth = _createRuleMode ? 108 : 78;
         const int rowHeight = 26;
         const int gap = 10;
         int inputLeft = margin + labelWidth + 12;
@@ -598,6 +606,10 @@ internal sealed class ParserStageEditorWindow
         {
             Move(_nameLabel, margin, y + 4, labelWidth, rowHeight);
             Move(_nameEdit, inputLeft, y, inputWidth, rowHeight);
+            y += rowHeight + gap;
+
+            Move(_fileNameRegexLabel, margin, y + 4, labelWidth, rowHeight);
+            Move(_fileNameRegexEdit, inputLeft, y, inputWidth, rowHeight);
             y += rowHeight + gap;
         }
 
@@ -881,13 +893,14 @@ internal sealed class ParserStageEditorWindow
         rule = new DisplayParserRule
         {
             Name = name,
+            FileNameRegex = GetOptionalFileNameRegex(),
             Stages = stages,
             Sample = GetRuleSample()
         };
 
         try
         {
-            DisplayParserEvaluator.ValidateRule(rule);
+            DisplayParserRuleConfigurationValidator.Validate(rule);
         }
         catch (ArgumentException ex)
         {
@@ -940,9 +953,16 @@ internal sealed class ParserStageEditorWindow
         _onRulePreviewChanged?.Invoke(new DisplayParserRule
         {
             Name = GetWindowText(_nameEdit),
+            FileNameRegex = GetOptionalFileNameRegex(),
             Stages = stages,
             Sample = GetRuleSample()
         });
+    }
+
+    private string? GetOptionalFileNameRegex()
+    {
+        string value = GetWindowText(_fileNameRegexEdit);
+        return value.Length == 0 ? null : value;
     }
 
     private static string EvaluateLines(string text, DisplayParserRule rule)

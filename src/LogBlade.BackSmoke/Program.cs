@@ -14,6 +14,7 @@ internal static class Program
         {
             Directory.CreateDirectory(tempRoot);
 
+            RunDisplayParserFileNameMatcher();
             RunDisplayParserJsonTemplate();
             RunDisplayParserJsonPreservesTemplateWhitespace();
             RunDisplayParserJsonAllowsWhitespaceOnlyTemplate();
@@ -205,6 +206,38 @@ internal static class Program
         {
             TryDeleteDirectory(tempRoot);
         }
+    }
+
+    private static void RunDisplayParserFileNameMatcher()
+    {
+        const string pattern = @"orders-.*\.log";
+        DisplayParserFileNameMatcher.ValidatePattern(pattern);
+        DisplayParserFileNameMatcher.ValidatePattern(null);
+        DisplayParserFileNameMatcher.ValidatePattern(string.Empty);
+
+        AssertEqual(
+            "parser file name regex matches full name",
+            DisplayParserFileNameMatcher.IsMatch(pattern, "orders-2026.log"),
+            true);
+        AssertEqual(
+            "parser file name regex ignores case",
+            DisplayParserFileNameMatcher.IsMatch(pattern, "ORDERS-2026.LOG"),
+            true);
+        AssertEqual(
+            "parser file name regex rejects partial prefix",
+            DisplayParserFileNameMatcher.IsMatch(pattern, "archive-orders-2026.log"),
+            false);
+        AssertEqual(
+            "parser file name regex rejects different extension",
+            DisplayParserFileNameMatcher.IsMatch(pattern, "orders-2026.txt"),
+            false);
+        AssertEqual(
+            "parser file name regex empty pattern is disabled",
+            DisplayParserFileNameMatcher.IsMatch(string.Empty, "orders-2026.log"),
+            false);
+        AssertThrows<ArgumentException>(
+            "parser file name regex validates invalid pattern",
+            () => DisplayParserFileNameMatcher.ValidatePattern("["));
     }
 
     private static void RunDisplayParserJsonTemplate()

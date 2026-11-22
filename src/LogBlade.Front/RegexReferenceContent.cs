@@ -3,8 +3,8 @@ internal static class RegexReferenceContent
     internal const string Text = """
 .NET REGEX PATTERNS
 
-This syntax belongs to .NET Regex. LogBlade uses it in Filters, parser Regex
-patterns and Regex Replace patterns.
+This syntax belongs to .NET Regex. LogBlade uses it in Filters, parser Regex,
+Regex Replace and File name Regex patterns.
 
 Characters and classes
   .                 Any character except a newline
@@ -42,6 +42,7 @@ Examples
   ^ERROR\s+(?<message>.*)$
   user=(?<user>[^\s,]+)
   (?<timestamp>\d{4}-\d{2}-\d{2}T\S+)
+  orders-.*\.log
 
 LOGBLADE REGEX EXECUTION
 
@@ -50,6 +51,8 @@ These are LogBlade rules, not Regex syntax.
   Ignore case               Controlled by the Filter option
   Filter input              One line at a time
   Filter captures           Displayed as result columns
+  File name Regex           Complete file name, including extension
+  File name letter case     Ignored
 
 Lookarounds and backreferences in patterns are not supported by NonBacktracking.
 

@@ -9,6 +9,7 @@ internal sealed class RuleEditorWindow
     private const int IdStagesList = 102;
     private const int IdSampleEdit = 103;
     private const int IdPreviewEdit = 104;
+    private const int IdFileNameRegexEdit = 105;
     private const int IdAddStageButton = 201;
     private const int IdEditStageButton = 202;
     private const int IdRemoveStageButton = 203;
@@ -29,6 +30,8 @@ internal sealed class RuleEditorWindow
     private GCHandle _selfHandle;
     private IntPtr _nameLabel;
     private IntPtr _nameEdit;
+    private IntPtr _fileNameRegexLabel;
+    private IntPtr _fileNameRegexEdit;
     private IntPtr _stagesLabel;
     private IntPtr _stagesList;
     private IntPtr _addStageButton;
@@ -271,6 +274,8 @@ internal sealed class RuleEditorWindow
 
         _nameLabel = CreateLabel("Nome");
         _nameEdit = CreateEdit(IdNameEdit, multiline: false, readOnly: false);
+        _fileNameRegexLabel = CreateLabel("File name Regex");
+        _fileNameRegexEdit = CreateEdit(IdFileNameRegexEdit, multiline: false, readOnly: false);
         _stagesLabel = CreateLabel("Stages");
         _stagesList = CreateListBox(IdStagesList);
         _addStageButton = CreateButton("Add", IdAddStageButton);
@@ -292,6 +297,7 @@ internal sealed class RuleEditorWindow
         else
         {
             NativeMethods.SetWindowTextW(_nameEdit, _initialRule.Name);
+            NativeMethods.SetWindowTextW(_fileNameRegexEdit, _initialRule.FileNameRegex ?? string.Empty);
             NativeMethods.SetWindowTextW(_sampleEdit, _initialRule.Sample);
         }
 
@@ -517,13 +523,14 @@ internal sealed class RuleEditorWindow
         DisplayParserRule rule = new()
         {
             Name = name,
+            FileNameRegex = GetOptionalFileNameRegex(),
             Stages = CloneStages(),
             Sample = sample
         };
 
         try
         {
-            DisplayParserEvaluator.ValidateRule(rule);
+            DisplayParserRuleConfigurationValidator.Validate(rule);
         }
         catch (ArgumentException ex)
         {
@@ -556,9 +563,9 @@ internal sealed class RuleEditorWindow
         }
 
         int width = Math.Max(560, client.right - client.left);
-        int height = Math.Max(460, client.bottom - client.top);
+        int height = Math.Max(500, client.bottom - client.top);
         const int margin = 16;
-        const int labelWidth = 78;
+        const int labelWidth = 108;
         const int rowHeight = 26;
         const int gap = 10;
         const int stageButtonWidth = 88;
@@ -568,6 +575,10 @@ internal sealed class RuleEditorWindow
 
         Move(_nameLabel, margin, y + 4, labelWidth, rowHeight);
         Move(_nameEdit, inputLeft, y, inputWidth, rowHeight);
+
+        y += rowHeight + gap;
+        Move(_fileNameRegexLabel, margin, y + 4, labelWidth, rowHeight);
+        Move(_fileNameRegexEdit, inputLeft, y, inputWidth, rowHeight);
 
         y += rowHeight + gap;
         int buttonsHeight = 34;
@@ -637,6 +648,7 @@ internal sealed class RuleEditorWindow
         DisplayParserRule previewRule = new()
         {
             Name = GetWindowText(_nameEdit),
+            FileNameRegex = GetOptionalFileNameRegex(),
             Stages = CloneStages(),
             Sample = GetWindowText(_sampleEdit)
         };
@@ -692,9 +704,16 @@ internal sealed class RuleEditorWindow
         return new DisplayParserRule
         {
             Name = GetWindowText(_nameEdit),
+            FileNameRegex = GetOptionalFileNameRegex(),
             Stages = stages,
             Sample = GetWindowText(_sampleEdit)
         };
+    }
+
+    private string? GetOptionalFileNameRegex()
+    {
+        string value = GetWindowText(_fileNameRegexEdit);
+        return value.Length == 0 ? null : value;
     }
 
     private static string EvaluateSample(DisplayParserRule rule)

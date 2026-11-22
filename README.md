@@ -25,7 +25,7 @@ LogBlade opens large text logs without building a global line index before showi
 
 - Progressive, viewport-first loading for large files.
 - Multi-stage text or regular-expression filtering with keyboard navigation and manual reordering.
-- Configurable display parsers for structured log records.
+- Configurable display parsers with automatic selection by file name Regex.
 - Custom highlighting rules with foreground, background, bold, and italic styles.
 - Live updates when an open file grows.
 - Open files from the UI, command line, or Explorer drag-and-drop, or paste text from the clipboard.
@@ -85,7 +85,7 @@ O LogBlade abre logs de texto grandes sem precisar criar um índice global de li
 
 - Carregamento progressivo que prioriza a área visível em arquivos grandes.
 - Filtros de texto ou expressão regular em múltiplas etapas, com navegação por teclado e reordenação manual.
-- Parsers configuráveis para exibir registros estruturados.
+- Parsers configuráveis com seleção automática por Regex do nome do arquivo.
 - Regras de destaque com cores, negrito e itálico.
 - Atualização ao vivo quando o arquivo aberto cresce.
 - Abertura pela interface, linha de comando ou arrastar e soltar do Explorer, além de texto da área de transferência.

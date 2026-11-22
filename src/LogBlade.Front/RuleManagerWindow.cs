@@ -1117,7 +1117,7 @@ internal sealed class RuleManagerWindow
 
             try
             {
-                DisplayParserEvaluator.ValidateRule(rule);
+                DisplayParserRuleConfigurationValidator.Validate(rule);
             }
             catch (ArgumentException ex)
             {
@@ -1194,7 +1194,7 @@ internal sealed class RuleManagerWindow
 
         try
         {
-            DisplayParserEvaluator.ValidateRule(rule);
+            DisplayParserRuleConfigurationValidator.Validate(rule);
         }
         catch (ArgumentException ex)
         {

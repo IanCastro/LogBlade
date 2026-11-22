@@ -889,6 +889,11 @@ internal sealed class ViewerWindow
         _regexReferenceTooltipText = AddButtonTooltip(_regexReferenceButton, "Regex reference");
         _guideTooltipText = AddButtonTooltip(_guideButton, "LogBlade guide");
         ReloadParserRules(selectRuleName: null);
+        if (_contentSource.FilePath is string initialFilePath)
+        {
+            SelectParserForFile(initialFilePath, reloadRules: false);
+        }
+
         ReloadHighlightRules();
 
         _mainPane = new ViewportPaneWindow(
@@ -906,6 +911,7 @@ internal sealed class ViewerWindow
         _mainPane.SetStatus("Loading file...");
 
         CreateSearchLevel(hInstance);
+        ApplyParserFilterSearchLevels(GetValidEffectiveParserRule());
 
         UpdateLayout();
         NativeMethods.DragAcceptFiles(_hwnd, true);
@@ -1438,6 +1444,70 @@ internal sealed class ViewerWindow
         }
 
         return -1;
+    }
+
+    internal static int ResolveParserRuleIndexForFile(
+        IReadOnlyList<DisplayParserRule> rules,
+        string path,
+        int currentRuleIndex,
+        Action<DisplayParserRule, ArgumentException>? onInvalidPattern = null)
+    {
+        string fileName = Path.GetFileName(path);
+        if (fileName.Length > 0)
+        {
+            for (int i = 0; i < rules.Count; i++)
+            {
+                DisplayParserRule rule = rules[i];
+                try
+                {
+                    if (DisplayParserFileNameMatcher.IsMatch(rule.FileNameRegex, fileName))
+                    {
+                        return i;
+                    }
+                }
+                catch (ArgumentException ex)
+                {
+                    onInvalidPattern?.Invoke(rule, ex);
+                }
+            }
+        }
+
+        return currentRuleIndex >= 0 && currentRuleIndex < rules.Count
+            ? currentRuleIndex
+            : -1;
+    }
+
+    private void SelectParserForFile(string path, bool reloadRules)
+    {
+        if (reloadRules)
+        {
+            string? selectedRuleName = GetSelectedParserRule()?.Name;
+            _ = ReloadParserRules(selectedRuleName);
+        }
+
+        int nextRuleIndex = ResolveParserRuleIndexForFile(
+            _parserRules,
+            path,
+            _selectedParserRuleIndex,
+            (rule, error) => AppLog.Instance.Error(
+                "parser.auto_select.invalid_pattern",
+                "ignored",
+                new LogField("parser", rule.Name),
+                new LogField("pattern", rule.FileNameRegex),
+                new LogField("file", Path.GetFileName(path)),
+                new LogField("reason", error.Message)));
+        if (nextRuleIndex != _selectedParserRuleIndex)
+        {
+            _selectedParserRuleIndex = nextRuleIndex;
+            _resetParserFilterInputVisibilityOnNextApply = true;
+            SetParserComboSelection(_selectedParserRuleIndex);
+        }
+
+        if (_searchLevels.Count > 0)
+        {
+            ApplyParserFilterSearchLevels(GetValidEffectiveParserRule());
+            UpdateLayout();
+        }
     }
 
     private DisplayParserRule? GetSelectedParserRule()
@@ -2981,6 +3051,11 @@ internal sealed class ViewerWindow
         if (_hwnd != IntPtr.Zero)
         {
             NativeMethods.SetWindowTextW(_hwnd, ComposeWindowTitle());
+        }
+
+        if (contentSource.FilePath is string path)
+        {
+            SelectParserForFile(path, reloadRules: true);
         }
 
         BeginBackgroundOpen(navigation);

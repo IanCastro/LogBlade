@@ -16,12 +16,15 @@ public enum DisplayParserMode
 public sealed class DisplayParserRule
 {
     public string Name { get; set; } = string.Empty;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? FileNameRegex { get; set; }
     public List<DisplayParserStage> Stages { get; set; } = new();
     public string Sample { get; set; } = string.Empty;
 
     public DisplayParserRule Clone() => new()
     {
         Name = Name,
+        FileNameRegex = FileNameRegex,
         Stages = Stages is null ? new List<DisplayParserStage>() : Stages.ConvertAll(stage => stage.Clone()),
         Sample = Sample
     };

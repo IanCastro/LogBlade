@@ -16,6 +16,10 @@ PARSERS
 Choose a saved parser from the top bar. Use Configure parsers... to create, edit,
 reorder, import or export parser rules.
 
+Set File name Regex to select a parser automatically when a matching file opens.
+The Regex matches the complete file name, including its extension, without regard
+to letter case. When several parsers match, the first one in the list is selected.
+
 A parser runs its stages in order:
   Regex           Extracts and formats the first Regex match.
   Regex Replace   Replaces every Regex match using an output template.
@@ -131,6 +135,10 @@ PARSERS
 
 Choose a saved parser from the top bar. Use Configure parsers... to create,
 edit, reorder, import or export parser rules.
+
+File name Regex can select a parser automatically when a matching file opens. It
+matches the complete file name, including the extension, without regard to letter
+case. The first matching parser in the configured order is selected.
 
 A parser runs its stages in order:
   Regex           Extracts and formats the first Regex match.
