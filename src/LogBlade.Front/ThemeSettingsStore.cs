@@ -155,7 +155,7 @@ internal static class ThemeSettingsStore
             }
             catch (IOException) when (File.Exists(path))
             {
-                return LoadExisting(path, out error);
+                return LoadExisting(themeName, path, out error);
             }
             catch (Exception ex) when (IsRecoverableFileError(ex))
             {
@@ -164,7 +164,7 @@ internal static class ThemeSettingsStore
             }
         }
 
-        return LoadExisting(path, out error);
+        return LoadExisting(themeName, path, out error);
     }
 
     internal static ThemeSettings CreateDefaultSettings() => new()
@@ -338,39 +338,164 @@ internal static class ThemeSettingsStore
         return true;
     }
 
-    private static ThemePalette LoadExisting(string path, out string? error)
+    private static ThemePalette LoadExisting(string themeName, string path, out string? error)
     {
-        error = null;
+        string loadError;
         try
         {
             string json = File.ReadAllText(path, Encoding.UTF8);
             ThemeSettings? settings = JsonSerializer.Deserialize(
                 json,
                 LogBladeJsonSerializerContext.Default.ThemeSettings);
-            if (settings is null || !TryCreatePalette(settings, out ThemePalette palette, out error))
+            string? validationError = null;
+            if (settings is not null &&
+                TryCreatePalette(settings, out ThemePalette palette, out validationError))
             {
-                error ??= "Theme settings must contain a complete palette.";
-                return DefaultPalette;
+                error = null;
+                return palette;
             }
 
-            return palette;
+            loadError = validationError ?? "Theme settings must contain a complete palette.";
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
         {
-            error = "Could not read theme settings: " + ex.Message;
-            return DefaultPalette;
+            loadError = "Could not read theme settings: " + ex.Message;
         }
+
+        error = RecoverInvalidBuiltInTheme(themeName, path, loadError);
+        return DefaultPalette;
     }
 
     private static void Create(string path, ThemeSettings settings)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path) ?? ".");
+        byte[] bytes = Serialize(settings);
+        using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+        stream.Write(bytes);
+    }
+
+    private static string RecoverInvalidBuiltInTheme(string themeName, string path, string loadError)
+    {
+        ThemeSettings? builtInSettings = CreateBuiltInSettings(themeName);
+        if (builtInSettings is null)
+        {
+            return loadError;
+        }
+
+        string backupPath;
+        try
+        {
+            backupPath = CreateBackup(path);
+        }
+        catch (Exception ex) when (IsRecoverableFileError(ex))
+        {
+            return loadError + Environment.NewLine +
+                "Could not back up the invalid theme file: " + ex.Message +
+                Environment.NewLine + "The original theme file was not changed.";
+        }
+
+        try
+        {
+            Replace(path, builtInSettings);
+        }
+        catch (Exception ex) when (IsRecoverableFileError(ex))
+        {
+            return loadError + Environment.NewLine +
+                "The invalid theme file was backed up to '" + backupPath +
+                "', but it could not be replaced: " + ex.Message;
+        }
+
+        return loadError + Environment.NewLine +
+            "The invalid theme file was backed up to '" + backupPath +
+            "' and replaced with the built-in '" + themeName + "' theme.";
+    }
+
+    private static string CreateBackup(string path)
+    {
+        string directory = Path.GetDirectoryName(path) ?? ".";
+        string fileName = Path.GetFileNameWithoutExtension(path);
+        string extension = Path.GetExtension(path);
+        string timestamp = DateTime.Now.ToString("yyyyMMdd-HHmmssfff", CultureInfo.InvariantCulture);
+        using var source = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        for (int suffix = 0; ; suffix++)
+        {
+            string suffixText = suffix == 0 ? string.Empty : "-" + suffix.ToString(CultureInfo.InvariantCulture);
+            string backupPath = Path.Combine(
+                directory,
+                fileName + ".backup-" + timestamp + suffixText + extension);
+            FileStream backup;
+            try
+            {
+                backup = new FileStream(
+                    backupPath,
+                    FileMode.CreateNew,
+                    FileAccess.Write,
+                    FileShare.Read);
+            }
+            catch (IOException) when (File.Exists(backupPath))
+            {
+                continue;
+            }
+
+            try
+            {
+                using (backup)
+                {
+                    source.CopyTo(backup);
+                    backup.Flush(flushToDisk: true);
+                }
+
+                return backupPath;
+            }
+            catch
+            {
+                TryDelete(backupPath);
+                throw;
+            }
+        }
+    }
+
+    private static void Replace(string path, ThemeSettings settings)
+    {
+        byte[] bytes = Serialize(settings);
+        string temporaryPath = path + ".tmp-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            using (var stream = new FileStream(
+                temporaryPath,
+                FileMode.CreateNew,
+                FileAccess.Write,
+                FileShare.Read))
+            {
+                stream.Write(bytes);
+                stream.Flush(flushToDisk: true);
+            }
+
+            File.Move(temporaryPath, path, overwrite: true);
+        }
+        finally
+        {
+            TryDelete(temporaryPath);
+        }
+    }
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception ex) when (IsRecoverableFileError(ex))
+        {
+        }
+    }
+
+    private static byte[] Serialize(ThemeSettings settings)
+    {
         string json = JsonSerializer.Serialize(
             settings,
             LogBladeJsonSerializerContext.Default.ThemeSettings);
-        byte[] bytes = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(json);
-        using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
-        stream.Write(bytes);
+        return new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(json);
     }
 
     private static void EnsureBuiltInThemeFile(

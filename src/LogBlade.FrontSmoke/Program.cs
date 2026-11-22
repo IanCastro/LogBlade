@@ -3606,6 +3606,18 @@ internal static class Program
             JsonSerializer.Serialize(invalidMode, LogBladeJsonSerializerContext.Default.ThemeSettings),
             "invalid native mode");
 
+        string invalidLightPath = Path.Combine(themeRoot, "invalid-light-theme.lbt");
+        ThemeSettings invalidLight = ThemeSettingsStore.CreateLightSettings();
+        invalidLight.Button = null;
+        AssertInvalidThemeSettings(
+            ThemeSettingsStore.LightThemeName,
+            invalidLightPath,
+            JsonSerializer.Serialize(invalidLight, LogBladeJsonSerializerContext.Default.ThemeSettings),
+            "invalid light theme",
+            ThemeSettingsStore.LightPalette);
+
+        AssertThemeRecoveryFailures(themeRoot);
+
         string missingPath = Path.Combine(themeRoot, "missing-theme.lbt");
         ThemePalette missing = ThemeSettingsStore.LoadOrCreate("missing-theme", missingPath, out string? missingError);
         AssertEqual("missing named theme reports error", missingError is not null, true);
@@ -3633,15 +3645,106 @@ internal static class Program
         bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF;
 
     private static void AssertInvalidThemeSettings(string path, string json, string label)
-    {
-        File.WriteAllText(path, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-        ThemePalette palette = ThemeSettingsStore.LoadOrCreate(
+        => AssertInvalidThemeSettings(
             ThemeSettingsStore.DefaultThemeName,
+            path,
+            json,
+            label,
+            ThemeSettingsStore.DefaultPalette);
+
+    private static void AssertInvalidThemeSettings(
+        string themeName,
+        string path,
+        string json,
+        string label,
+        ThemePalette restoredPalette)
+    {
+        string directory = Path.GetDirectoryName(path) ?? ".";
+        string backupPattern = Path.GetFileNameWithoutExtension(path) + ".backup-*" + Path.GetExtension(path);
+        HashSet<string> previousBackups = Directory.Exists(directory)
+            ? Directory.GetFiles(directory, backupPattern).ToHashSet(StringComparer.OrdinalIgnoreCase)
+            : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        byte[] invalidBytes = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(json);
+        Directory.CreateDirectory(directory);
+        File.WriteAllBytes(path, invalidBytes);
+        ThemePalette palette = ThemeSettingsStore.LoadOrCreate(
+            themeName,
             path,
             out string? error);
         AssertEqual("theme settings " + label + " reports error", error is not null, true);
         AssertEqual("theme settings " + label + " uses complete default palette", palette, ThemeSettingsStore.DefaultPalette);
-        AssertEqual("theme settings " + label + " preserves file", File.ReadAllText(path), json);
+        AssertContentContains("theme settings " + label, error!, "backed up to");
+
+        string[] newBackups = Directory.GetFiles(directory, backupPattern)
+            .Where(candidate => !previousBackups.Contains(candidate))
+            .ToArray();
+        AssertEqual("theme settings " + label + " backup count", newBackups.Length, 1);
+        AssertByteSequence(
+            "theme settings " + label + " backup content",
+            File.ReadAllBytes(newBackups[0]),
+            invalidBytes);
+
+        ThemePalette reopened = ThemeSettingsStore.LoadOrCreate(themeName, path, out string? reopenedError);
+        AssertEqual("theme settings " + label + " reopened error", reopenedError, null);
+        AssertEqual("theme settings " + label + " restored palette", reopened, restoredPalette);
+        AssertEqual("theme settings " + label + " restored without bom", HasUtf8Bom(File.ReadAllBytes(path)), false);
+    }
+
+    private static void AssertThemeRecoveryFailures(string themeRoot)
+    {
+        const string invalidJson = "{not-json";
+        byte[] invalidBytes = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(invalidJson);
+
+        string backupFailurePath = Path.Combine(themeRoot, "backup-failure-theme.lbt");
+        File.WriteAllBytes(backupFailurePath, invalidBytes);
+        ThemePalette backupFailurePalette;
+        string? backupFailureError;
+        using (var locked = new FileStream(
+            backupFailurePath,
+            FileMode.Open,
+            FileAccess.ReadWrite,
+            FileShare.None))
+        {
+            backupFailurePalette = ThemeSettingsStore.LoadOrCreate(
+                ThemeSettingsStore.DefaultThemeName,
+                backupFailurePath,
+                out backupFailureError);
+        }
+
+        AssertEqual("theme backup failure palette", backupFailurePalette, ThemeSettingsStore.DefaultPalette);
+        AssertContentContains("theme backup failure", backupFailureError!, "Could not back up");
+        AssertByteSequence("theme backup failure preserves original", File.ReadAllBytes(backupFailurePath), invalidBytes);
+        AssertEqual(
+            "theme backup failure creates no backup",
+            Directory.GetFiles(themeRoot, "backup-failure-theme.backup-*.lbt").Length,
+            0);
+
+        string replaceFailurePath = Path.Combine(themeRoot, "replace-failure-theme.lbt");
+        File.WriteAllBytes(replaceFailurePath, invalidBytes);
+        ThemePalette replaceFailurePalette;
+        string? replaceFailureError;
+        using (var locked = new FileStream(
+            replaceFailurePath,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.Read))
+        {
+            replaceFailurePalette = ThemeSettingsStore.LoadOrCreate(
+                ThemeSettingsStore.DefaultThemeName,
+                replaceFailurePath,
+                out replaceFailureError);
+        }
+
+        AssertEqual("theme replace failure palette", replaceFailurePalette, ThemeSettingsStore.DefaultPalette);
+        AssertContentContains("theme replace failure", replaceFailureError!, "could not be replaced");
+        AssertByteSequence("theme replace failure preserves original", File.ReadAllBytes(replaceFailurePath), invalidBytes);
+        string[] replaceBackups = Directory.GetFiles(themeRoot, "replace-failure-theme.backup-*.lbt");
+        AssertEqual("theme replace failure backup count", replaceBackups.Length, 1);
+        AssertByteSequence("theme replace failure backup content", File.ReadAllBytes(replaceBackups[0]), invalidBytes);
+        AssertEqual(
+            "theme replace failure removes temporary file",
+            Directory.GetFiles(themeRoot, "replace-failure-theme.lbt.tmp-*").Length,
+            0);
     }
 
     private static void WriteThemeSettings(string path, ThemeSettings settings)
