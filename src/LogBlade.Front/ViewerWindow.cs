@@ -32,7 +32,7 @@ internal sealed class OpenWorkerResult
     public InitialViewportPosition InitialPosition { get; set; }
     public bool SelectRowAfterLoad { get; set; }
     public long SelectedOffset { get; set; }
-    public string? SavedFilePathToConsume { get; set; }
+    public LastOpenedFileState? SavedFileStateToConsume { get; set; }
 }
 
 internal sealed class SearchWorkerResult
@@ -127,8 +127,9 @@ internal sealed class ViewerWindow
     private const int DefaultParserRuleSampleLineLimit = 3;
 
     private LogContentSource _contentSource;
-    private string? _lastSuccessfullyOpenedFilePath;
-    private string? _savedFilePathToConsumeOnInitialOpen;
+    private LastOpenedFileState? _lastSuccessfullyOpenedFileState;
+    private LastOpenedFileState? _savedFileStateToConsumeOnInitialOpen;
+    private bool _currentContentLoadedSuccessfully;
     private ContentFileSizeState _contentFileSize;
     private string _configuredThemeName;
     private IntPtr _hwnd;
@@ -553,11 +554,11 @@ internal sealed class ViewerWindow
     internal ViewerWindow(
         LogContentSource contentSource,
         string configuredThemeName,
-        string? savedFilePathToConsumeOnInitialOpen = null)
+        LastOpenedFileState? savedFileStateToConsumeOnInitialOpen = null)
     {
         _contentSource = contentSource;
         _configuredThemeName = configuredThemeName;
-        _savedFilePathToConsumeOnInitialOpen = savedFilePathToConsumeOnInitialOpen;
+        _savedFileStateToConsumeOnInitialOpen = savedFileStateToConsumeOnInitialOpen;
         _contentFileSize = contentSource.IsFile
             ? default
             : ContentFileSizeState.Known(contentSource.Length);
@@ -891,7 +892,14 @@ internal sealed class ViewerWindow
         ReloadParserRules(selectRuleName: null);
         if (_contentSource.FilePath is string initialFilePath)
         {
-            SelectParserForFile(initialFilePath, reloadRules: false);
+            if (_savedFileStateToConsumeOnInitialOpen is LastOpenedFileState restoredState)
+            {
+                SelectRestoredParser(restoredState.ParserRuleName);
+            }
+            else
+            {
+                SelectParserForFile(initialFilePath, reloadRules: false);
+            }
         }
 
         ReloadHighlightRules();
@@ -1429,21 +1437,33 @@ internal sealed class ViewerWindow
     }
 
     private int FindParserRuleIndex(string? name)
+        => ResolveParserRuleIndexByName(_parserRules, name);
+
+    internal static int ResolveParserRuleIndexByName(
+        IReadOnlyList<DisplayParserRule> rules,
+        string? name)
     {
         if (string.IsNullOrEmpty(name))
         {
             return -1;
         }
 
-        for (int i = 0; i < _parserRules.Count; i++)
+        for (int i = 0; i < rules.Count; i++)
         {
-            if (string.Equals(_parserRules[i].Name, name, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(rules[i].Name, name, StringComparison.OrdinalIgnoreCase))
             {
                 return i;
             }
         }
 
         return -1;
+    }
+
+    private void SelectRestoredParser(string? parserRuleName)
+    {
+        _selectedParserRuleIndex = ResolveParserRuleIndexByName(_parserRules, parserRuleName);
+        _resetParserFilterInputVisibilityOnNextApply = true;
+        SetParserComboSelection(_selectedParserRuleIndex);
     }
 
     internal static int ResolveParserRuleIndexForFile(
@@ -3044,6 +3064,8 @@ internal sealed class ViewerWindow
         LogContentSource contentSource,
         OpenNavigation navigation = default)
     {
+        CaptureCurrentSuccessfulFileState();
+        _currentContentLoadedSuccessfully = false;
         _contentSource = contentSource;
         _contentFileSize = contentSource.IsFile
             ? default
@@ -3068,8 +3090,8 @@ internal sealed class ViewerWindow
             return;
         }
 
-        string? savedFilePathToConsume = _savedFilePathToConsumeOnInitialOpen;
-        _savedFilePathToConsumeOnInitialOpen = null;
+        LastOpenedFileState? savedFileStateToConsume = _savedFileStateToConsumeOnInitialOpen;
+        _savedFileStateToConsumeOnInitialOpen = null;
         long openRequestId = ++_nextOpenRequestId;
         _latestOpenRequestId = openRequestId;
         NativeMethods.KillTimer(_hwnd, SearchDebounceTimerId);
@@ -3126,7 +3148,7 @@ internal sealed class ViewerWindow
             var result = new OpenWorkerResult
             {
                 RequestId = openRequestId,
-                SavedFilePathToConsume = savedFilePathToConsume
+                SavedFileStateToConsume = savedFileStateToConsume
             };
             try
             {
@@ -3193,12 +3215,15 @@ internal sealed class ViewerWindow
         {
             if (_contentSource.FilePath is string openedFilePath)
             {
-                if (result.SavedFilePathToConsume is string savedFilePath)
+                if (result.SavedFileStateToConsume is LastOpenedFileState savedFileState)
                 {
-                    ConsumeSavedFilePath(savedFilePath);
+                    ConsumeSavedFileState(savedFileState);
                 }
 
-                _lastSuccessfullyOpenedFilePath = openedFilePath;
+                _lastSuccessfullyOpenedFileState = new LastOpenedFileState(
+                    openedFilePath,
+                    GetSelectedParserRule()?.Name);
+                _currentContentLoadedSuccessfully = true;
             }
 
             _detectedEncoding = result.DetectedEncoding;
@@ -3250,15 +3275,16 @@ internal sealed class ViewerWindow
         NativeMethods.MessageBoxW(_hwnd, "Failed to open file: " + (result.Message ?? "unknown error"), Program.AppTitle, NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
     }
 
-    private static void ConsumeSavedFilePath(string savedFilePath)
+    private static void ConsumeSavedFileState(LastOpenedFileState savedFileState)
     {
         try
         {
-            bool cleared = WindowStateStore.ClearLastOpenedFilePathIfMatches(savedFilePath);
+            bool cleared = WindowStateStore.ClearLastOpenedFileStateIfMatches(savedFileState);
             AppLog.Instance.Info(
                 "window.state.file_consumed",
                 cleared ? "consumed" : "superseded",
-                new LogField("file", savedFilePath));
+                new LogField("file", savedFileState.FilePath),
+                new LogField("parser", savedFileState.ParserRuleName));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
             ArgumentException or NotSupportedException)
@@ -3267,11 +3293,30 @@ internal sealed class ViewerWindow
                 "window.state.file_consume_failed",
                 "failed",
                 new LogField("path", WindowStateStore.StorePath),
-                new LogField("file", savedFilePath),
+                new LogField("file", savedFileState.FilePath),
+                new LogField("parser", savedFileState.ParserRuleName),
                 new LogField("type", ex.GetType().FullName ?? ex.GetType().Name),
                 new LogField("reason", ex.Message));
         }
     }
+
+    private void CaptureCurrentSuccessfulFileState()
+    {
+        _lastSuccessfullyOpenedFileState = ResolveLastOpenedFileStateToSave(
+            _lastSuccessfullyOpenedFileState,
+            _contentSource.FilePath,
+            _currentContentLoadedSuccessfully,
+            GetSelectedParserRule()?.Name);
+    }
+
+    internal static LastOpenedFileState? ResolveLastOpenedFileStateToSave(
+        LastOpenedFileState? previousState,
+        string? currentFilePath,
+        bool currentContentLoadedSuccessfully,
+        string? selectedParserRuleName) =>
+        currentContentLoadedSuccessfully && currentFilePath is not null
+            ? new LastOpenedFileState(currentFilePath, selectedParserRuleName)
+            : previousState;
 
     private void StartFileWatcher()
     {
@@ -3514,9 +3559,10 @@ internal sealed class ViewerWindow
 
         try
         {
-            WindowStateStore.SavePreservingLastOpenedFilePath(
+            CaptureCurrentSuccessfulFileState();
+            WindowStateStore.SavePreservingLastOpenedFileState(
                 settings,
-                _lastSuccessfullyOpenedFilePath);
+                _lastSuccessfullyOpenedFileState);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

@@ -19,17 +19,17 @@ Navegacao entre registros consulta o source do backend. Navegacao entre segmento
 
 ## Inicializacao sem argumentos
 
-- Ao fechar uma janela que abriu um arquivo com sucesso, seu caminho passa a ser o candidato global de restauracao. A ultima janela com arquivo fechada vence; janelas somente em memoria preservam o candidato existente.
-- Uma inicializacao sem argumentos restaura esse arquivo uma unica vez. O caminho e consumido somente depois que a abertura inicial termina com sucesso.
-- Enquanto a janela restaurada permanece aberta, o candidato fica vazio e outra inicializacao sem argumentos abre como `Untitled`. Ao fechar, a janela restaurada grava novamente seu arquivo e volta a ser o ultimo candidato.
-- O consumo remove somente o mesmo caminho restaurado. Um candidato mais novo gravado por outra instancia durante o carregamento e preservado, e a ultima janela com arquivo fechada continua vencendo.
+- Ao fechar uma janela que abriu um arquivo com sucesso, seu caminho e o parser selecionado passam a ser o candidato global de restauracao. A ultima janela com arquivo fechada vence; janelas somente em memoria preservam o candidato existente.
+- Uma inicializacao sem argumentos restaura esse arquivo e exatamente a selecao de parser salva, inclusive `Choose a parser...`. Essa restauracao nao aplica `File name Regex`; se a regra salva nao existir mais, o arquivo abre sem parser.
+- O candidato e consumido somente depois que a abertura inicial termina com sucesso. Enquanto a janela restaurada permanece aberta, outra inicializacao sem argumentos abre como `Untitled`. Ao fechar, a janela restaurada grava novamente seu arquivo e a selecao atual de parser.
+- O consumo remove somente o mesmo par de caminho e parser restaurado. Um candidato mais novo gravado por outra instancia durante o carregamento e preservado, e a ultima janela com arquivo fechada continua vencendo.
 - Falha de abertura mantem o candidato para nova tentativa. Caminho inexistente e removido e a janela abre como `Untitled`.
 
 ## Pipeline do parser
 
 Cada parser pode definir uma `File name Regex` opcional. Ao abrir um arquivo, o front compara o nome completo retornado por `Path.GetFileName`, incluindo a extensao, sem diferenciar maiusculas de minusculas. A correspondencia cobre o nome inteiro automaticamente; o usuario nao precisa adicionar `^` e `$`.
 
-Os parsers sao avaliados na ordem exibida em `Configure Parser Rules`, e o primeiro match e selecionado. Sem match, a selecao atual e preservada. A selecao automatica ocorre somente na abertura de arquivos e nao e aplicada a fontes mantidas em memoria. Uma Regex invalida introduzida diretamente no JSON e ignorada para selecao automatica e registrada no log, sem impedir o uso manual do parser.
+Os parsers sao avaliados na ordem exibida em `Configure Parser Rules`, e o primeiro match e selecionado. Sem match, a selecao atual e preservada. A selecao automatica ocorre em aberturas explicitas de arquivos, mas nao na restauracao sem argumentos descrita acima nem em fontes mantidas em memoria. Uma Regex invalida introduzida diretamente no JSON e ignorada para selecao automatica e registrada no log, sem impedir o uso manual do parser.
 
 1. O arquivo e lido como linhas fisicas.
 2. A cadeia de parser e executada antes de qualquer quebra visual.

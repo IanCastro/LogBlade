@@ -680,6 +680,23 @@ internal static class Program
         };
 
         AssertEqual(
+            "restored parser selection uses saved name instead of file match",
+            ViewerWindow.ResolveParserRuleIndexByName(rules, "Specific"),
+            2);
+        AssertEqual(
+            "restored parser selection ignores name casing",
+            ViewerWindow.ResolveParserRuleIndexByName(rules, "specific"),
+            2);
+        AssertEqual(
+            "restored parser selection preserves no parser",
+            ViewerWindow.ResolveParserRuleIndexByName(rules, null),
+            -1);
+        AssertEqual(
+            "restored parser selection does not fall back when rule is missing",
+            ViewerWindow.ResolveParserRuleIndexByName(rules, "Removed"),
+            -1);
+
+        AssertEqual(
             "automatic parser first matching rule wins",
             ViewerWindow.ResolveParserRuleIndexForFile(
                 rules,
@@ -3315,7 +3332,8 @@ internal static class Program
             Width = 1024,
             Height = 768,
             WindowState = WindowStateStore.MaximizedState,
-            LastOpenedFilePath = Path.GetFullPath(Path.Combine(tempRoot, "last-opened.log"))
+            LastOpenedFilePath = Path.GetFullPath(Path.Combine(tempRoot, "last-opened.log")),
+            LastOpenedParserRuleName = "Saved Parser"
         };
 
         WindowStateStore.Save(path, settings);
@@ -3330,10 +3348,16 @@ internal static class Program
         AssertEqual("window state height", loaded.Height, settings.Height);
         AssertEqual("window state state", loaded.WindowState, settings.WindowState);
         AssertEqual("window state last opened file", loaded.LastOpenedFilePath, settings.LastOpenedFilePath);
+        AssertEqual("window state last opened parser", loaded.LastOpenedParserRuleName, settings.LastOpenedParserRuleName);
+        LastOpenedFileState? loadedFileState = WindowStateStore.LoadLastOpenedFileState(path);
         AssertEqual(
             "window state path loads independently",
-            WindowStateStore.LoadLastOpenedFilePath(path),
+            loadedFileState?.FilePath,
             settings.LastOpenedFilePath);
+        AssertEqual(
+            "window state parser loads with path",
+            loadedFileState?.ParserRuleName,
+            settings.LastOpenedParserRuleName);
 
         AssertEqual(
             "window state monitor reject",
@@ -3343,10 +3367,15 @@ internal static class Program
         settings.Width = 20;
         WindowStateStore.Save(path, settings);
         AssertEqual("window state rejects small width", WindowStateStore.Load(path, _ => true) is null, true);
+        LastOpenedFileState? invalidGeometryFileState = WindowStateStore.LoadLastOpenedFileState(path);
         AssertEqual(
             "window state invalid geometry preserves file path",
-            WindowStateStore.LoadLastOpenedFilePath(path),
+            invalidGeometryFileState?.FilePath,
             settings.LastOpenedFilePath);
+        AssertEqual(
+            "window state invalid geometry preserves parser",
+            invalidGeometryFileState?.ParserRuleName,
+            settings.LastOpenedParserRuleName);
 
         settings.Width = 1024;
         settings.WindowState = "Minimized";
@@ -3360,29 +3389,49 @@ internal static class Program
 
         settings.Left = 12;
         settings.LastOpenedFilePath = null;
-        WindowStateStore.SavePreservingLastOpenedFilePath(path, settings, successfullyOpenedFilePath: null);
+        settings.LastOpenedParserRuleName = null;
+        WindowStateStore.SavePreservingLastOpenedFileState(path, settings, successfullyOpenedFileState: null);
+        LastOpenedFileState? preservedFileState = WindowStateStore.LoadLastOpenedFileState(path);
         AssertEqual(
             "window state memory session preserves path",
-            WindowStateStore.LoadLastOpenedFilePath(path),
+            preservedFileState?.FilePath,
             Path.GetFullPath(Path.Combine(tempRoot, "last-opened.log")));
+        AssertEqual(
+            "window state memory session preserves parser",
+            preservedFileState?.ParserRuleName,
+            "Saved Parser");
 
         string replacementPath = Path.Combine(tempRoot, "replacement.log");
-        WindowStateStore.SavePreservingLastOpenedFilePath(path, settings, replacementPath);
+        LastOpenedFileState replacementState = new(replacementPath, "Replacement Parser");
+        WindowStateStore.SavePreservingLastOpenedFileState(path, settings, replacementState);
+        LastOpenedFileState? loadedReplacementState = WindowStateStore.LoadLastOpenedFileState(path);
         AssertEqual(
             "window state successful file replaces path",
-            WindowStateStore.LoadLastOpenedFilePath(path),
+            loadedReplacementState?.FilePath,
             Path.GetFullPath(replacementPath));
+        AssertEqual(
+            "window state successful file replaces parser",
+            loadedReplacementState?.ParserRuleName,
+            replacementState.ParserRuleName);
 
         string supersedingPath = Path.Combine(tempRoot, "superseding.log");
-        WindowStateStore.SavePreservingLastOpenedFilePath(path, settings, supersedingPath);
+        LastOpenedFileState supersedingState = new(supersedingPath, "Superseding Parser");
+        WindowStateStore.SavePreservingLastOpenedFileState(path, settings, supersedingState);
         AssertEqual(
             "window state does not consume superseded path",
-            WindowStateStore.ClearLastOpenedFilePathIfMatches(path, replacementPath),
+            WindowStateStore.ClearLastOpenedFileStateIfMatches(path, replacementState),
             false);
+        LastOpenedFileState? loadedSupersedingState = WindowStateStore.LoadLastOpenedFileState(path);
         AssertEqual(
             "window state preserves superseding path",
-            WindowStateStore.LoadLastOpenedFilePath(path),
+            loadedSupersedingState?.FilePath,
             Path.GetFullPath(supersedingPath));
+        AssertEqual(
+            "window state does not consume same path with different parser",
+            WindowStateStore.ClearLastOpenedFileStateIfMatches(
+                path,
+                new LastOpenedFileState(supersedingPath, "Different Parser")),
+            false);
 
         WindowStateSettings memoryWindowSettings = new()
         {
@@ -3392,37 +3441,68 @@ internal static class Program
             Height = 600,
             WindowState = WindowStateStore.NormalState
         };
-        WindowStateStore.SavePreservingLastOpenedFilePath(
+        WindowStateStore.SavePreservingLastOpenedFileState(
             path,
             memoryWindowSettings,
-            successfullyOpenedFilePath: null);
+            successfullyOpenedFileState: null);
+        LastOpenedFileState? preservedSupersedingState = WindowStateStore.LoadLastOpenedFileState(path);
         AssertEqual(
             "window state restored memory window preserves newer path",
-            WindowStateStore.LoadLastOpenedFilePath(path),
+            preservedSupersedingState?.FilePath,
             Path.GetFullPath(supersedingPath));
         AssertEqual(
-            "window state consumes matching path",
-            WindowStateStore.ClearLastOpenedFilePathIfMatches(path, supersedingPath),
+            "window state restored memory window preserves newer parser",
+            preservedSupersedingState?.ParserRuleName,
+            supersedingState.ParserRuleName);
+        AssertEqual(
+            "window state consumes matching file state",
+            WindowStateStore.ClearLastOpenedFileStateIfMatches(path, supersedingState),
             true);
         AssertEqual(
             "window state consumed path is empty",
-            WindowStateStore.LoadLastOpenedFilePath(path),
+            WindowStateStore.LoadLastOpenedFileState(path),
             null);
 
-        WindowStateStore.SavePreservingLastOpenedFilePath(path, settings, supersedingPath);
+        WindowStateStore.SavePreservingLastOpenedFileState(path, settings, supersedingState);
         AssertEqual(
             "window state restored file close saves path again",
-            WindowStateStore.LoadLastOpenedFilePath(path),
-            Path.GetFullPath(supersedingPath));
+            WindowStateStore.LoadLastOpenedFileState(path),
+            new LastOpenedFileState(Path.GetFullPath(supersedingPath), supersedingState.ParserRuleName));
 
-        WindowStateStore.SavePreservingLastOpenedFilePath(path, settings, replacementPath);
+        WindowStateStore.SavePreservingLastOpenedFileState(path, settings, replacementState);
         AssertEqual(
             "window state last file window closed wins",
-            WindowStateStore.LoadLastOpenedFilePath(path),
-            Path.GetFullPath(replacementPath));
+            WindowStateStore.LoadLastOpenedFileState(path),
+            new LastOpenedFileState(Path.GetFullPath(replacementPath), replacementState.ParserRuleName));
 
-        WindowStateStore.ClearLastOpenedFilePath(path);
-        AssertEqual("window state clears missing file", WindowStateStore.LoadLastOpenedFilePath(path), null);
+        LastOpenedFileState noParserState = new(replacementPath, ParserRuleName: null);
+        WindowStateStore.SavePreservingLastOpenedFileState(path, settings, noParserState);
+        AssertEqual(
+            "window state preserves explicit no parser",
+            WindowStateStore.LoadLastOpenedFileState(path),
+            new LastOpenedFileState(Path.GetFullPath(replacementPath), ParserRuleName: null));
+
+        AssertEqual(
+            "failed open preserves previous file and parser",
+            ViewerWindow.ResolveLastOpenedFileStateToSave(
+                replacementState,
+                supersedingPath,
+                currentContentLoadedSuccessfully: false,
+                selectedParserRuleName: "Superseding Parser"),
+            replacementState);
+        AssertEqual(
+            "successful open captures current parser",
+            ViewerWindow.ResolveLastOpenedFileStateToSave(
+                replacementState,
+                supersedingPath,
+                currentContentLoadedSuccessfully: true,
+                selectedParserRuleName: "Superseding Parser"),
+            supersedingState);
+
+        WindowStateStore.ClearLastOpenedFileState(path);
+        WindowStateSettings? cleared = WindowStateStore.Load(path, _ => true);
+        AssertEqual("window state clears missing file", WindowStateStore.LoadLastOpenedFileState(path), null);
+        AssertEqual("window state clears parser with file", cleared!.LastOpenedParserRuleName, null);
 
         const string legacyJson = """
             {
@@ -3430,13 +3510,15 @@ internal static class Program
               "Top": 34,
               "Width": 1024,
               "Height": 768,
-              "WindowState": "Normal"
+              "WindowState": "Normal",
+              "LastOpenedFilePath": "C:\\logs\\legacy.log"
             }
             """;
         File.WriteAllText(path, legacyJson, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         WindowStateSettings? legacy = WindowStateStore.Load(path, _ => true);
         AssertEqual("window state legacy json loads", legacy is not null, true);
-        AssertEqual("window state legacy path defaults null", legacy!.LastOpenedFilePath, null);
+        AssertEqual("window state legacy path loads", legacy!.LastOpenedFilePath, @"C:\logs\legacy.log");
+        AssertEqual("window state legacy parser defaults null", legacy.LastOpenedParserRuleName, null);
 
         File.WriteAllText(path, "{not-json", Encoding.UTF8);
         AssertEqual("window state corrupt json", WindowStateStore.Load(path, _ => true) is null, true);
@@ -3445,49 +3527,60 @@ internal static class Program
     private static void RunStartupContentSelection()
     {
         const string savedPath = @"C:\logs\saved.log";
+        LastOpenedFileState savedState = new(savedPath, "Saved Parser");
         StartupContentSelection restored = StartupContentSelector.Select(
             Array.Empty<string>(),
-            savedPath,
+            savedState,
             path => string.Equals(path, savedPath, StringComparison.Ordinal));
         AssertEqual("startup restores saved file kind", restored.Kind, StartupContentKind.File);
         AssertEqual("startup restores saved file path", restored.FilePath, savedPath);
-        AssertEqual("startup restored file is not cleared before load", restored.ClearSavedFilePath, false);
-        AssertEqual("startup restored file is consumed after load", restored.ConsumeSavedFilePath, true);
+        AssertEqual("startup restores saved parser", restored.RestoredParserRuleName, savedState.ParserRuleName);
+        AssertEqual("startup restored file is not cleared before load", restored.ClearSavedFileState, false);
+        AssertEqual("startup restored file is consumed after load", restored.ConsumeSavedFileState, true);
+
+        StartupContentSelection restoredWithoutParser = StartupContentSelector.Select(
+            Array.Empty<string>(),
+            new LastOpenedFileState(savedPath, ParserRuleName: null),
+            _ => true);
+        AssertEqual("startup preserves explicit no parser", restoredWithoutParser.RestoredParserRuleName, null);
+        AssertEqual("startup consumes explicit no parser state", restoredWithoutParser.ConsumeSavedFileState, true);
 
         StartupContentSelection missing = StartupContentSelector.Select(
             Array.Empty<string>(),
-            savedPath,
+            savedState,
             _ => false);
         AssertEqual("startup missing saved file uses untitled", missing.Kind, StartupContentKind.Untitled);
-        AssertEqual("startup missing saved file clears path", missing.ClearSavedFilePath, true);
-        AssertEqual("startup missing saved file is not consumed", missing.ConsumeSavedFilePath, false);
+        AssertEqual("startup missing saved file clears state", missing.ClearSavedFileState, true);
+        AssertEqual("startup missing saved file is not consumed", missing.ConsumeSavedFileState, false);
 
         StartupContentSelection empty = StartupContentSelector.Select(
             Array.Empty<string>(),
-            savedFilePath: null,
+            savedFileState: null,
             _ => true);
         AssertEqual("startup without saved file uses untitled", empty.Kind, StartupContentKind.Untitled);
-        AssertEqual("startup without saved file does not clear", empty.ClearSavedFilePath, false);
-        AssertEqual("startup without saved file does not consume", empty.ConsumeSavedFilePath, false);
+        AssertEqual("startup without saved file does not clear", empty.ClearSavedFileState, false);
+        AssertEqual("startup without saved file does not consume", empty.ConsumeSavedFileState, false);
 
         const string explicitPath = @"C:\logs\explicit.log";
         StartupContentSelection explicitFile = StartupContentSelector.Select(
             new[] { explicitPath },
-            savedPath,
+            savedState,
             _ => false);
         AssertEqual("startup explicit file has priority", explicitFile.Kind, StartupContentKind.File);
         AssertEqual("startup explicit file path", explicitFile.FilePath, explicitPath);
-        AssertEqual("startup explicit file does not clear saved", explicitFile.ClearSavedFilePath, false);
-        AssertEqual("startup explicit file does not consume saved", explicitFile.ConsumeSavedFilePath, false);
+        AssertEqual("startup explicit file ignores saved parser", explicitFile.RestoredParserRuleName, null);
+        AssertEqual("startup explicit file does not clear saved", explicitFile.ClearSavedFileState, false);
+        AssertEqual("startup explicit file does not consume saved", explicitFile.ConsumeSavedFileState, false);
 
         StartupContentSelection pasted = StartupContentSelector.Select(
             new[] { StartupContentSelector.PastedStdinArgument },
-            savedPath,
+            savedState,
             _ => false);
         AssertEqual("startup pasted stdin has priority", pasted.Kind, StartupContentKind.PastedStdin);
         AssertEqual("startup pasted stdin has no file", pasted.FilePath, null);
-        AssertEqual("startup pasted stdin does not clear saved", pasted.ClearSavedFilePath, false);
-        AssertEqual("startup pasted stdin does not consume saved", pasted.ConsumeSavedFilePath, false);
+        AssertEqual("startup pasted stdin ignores saved parser", pasted.RestoredParserRuleName, null);
+        AssertEqual("startup pasted stdin does not clear saved", pasted.ClearSavedFileState, false);
+        AssertEqual("startup pasted stdin does not consume saved", pasted.ConsumeSavedFileState, false);
     }
 
     private static void RunApplicationSettingsStore(string tempRoot)

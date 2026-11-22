@@ -12,8 +12,9 @@ internal enum StartupContentKind
 internal readonly record struct StartupContentSelection(
     StartupContentKind Kind,
     string? FilePath,
-    bool ClearSavedFilePath,
-    bool ConsumeSavedFilePath);
+    string? RestoredParserRuleName,
+    bool ClearSavedFileState,
+    bool ConsumeSavedFileState);
 
 internal static class StartupContentSelector
 {
@@ -21,7 +22,7 @@ internal static class StartupContentSelector
 
     internal static StartupContentSelection Select(
         IReadOnlyList<string> args,
-        string? savedFilePath,
+        LastOpenedFileState? savedFileState,
         Func<string, bool> fileExists)
     {
         ArgumentNullException.ThrowIfNull(args);
@@ -32,44 +33,51 @@ internal static class StartupContentSelector
                 ? new StartupContentSelection(
                     StartupContentKind.PastedStdin,
                     null,
-                    ClearSavedFilePath: false,
-                    ConsumeSavedFilePath: false)
+                    RestoredParserRuleName: null,
+                    ClearSavedFileState: false,
+                    ConsumeSavedFileState: false)
                 : new StartupContentSelection(
                     StartupContentKind.File,
                     args[0],
-                    ClearSavedFilePath: false,
-                    ConsumeSavedFilePath: false);
+                    RestoredParserRuleName: null,
+                    ClearSavedFileState: false,
+                    ConsumeSavedFileState: false);
         }
 
-        if (savedFilePath is null)
+        if (savedFileState is not LastOpenedFileState savedState)
         {
             return new StartupContentSelection(
                 StartupContentKind.Untitled,
                 null,
-                ClearSavedFilePath: false,
-                ConsumeSavedFilePath: false);
+                RestoredParserRuleName: null,
+                ClearSavedFileState: false,
+                ConsumeSavedFileState: false);
         }
 
+        string savedFilePath = savedState.FilePath;
         if (string.IsNullOrWhiteSpace(savedFilePath))
         {
             return new StartupContentSelection(
                 StartupContentKind.Untitled,
                 null,
-                ClearSavedFilePath: true,
-                ConsumeSavedFilePath: false);
+                RestoredParserRuleName: null,
+                ClearSavedFileState: true,
+                ConsumeSavedFileState: false);
         }
 
         return fileExists(savedFilePath)
             ? new StartupContentSelection(
                 StartupContentKind.File,
                 savedFilePath,
-                ClearSavedFilePath: false,
-                ConsumeSavedFilePath: true)
+                savedState.ParserRuleName,
+                ClearSavedFileState: false,
+                ConsumeSavedFileState: true)
             : new StartupContentSelection(
                 StartupContentKind.Untitled,
                 null,
-                ClearSavedFilePath: true,
-                ConsumeSavedFilePath: false);
+                RestoredParserRuleName: null,
+                ClearSavedFileState: true,
+                ConsumeSavedFileState: false);
     }
 }
 
@@ -153,13 +161,13 @@ internal static class Program
 
             StartupContentSelection contentSelection = StartupContentSelector.Select(
                 args,
-                WindowStateStore.LoadLastOpenedFilePath(),
+                WindowStateStore.LoadLastOpenedFileState(),
                 File.Exists);
-            if (contentSelection.ClearSavedFilePath)
+            if (contentSelection.ClearSavedFileState)
             {
                 try
                 {
-                    WindowStateStore.ClearLastOpenedFilePath();
+                    WindowStateStore.ClearLastOpenedFileState();
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
@@ -181,8 +189,10 @@ internal static class Program
             var viewer = new ViewerWindow(
                 contentSource,
                 themeName,
-                contentSelection.ConsumeSavedFilePath
-                    ? contentSelection.FilePath
+                contentSelection.ConsumeSavedFileState
+                    ? new LastOpenedFileState(
+                        contentSelection.FilePath!,
+                        contentSelection.RestoredParserRuleName)
                     : null);
             viewer.Run();
             return 0;

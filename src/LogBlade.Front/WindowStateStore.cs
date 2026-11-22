@@ -11,7 +11,12 @@ internal sealed class WindowStateSettings
     public int Height { get; set; }
     public string WindowState { get; set; } = WindowStateStore.NormalState;
     public string? LastOpenedFilePath { get; set; }
+    public string? LastOpenedParserRuleName { get; set; }
 }
+
+internal readonly record struct LastOpenedFileState(
+    string FilePath,
+    string? ParserRuleName);
 
 internal static class WindowStateStore
 {
@@ -31,19 +36,19 @@ internal static class WindowStateStore
     public static void Save(WindowStateSettings settings)
         => Save(StorePath, settings);
 
-    public static string? LoadLastOpenedFilePath()
-        => LoadLastOpenedFilePath(StorePath);
+    public static LastOpenedFileState? LoadLastOpenedFileState()
+        => LoadLastOpenedFileState(StorePath);
 
-    public static void ClearLastOpenedFilePath()
-        => ClearLastOpenedFilePath(StorePath);
+    public static void ClearLastOpenedFileState()
+        => ClearLastOpenedFileState(StorePath);
 
-    public static bool ClearLastOpenedFilePathIfMatches(string expectedPath)
-        => ClearLastOpenedFilePathIfMatches(StorePath, expectedPath);
+    public static bool ClearLastOpenedFileStateIfMatches(LastOpenedFileState expectedState)
+        => ClearLastOpenedFileStateIfMatches(StorePath, expectedState);
 
-    public static void SavePreservingLastOpenedFilePath(
+    public static void SavePreservingLastOpenedFileState(
         WindowStateSettings settings,
-        string? successfullyOpenedFilePath)
-        => SavePreservingLastOpenedFilePath(StorePath, settings, successfullyOpenedFilePath);
+        LastOpenedFileState? successfullyOpenedFileState)
+        => SavePreservingLastOpenedFileState(StorePath, settings, successfullyOpenedFileState);
 
     internal static WindowStateSettings? Load(string path, Func<NativeMethods.RECT, bool> rectValidator)
     {
@@ -58,47 +63,70 @@ internal static class WindowStateStore
         File.WriteAllText(path, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
     }
 
-    internal static string? LoadLastOpenedFilePath(string path)
-        => LoadUnvalidated(path)?.LastOpenedFilePath;
-
-    internal static void ClearLastOpenedFilePath(string path)
+    internal static LastOpenedFileState? LoadLastOpenedFileState(string path)
     {
         WindowStateSettings? settings = LoadUnvalidated(path);
-        if (settings is null || settings.LastOpenedFilePath is null)
+        return settings?.LastOpenedFilePath is string filePath
+            ? new LastOpenedFileState(filePath, settings.LastOpenedParserRuleName)
+            : null;
+    }
+
+    internal static void ClearLastOpenedFileState(string path)
+    {
+        WindowStateSettings? settings = LoadUnvalidated(path);
+        if (settings is null ||
+            (settings.LastOpenedFilePath is null && settings.LastOpenedParserRuleName is null))
         {
             return;
         }
 
         settings.LastOpenedFilePath = null;
+        settings.LastOpenedParserRuleName = null;
         Save(path, settings);
     }
 
-    internal static bool ClearLastOpenedFilePathIfMatches(string path, string expectedPath)
+    internal static bool ClearLastOpenedFileStateIfMatches(
+        string path,
+        LastOpenedFileState expectedState)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(expectedPath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(expectedState.FilePath);
         WindowStateSettings? settings = LoadUnvalidated(path);
         if (settings?.LastOpenedFilePath is not string savedPath ||
             !string.Equals(
                 Path.GetFullPath(savedPath),
-                Path.GetFullPath(expectedPath),
+                Path.GetFullPath(expectedState.FilePath),
+                StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(
+                settings.LastOpenedParserRuleName,
+                expectedState.ParserRuleName,
                 StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }
 
         settings.LastOpenedFilePath = null;
+        settings.LastOpenedParserRuleName = null;
         Save(path, settings);
         return true;
     }
 
-    internal static void SavePreservingLastOpenedFilePath(
+    internal static void SavePreservingLastOpenedFileState(
         string path,
         WindowStateSettings settings,
-        string? successfullyOpenedFilePath)
+        LastOpenedFileState? successfullyOpenedFileState)
     {
-        settings.LastOpenedFilePath = successfullyOpenedFilePath is null
-            ? LoadLastOpenedFilePath(path)
-            : Path.GetFullPath(successfullyOpenedFilePath);
+        if (successfullyOpenedFileState is LastOpenedFileState openedFileState)
+        {
+            settings.LastOpenedFilePath = Path.GetFullPath(openedFileState.FilePath);
+            settings.LastOpenedParserRuleName = openedFileState.ParserRuleName;
+        }
+        else
+        {
+            LastOpenedFileState? preservedState = LoadLastOpenedFileState(path);
+            settings.LastOpenedFilePath = preservedState?.FilePath;
+            settings.LastOpenedParserRuleName = preservedState?.ParserRuleName;
+        }
+
         Save(path, settings);
     }
 
