@@ -824,6 +824,19 @@ internal sealed class ViewerWindow
                         return IntPtr.Zero;
                     }
 
+                    ConfigurationWindowCloseResult configurationClose =
+                        AuxiliaryWindowRegistry.TryCloseTopConfigurationWindow();
+                    if (configurationClose == ConfigurationWindowCloseResult.KeptOpen)
+                    {
+                        return IntPtr.Zero;
+                    }
+
+                    if (configurationClose == ConfigurationWindowCloseResult.Closed)
+                    {
+                        NativeMethods.PostMessageW(hwnd, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+                        return IntPtr.Zero;
+                    }
+
                     self._closing = true;
                     self.SaveWindowState();
                     AuxiliaryWindowRegistry.CloseAll();

@@ -30,6 +30,7 @@ internal sealed class HighlightRuleManagerWindow
     private const string ExportAppName = "LogBlade";
     private const string WindowClassName = "LogBladeHighlightRuleManagerWindow";
 
+    private readonly List<HighlightRule> _initialRules;
     private readonly List<HighlightRule> _rules;
     private readonly Dictionary<int, IntPtr> _listBrushes = new();
     private readonly Action<IReadOnlyList<HighlightRule>>? _onPreviewChanged;
@@ -76,11 +77,8 @@ internal sealed class HighlightRuleManagerWindow
     public HighlightRuleManagerWindow(IReadOnlyList<HighlightRule> rules, Action<IReadOnlyList<HighlightRule>>? onPreviewChanged = null)
     {
         _onPreviewChanged = onPreviewChanged;
-        _rules = new List<HighlightRule>(rules.Count);
-        for (int i = 0; i < rules.Count; i++)
-        {
-            _rules.Add(rules[i].Clone());
-        }
+        _initialRules = CloneRules(rules);
+        _rules = CloneRules(rules);
     }
 
     public bool ShowModal(IntPtr owner)
@@ -93,11 +91,19 @@ internal sealed class HighlightRuleManagerWindow
         try
         {
             NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_SHOWDEFAULT);
-            AuxiliaryWindowRegistry.Register(modalHwnd);
+            AuxiliaryWindowRegistry.RegisterConfigurationWindow(
+                modalHwnd,
+                TryCloseWithUnsavedChanges);
             registered = true;
             NativeMethods.UpdateWindow(_hwnd);
             while (!_closed && NativeMethods.GetMessageW(out NativeMethods.MSG msg, IntPtr.Zero, 0, 0) > 0)
             {
+                if (UnsavedConfigurationPrompt.IsEscapeMessage(msg))
+                {
+                    TryCloseWithUnsavedChanges();
+                    continue;
+                }
+
                 if (!NativeMethods.IsDialogMessageW(_hwnd, ref msg))
                 {
                     NativeMethods.TranslateMessage(ref msg);
@@ -233,6 +239,9 @@ internal sealed class HighlightRuleManagerWindow
                     }
 
                     return AppTheme.HandleControlColor(message, wParam, lParam, AppTheme.SurfaceBrush);
+                case NativeMethods.WM_CLOSE:
+                    self.TryCloseWithUnsavedChanges();
+                    return IntPtr.Zero;
                 case NativeMethods.WM_DESTROY:
                     self._closed = true;
                     return IntPtr.Zero;
@@ -1008,6 +1017,27 @@ internal sealed class HighlightRuleManagerWindow
     private void PublishPreview() => _onPreviewChanged?.Invoke(_rules);
 
     private void ShowError(string message) => NativeMethods.MessageBoxW(_hwnd, message, Program.AppTitle, NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
+
+    private bool TryCloseWithUnsavedChanges()
+    {
+        if (ConfigurationSnapshotComparer.AreEquivalent(_initialRules, _rules))
+        {
+            Close();
+            return _closed;
+        }
+
+        switch (UnsavedConfigurationPrompt.Show(_hwnd, "highlighting configuration"))
+        {
+            case UnsavedConfigurationChoice.Save:
+                SaveAndClose();
+                return _closed;
+            case UnsavedConfigurationChoice.Discard:
+                Close();
+                return _closed;
+            default:
+                return false;
+        }
+    }
 
     private void Close()
     {

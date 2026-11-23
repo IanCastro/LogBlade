@@ -64,6 +64,8 @@ internal sealed class ParserStageEditorWindow
     private IntPtr _undoStageButton;
     private IntPtr _cancelButton;
     private DisplayParserMode _mode;
+    private DisplayParserStage? _initialStageSnapshot;
+    private DisplayParserRule? _initialRuleSnapshot;
     private bool _closed;
     private bool _updatingModeControls;
     private bool _updatingPreview;
@@ -205,7 +207,9 @@ internal sealed class ParserStageEditorWindow
         try
         {
             NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_SHOWDEFAULT);
-            AuxiliaryWindowRegistry.Register(modalHwnd);
+            AuxiliaryWindowRegistry.RegisterConfigurationWindow(
+                modalHwnd,
+                TryCloseWithUnsavedChanges);
             registered = true;
             NativeMethods.UpdateWindow(_hwnd);
             if (_createRuleMode && _nameEdit != IntPtr.Zero)
@@ -216,6 +220,12 @@ internal sealed class ParserStageEditorWindow
             NativeMethods.MSG msg;
             while (!_closed && NativeMethods.GetMessageW(out msg, IntPtr.Zero, 0, 0) > 0)
             {
+                if (UnsavedConfigurationPrompt.IsEscapeMessage(msg))
+                {
+                    TryCloseWithUnsavedChanges();
+                    continue;
+                }
+
                 if (!NativeMethods.IsDialogMessageW(_hwnd, ref msg))
                 {
                     NativeMethods.TranslateMessage(ref msg);
@@ -341,6 +351,9 @@ internal sealed class ParserStageEditorWindow
                     }
 
                     break;
+                case NativeMethods.WM_CLOSE:
+                    self.TryCloseWithUnsavedChanges();
+                    return IntPtr.Zero;
                 case NativeMethods.WM_DESTROY:
                     self._closed = true;
                     return IntPtr.Zero;
@@ -408,6 +421,15 @@ internal sealed class ParserStageEditorWindow
 
         UpdateModeUi();
         UpdateUndoStageButton();
+        if (_createRuleMode)
+        {
+            _initialRuleSnapshot = CreateCurrentRuleSnapshot();
+        }
+        else
+        {
+            _initialStageSnapshot = CreateStageFromControls();
+        }
+
         UpdatePreview();
     }
 
@@ -571,6 +593,48 @@ internal sealed class ParserStageEditorWindow
         LoadStageIntoControls(stage);
         UpdateUndoStageButton();
         UpdatePreview();
+    }
+
+    private DisplayParserRule CreateCurrentRuleSnapshot()
+    {
+        List<DisplayParserStage> stages = CloneStages(_previousStages);
+        stages.Add(CreateStageFromControls());
+        return new DisplayParserRule
+        {
+            Name = GetWindowText(_nameEdit),
+            FileNameRegex = GetOptionalFileNameRegex(),
+            Stages = stages,
+            Sample = GetRuleSample()
+        };
+    }
+
+    private bool TryCloseWithUnsavedChanges()
+    {
+        bool unchanged = _createRuleMode
+            ? ConfigurationSnapshotComparer.AreEquivalent(
+                _initialRuleSnapshot,
+                CreateCurrentRuleSnapshot())
+            : ConfigurationSnapshotComparer.AreEquivalent(
+                _initialStageSnapshot,
+                CreateStageFromControls());
+        if (unchanged)
+        {
+            Close();
+            return _closed;
+        }
+
+        string configurationName = _createRuleMode ? "parser rule" : "parser stage";
+        switch (UnsavedConfigurationPrompt.Show(_hwnd, configurationName))
+        {
+            case UnsavedConfigurationChoice.Save:
+                SaveStage();
+                return _closed;
+            case UnsavedConfigurationChoice.Discard:
+                Close();
+                return _closed;
+            default:
+                return false;
+        }
     }
 
     private void Close()

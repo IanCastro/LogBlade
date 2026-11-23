@@ -389,7 +389,11 @@ internal sealed class RuleManagerWindow
             return;
         }
 
-        RuleEditorWindow editor = new(_rules, CopyRule(target), _onPreviewChanged);
+        RuleEditorWindow editor = new(
+            _rules,
+            CopyRule(target),
+            _onPreviewChanged,
+            savedRule => TrySaveEditedRule(target, savedRule));
         DisplayParserRule? saved;
         _ruleEditorOpen = true;
         _openRuleEditorTarget = target;
@@ -409,30 +413,6 @@ internal sealed class RuleManagerWindow
             return;
         }
 
-        int currentIndex = _rules.IndexOf(target);
-        if (currentIndex < 0)
-        {
-            ShowError("The edited rule is no longer available.");
-            PublishActiveRulePreview();
-            return;
-        }
-
-        bool editedActiveRule = _activeRuleName is not null &&
-            string.Equals(target.Name, _activeRuleName, StringComparison.OrdinalIgnoreCase);
-        string? nextActiveRuleName = editedActiveRule || _activeRuleName is null
-            ? saved.Name
-            : _activeRuleName;
-        List<DisplayParserRule> nextRules = new(_rules);
-        nextRules[currentIndex] = saved;
-        if (!TrySaveRules(nextRules))
-        {
-            PublishActiveRulePreview();
-            return;
-        }
-
-        _rules.Clear();
-        _rules.AddRange(nextRules);
-        _activeRuleName = nextActiveRuleName;
         ReloadList(saved.Name);
         PublishActiveRulePreview();
     }

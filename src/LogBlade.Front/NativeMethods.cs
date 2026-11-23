@@ -192,11 +192,14 @@ internal static class NativeMethods
     public const int WHEEL_DELTA = 120;
     public const int MB_OK = 0x00000000;
     public const int MB_YESNO = 0x00000004;
+    public const int MB_YESNOCANCEL = 0x00000003;
     public const int MB_ICONERROR = 0x00000010;
     public const int MB_ICONWARNING = 0x00000030;
     public const int MB_ICONQUESTION = 0x00000020;
     public const int MB_ICONINFORMATION = 0x00000040;
+    public const int MB_DEFBUTTON3 = 0x00000200;
     public const int IDYES = 6;
+    public const int IDNO = 7;
     public const int EN_CHANGE = 0x0300;
     public const int LBN_SELCHANGE = 1;
     public const int LBN_DBLCLK = 2;

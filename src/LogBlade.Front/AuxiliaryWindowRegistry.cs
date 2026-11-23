@@ -1,10 +1,18 @@
 using System;
 using System.Collections.Generic;
 
+internal enum ConfigurationWindowCloseResult
+{
+    None,
+    Closed,
+    KeptOpen
+}
+
 internal static class AuxiliaryWindowRegistry
 {
     private static readonly List<IntPtr> s_openWindows = new();
     private static readonly HashSet<IntPtr> s_hiddenByMainWindow = new();
+    private static readonly Dictionary<IntPtr, Func<bool>> s_configurationCloseHandlers = new();
     private static bool s_mainWindowMinimized;
 
     public static void Register(IntPtr hwnd)
@@ -22,10 +30,48 @@ internal static class AuxiliaryWindowRegistry
         }
     }
 
+    public static void RegisterConfigurationWindow(IntPtr hwnd, Func<bool> tryClose)
+    {
+        ArgumentNullException.ThrowIfNull(tryClose);
+        Register(hwnd);
+        if (hwnd != IntPtr.Zero)
+        {
+            s_configurationCloseHandlers[hwnd] = tryClose;
+        }
+    }
+
     public static void Unregister(IntPtr hwnd)
     {
         s_openWindows.Remove(hwnd);
         s_hiddenByMainWindow.Remove(hwnd);
+        s_configurationCloseHandlers.Remove(hwnd);
+    }
+
+    public static ConfigurationWindowCloseResult TryCloseTopConfigurationWindow()
+    {
+        for (int i = s_openWindows.Count - 1; i >= 0; i--)
+        {
+            IntPtr hwnd = s_openWindows[i];
+            if (!s_configurationCloseHandlers.TryGetValue(hwnd, out Func<bool>? tryClose))
+            {
+                continue;
+            }
+
+            if (!NativeMethods.IsWindow(hwnd))
+            {
+                s_openWindows.RemoveAt(i);
+                s_hiddenByMainWindow.Remove(hwnd);
+                s_configurationCloseHandlers.Remove(hwnd);
+                continue;
+            }
+
+            bool closeAccepted = tryClose();
+            return closeAccepted && !NativeMethods.IsWindow(hwnd)
+                ? ConfigurationWindowCloseResult.Closed
+                : ConfigurationWindowCloseResult.KeptOpen;
+        }
+
+        return ConfigurationWindowCloseResult.None;
     }
 
     public static void CloseAll()
@@ -33,6 +79,7 @@ internal static class AuxiliaryWindowRegistry
         IntPtr[] openWindows = s_openWindows.ToArray();
         s_openWindows.Clear();
         s_hiddenByMainWindow.Clear();
+        s_configurationCloseHandlers.Clear();
         s_mainWindowMinimized = false;
 
         for (int i = openWindows.Length - 1; i >= 0; i--)

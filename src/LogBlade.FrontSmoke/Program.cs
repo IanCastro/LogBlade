@@ -48,6 +48,7 @@ internal static class Program
             Run("parser rule sample bounds", RunParserRuleSampleBounds);
             Run("parser stage sample preservation", RunParserStageSamplePreservation);
             Run("parser processing equivalence", RunParserProcessingEquivalence);
+            Run("unsaved configuration tracking", RunUnsavedConfigurationTracking);
             Run("automatic parser selection", RunAutomaticParserSelection);
             Run("search input visibility", RunSearchInputVisibility);
             Run("manual search reordering", RunManualSearchReordering);
@@ -668,6 +669,146 @@ internal static class Program
             "parser processing accepts matching null",
             DisplayParserRuleProcessingComparer.AreEquivalent(null, null),
             true);
+    }
+
+    private static void RunUnsavedConfigurationTracking()
+    {
+        AssertEqual(
+            "unsaved prompt maps Yes to save",
+            UnsavedConfigurationPrompt.ResolveChoice(NativeMethods.IDYES),
+            UnsavedConfigurationChoice.Save);
+        AssertEqual(
+            "unsaved prompt maps No to discard",
+            UnsavedConfigurationPrompt.ResolveChoice(NativeMethods.IDNO),
+            UnsavedConfigurationChoice.Discard);
+        AssertEqual(
+            "unsaved prompt maps Cancel to keep editing",
+            UnsavedConfigurationPrompt.ResolveChoice(NativeMethods.IDCANCEL),
+            UnsavedConfigurationChoice.KeepEditing);
+        AssertEqual(
+            "unsaved prompt keeps editing when the dialog fails",
+            UnsavedConfigurationPrompt.ResolveChoice(0),
+            UnsavedConfigurationChoice.KeepEditing);
+
+        var originalHighlights = new List<HighlightRule>
+        {
+            new()
+            {
+                Enabled = true,
+                Pattern = "ERROR",
+                IgnoreCase = true,
+                InvertMatch = false,
+                Bold = true,
+                Italic = false,
+                BackgroundColor = "#112233",
+                ForegroundColor = "#F1F1F1"
+            },
+            new()
+            {
+                Enabled = false,
+                Pattern = "WARN",
+                IgnoreCase = false,
+                InvertMatch = true,
+                Bold = false,
+                Italic = true,
+                BackgroundColor = "#445566",
+                ForegroundColor = "#A0A0A0"
+            }
+        };
+        List<HighlightRule> currentHighlights = originalHighlights.ConvertAll(rule => rule.Clone());
+        AssertEqual(
+            "matching highlighting configuration is unchanged",
+            ConfigurationSnapshotComparer.AreEquivalent(originalHighlights, currentHighlights),
+            true);
+        currentHighlights[0].Pattern = "FATAL";
+        AssertEqual(
+            "highlighting pattern change is detected",
+            ConfigurationSnapshotComparer.AreEquivalent(originalHighlights, currentHighlights),
+            false);
+        currentHighlights[0].Pattern = originalHighlights[0].Pattern;
+        AssertEqual(
+            "restored highlighting pattern is unchanged",
+            ConfigurationSnapshotComparer.AreEquivalent(originalHighlights, currentHighlights),
+            true);
+        (currentHighlights[0], currentHighlights[1]) = (currentHighlights[1], currentHighlights[0]);
+        AssertEqual(
+            "highlighting order change is detected",
+            ConfigurationSnapshotComparer.AreEquivalent(originalHighlights, currentHighlights),
+            false);
+        currentHighlights = originalHighlights.ConvertAll(rule => rule.Clone());
+        currentHighlights[0].ForegroundColor = "#FFFFFF";
+        AssertEqual(
+            "highlighting style change is detected",
+            ConfigurationSnapshotComparer.AreEquivalent(originalHighlights, currentHighlights),
+            false);
+
+        DisplayParserRule originalRule = new()
+        {
+            Name = "Orders",
+            FileNameRegex = @"orders-.*\.log",
+            Sample = "sample",
+            Stages = new List<DisplayParserStage>
+            {
+                new()
+                {
+                    Mode = DisplayParserMode.Regex,
+                    Rule = "(?<message>.*)",
+                    Template = "${message}"
+                },
+                new()
+                {
+                    Mode = DisplayParserMode.Filter,
+                    Rule = "ERROR",
+                    UseRegex = true,
+                    IgnoreCase = true,
+                    InvertMatch = false
+                }
+            }
+        };
+        DisplayParserRule currentRule = originalRule.Clone();
+        AssertEqual(
+            "matching parser rule is unchanged",
+            ConfigurationSnapshotComparer.AreEquivalent(originalRule, currentRule),
+            true);
+        currentRule.FileNameRegex = @"orders-.*\.txt";
+        AssertEqual(
+            "parser file name Regex change is detected",
+            ConfigurationSnapshotComparer.AreEquivalent(originalRule, currentRule),
+            false);
+        currentRule.FileNameRegex = originalRule.FileNameRegex;
+        currentRule.Sample = "changed sample";
+        AssertEqual(
+            "parser sample change is detected",
+            ConfigurationSnapshotComparer.AreEquivalent(originalRule, currentRule),
+            false);
+        currentRule.Sample = originalRule.Sample;
+        (currentRule.Stages[0], currentRule.Stages[1]) = (currentRule.Stages[1], currentRule.Stages[0]);
+        AssertEqual(
+            "parser stage order change is detected",
+            ConfigurationSnapshotComparer.AreEquivalent(originalRule, currentRule),
+            false);
+
+        DisplayParserStage originalStage = originalRule.Stages[1].Clone();
+        DisplayParserStage currentStage = originalStage.Clone();
+        AssertEqual(
+            "matching parser stage is unchanged",
+            ConfigurationSnapshotComparer.AreEquivalent(originalStage, currentStage),
+            true);
+        currentStage.InvertMatch = true;
+        AssertEqual(
+            "parser Filter option change is detected",
+            ConfigurationSnapshotComparer.AreEquivalent(originalStage, currentStage),
+            false);
+        currentStage.InvertMatch = originalStage.InvertMatch;
+        AssertEqual(
+            "restored parser Filter option is unchanged",
+            ConfigurationSnapshotComparer.AreEquivalent(originalStage, currentStage),
+            true);
+        currentStage.Template = "changed output template";
+        AssertEqual(
+            "parser stage persisted template change is detected",
+            ConfigurationSnapshotComparer.AreEquivalent(originalStage, currentStage),
+            false);
     }
 
     private static void RunAutomaticParserSelection()

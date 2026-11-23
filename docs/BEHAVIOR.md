@@ -44,6 +44,14 @@ Todos os patterns Regex do Search, Filter, stage Regex e Regex Replace usam o en
 
 O preview em tempo real so recria readers e reinicia searches quando o pipeline efetivo muda. Publicacoes repetidas da mesma configuracao e alteracoes apenas em nome, amostra ou propriedades ignoradas pelo modo do stage nao recalculam a janela principal.
 
+## Configuracoes nao salvas
+
+- `Configure Highlighting`, `Add/Edit Parser Rule` e `Add/Edit Parser Stage` comparam seu estado atual com o estado exibido inicialmente. Alterar e restaurar exatamente os valores, a ordem, os estilos ou as cores nao deixa a configuracao pendente.
+- Fechar uma configuracao pendente pelo `X`, `Alt+F4` ou `Esc` oferece `Yes` para salvar, `No` para descartar e `Cancel` para continuar editando. `Cancel` e a opcao padrao. Erro de validacao ou gravacao durante `Yes` mantem o editor aberto.
+- O botao visivel `Cancel` descarta diretamente, sem alerta. Campos usados apenas pelo preview e que nao fazem parte da configuracao persistida nao contam como alteracao.
+- Ao encerrar o LogBlade, editores aninhados sao resolvidos do mais interno para o externo. Cancelar um alerta ou falhar ao salvar interrompe o encerramento da aplicacao.
+- `Configure Parser Rules` nao mostra esse alerta porque suas operacoes sao persistidas imediatamente.
+
 ### Estagios Filter
 
 Um estagio `Filter` avalia cada linha explicita existente naquele ponto da cadeia. Linhas que nao satisfazem o pattern sao removidas; cada linha aprovada continua de forma independente pelos estagios seguintes. `Filter` suporta texto literal ou Regex, `Ignore case` e `Invert match`.

@@ -24,6 +24,8 @@ internal sealed class RuleEditorWindow
     private readonly string _defaultSample;
     private readonly List<DisplayParserStage> _stages;
     private readonly Action<DisplayParserRule?>? _onPreviewChanged;
+    private readonly Func<DisplayParserRule, string?>? _saveRule;
+    private DisplayParserRule? _initialSnapshot;
     private IntPtr _hwnd;
     private IntPtr _owner;
     private IntPtr _font;
@@ -85,17 +87,33 @@ internal sealed class RuleEditorWindow
     {
     }
 
+    public RuleEditorWindow(
+        IReadOnlyList<DisplayParserRule> existingRules,
+        DisplayParserRule initialRule,
+        Action<DisplayParserRule?>? onPreviewChanged,
+        Func<DisplayParserRule, string?> saveRule)
+        : this(
+            existingRules,
+            initialRule,
+            defaultSample: string.Empty,
+            onPreviewChanged,
+            saveRule)
+    {
+    }
+
     private RuleEditorWindow(
         IReadOnlyList<DisplayParserRule> existingRules,
         DisplayParserRule? initialRule,
         string defaultSample,
-        Action<DisplayParserRule?>? onPreviewChanged)
+        Action<DisplayParserRule?>? onPreviewChanged,
+        Func<DisplayParserRule, string?>? saveRule = null)
     {
         _existingRules = existingRules;
         _initialRule = initialRule;
         _originalName = initialRule?.Name;
         _defaultSample = defaultSample;
         _onPreviewChanged = onPreviewChanged;
+        _saveRule = saveRule;
         _stages = initialRule is null
             ? new List<DisplayParserStage>()
             : initialRule.Stages.ConvertAll(stage => stage.Clone());
@@ -114,13 +132,21 @@ internal sealed class RuleEditorWindow
         try
         {
             NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_SHOWDEFAULT);
-            AuxiliaryWindowRegistry.Register(modalHwnd);
+            AuxiliaryWindowRegistry.RegisterConfigurationWindow(
+                modalHwnd,
+                TryCloseWithUnsavedChanges);
             registered = true;
             NativeMethods.UpdateWindow(_hwnd);
 
             NativeMethods.MSG msg;
             while (!_closed && NativeMethods.GetMessageW(out msg, IntPtr.Zero, 0, 0) > 0)
             {
+                if (UnsavedConfigurationPrompt.IsEscapeMessage(msg))
+                {
+                    TryCloseWithUnsavedChanges();
+                    continue;
+                }
+
                 if (!NativeMethods.IsDialogMessageW(_hwnd, ref msg))
                 {
                     NativeMethods.TranslateMessage(ref msg);
@@ -249,7 +275,8 @@ internal sealed class RuleEditorWindow
                         return IntPtr.Zero;
                     }
 
-                    break;
+                    self.TryCloseWithUnsavedChanges();
+                    return IntPtr.Zero;
                 case NativeMethods.WM_DESTROY:
                     self._closed = true;
                     return IntPtr.Zero;
@@ -303,6 +330,7 @@ internal sealed class RuleEditorWindow
 
         ReloadStagesList(_stages.Count == 0 ? -1 : 0);
         Layout();
+        _initialSnapshot = CreateCurrentSnapshot();
         UpdatePreview();
         PublishLivePreview();
     }
@@ -538,8 +566,49 @@ internal sealed class RuleEditorWindow
             return;
         }
 
+        string? saveError = _saveRule?.Invoke(rule);
+        if (!string.IsNullOrEmpty(saveError))
+        {
+            ShowError(saveError);
+            return;
+        }
+
         SavedRule = rule;
         Close();
+    }
+
+    private DisplayParserRule CreateCurrentSnapshot() => new()
+    {
+        Name = GetWindowText(_nameEdit),
+        FileNameRegex = GetOptionalFileNameRegex(),
+        Stages = CloneStages(),
+        Sample = GetWindowText(_sampleEdit)
+    };
+
+    private bool TryCloseWithUnsavedChanges()
+    {
+        if (_stageEditorOpen)
+        {
+            return false;
+        }
+
+        if (ConfigurationSnapshotComparer.AreEquivalent(_initialSnapshot, CreateCurrentSnapshot()))
+        {
+            Close();
+            return _closed;
+        }
+
+        switch (UnsavedConfigurationPrompt.Show(_hwnd, "parser rule"))
+        {
+            case UnsavedConfigurationChoice.Save:
+                SaveRule();
+                return _closed;
+            case UnsavedConfigurationChoice.Discard:
+                Close();
+                return _closed;
+            default:
+                return false;
+        }
     }
 
     private void Close()

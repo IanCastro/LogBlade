@@ -1,0 +1,118 @@
+using System;
+using System.Collections.Generic;
+
+internal enum UnsavedConfigurationChoice
+{
+    Save,
+    Discard,
+    KeepEditing
+}
+
+internal static class UnsavedConfigurationPrompt
+{
+    public static UnsavedConfigurationChoice Show(IntPtr owner, string configurationName)
+    {
+        int result = NativeMethods.MessageBoxW(
+            owner,
+            $"The {configurationName} has unsaved changes.\r\n\r\n" +
+            "Yes: Save changes\r\n" +
+            "No: Discard changes\r\n" +
+            "Cancel: Keep editing",
+            Program.AppTitle,
+            NativeMethods.MB_YESNOCANCEL |
+            NativeMethods.MB_ICONWARNING |
+            NativeMethods.MB_DEFBUTTON3);
+        return ResolveChoice(result);
+    }
+
+    internal static UnsavedConfigurationChoice ResolveChoice(int messageBoxResult) =>
+        messageBoxResult switch
+        {
+            NativeMethods.IDYES => UnsavedConfigurationChoice.Save,
+            NativeMethods.IDNO => UnsavedConfigurationChoice.Discard,
+            _ => UnsavedConfigurationChoice.KeepEditing
+        };
+
+    public static bool IsEscapeMessage(NativeMethods.MSG message) =>
+        message.message == NativeMethods.WM_KEYDOWN &&
+        message.wParam.ToInt32() == NativeMethods.VK_ESCAPE;
+}
+
+internal static class ConfigurationSnapshotComparer
+{
+    public static bool AreEquivalent(
+        IReadOnlyList<HighlightRule> left,
+        IReadOnlyList<HighlightRule> right)
+    {
+        if (left.Count != right.Count)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < left.Count; i++)
+        {
+            HighlightRule leftRule = left[i];
+            HighlightRule rightRule = right[i];
+            if (leftRule.Enabled != rightRule.Enabled ||
+                !TextEquals(leftRule.Pattern, rightRule.Pattern) ||
+                leftRule.IgnoreCase != rightRule.IgnoreCase ||
+                leftRule.InvertMatch != rightRule.InvertMatch ||
+                leftRule.Bold != rightRule.Bold ||
+                leftRule.Italic != rightRule.Italic ||
+                !TextEquals(leftRule.BackgroundColor, rightRule.BackgroundColor) ||
+                !TextEquals(leftRule.ForegroundColor, rightRule.ForegroundColor))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    public static bool AreEquivalent(DisplayParserRule? left, DisplayParserRule? right)
+    {
+        if (ReferenceEquals(left, right))
+        {
+            return true;
+        }
+
+        if (left is null || right is null ||
+            !TextEquals(left.Name, right.Name) ||
+            !TextEquals(left.FileNameRegex, right.FileNameRegex) ||
+            !TextEquals(left.Sample, right.Sample) ||
+            left.Stages.Count != right.Stages.Count)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < left.Stages.Count; i++)
+        {
+            if (!AreEquivalent(left.Stages[i], right.Stages[i]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    public static bool AreEquivalent(DisplayParserStage? left, DisplayParserStage? right)
+    {
+        if (ReferenceEquals(left, right))
+        {
+            return true;
+        }
+
+        return left is not null &&
+            right is not null &&
+            left.Mode == right.Mode &&
+            TextEquals(left.Rule, right.Rule) &&
+            TextEquals(left.Template, right.Template) &&
+            left.UseRegex == right.UseRegex &&
+            left.IgnoreCase == right.IgnoreCase &&
+            left.InvertMatch == right.InvertMatch;
+    }
+
+    private static bool TextEquals(string? left, string? right) =>
+        string.Equals(left, right, StringComparison.Ordinal);
+}
