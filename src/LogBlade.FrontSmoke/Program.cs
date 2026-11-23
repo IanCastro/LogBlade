@@ -41,6 +41,7 @@ internal static class Program
             Run("text truncation", RunTextTruncation);
             Run("file size formatting", RunFileSizeFormatting);
             Run("dark theme palette", RunAppThemePalette);
+            Run("live theme switching", RunLiveThemeSwitching);
             Run("theme toolbar", RunThemeToolbar);
             Run("multiline edit normalization", RunMultilineEditNormalization);
             Run("clipboard headers", RunClipboardHeaders);
@@ -227,6 +228,44 @@ internal static class Program
         AssertEqual("dark header", AppTheme.HeaderColor, NativeMethods.RGB(51, 51, 55));
         AssertEqual("dark pressed control", AppTheme.PressedColor, NativeMethods.RGB(63, 63, 70));
         AssertEqual("dark keyboard focus", AppTheme.FocusColor, NativeMethods.RGB(241, 241, 241));
+    }
+
+    private static void RunLiveThemeSwitching()
+    {
+        IntPtr initialBackgroundBrush = AppTheme.BackgroundBrush;
+        using (AppTheme.PreparedThemeResources unused = AppTheme.PreparePalette(ThemeSettingsStore.LightPalette))
+        {
+            AssertEqual(
+                "preparing light theme does not change active mode",
+                AppTheme.NativeMode,
+                ThemeNativeMode.Dark);
+            AssertEqual(
+                "preparing light theme does not change active background",
+                AppTheme.BackgroundColor,
+                NativeMethods.RGB(30, 30, 30));
+        }
+
+        using (AppTheme.PreparedThemeResources light = AppTheme.PreparePalette(ThemeSettingsStore.LightPalette))
+        {
+            AppTheme.ApplyPreparedPalette(light, Array.Empty<IntPtr>());
+        }
+
+        AssertEqual("live theme switches native mode", AppTheme.NativeMode, ThemeNativeMode.Light);
+        AssertEqual("live theme switches background", AppTheme.BackgroundColor, NativeMethods.RGB(255, 255, 255));
+        AssertEqual("live theme switches surface", AppTheme.SurfaceColor, NativeMethods.RGB(240, 240, 240));
+        AssertEqual(
+            "live theme replaces background brush",
+            AppTheme.BackgroundBrush == initialBackgroundBrush,
+            false);
+
+        using (AppTheme.PreparedThemeResources dark = AppTheme.PreparePalette(ThemeSettingsStore.DefaultPalette))
+        {
+            AppTheme.ApplyPreparedPalette(dark, Array.Empty<IntPtr>());
+        }
+
+        AssertEqual("live theme restores native mode", AppTheme.NativeMode, ThemeNativeMode.Dark);
+        AssertEqual("live theme restores background", AppTheme.BackgroundColor, NativeMethods.RGB(30, 30, 30));
+        AssertEqual("live theme restores text", AppTheme.TextColor, NativeMethods.RGB(241, 241, 241));
     }
 
     private static void RunThemeToolbar()

@@ -81,7 +81,7 @@ internal sealed class TextReferenceWindow : IDisposable
             hInstance = NativeMethods.GetModuleHandleW(null),
             hIcon = AppIcon.Big,
             hCursor = NativeMethods.LoadCursorW(IntPtr.Zero, NativeMethods.IDC_ARROW),
-            hbrBackground = AppTheme.SurfaceBrush,
+            hbrBackground = IntPtr.Zero,
             lpszClassName = WindowClassName,
             hIconSm = AppIcon.Small
         };
@@ -156,6 +156,8 @@ internal sealed class TextReferenceWindow : IDisposable
                 case NativeMethods.WM_CTLCOLORBTN:
                 case NativeMethods.WM_CTLCOLORSTATIC:
                     return AppTheme.HandleControlColor(msg, wParam, lParam, AppTheme.SurfaceBrush);
+                case NativeMethods.WM_ERASEBKGND:
+                    return AppTheme.EraseBackground(hwnd, wParam, AppTheme.SurfaceBrush);
                 case NativeMethods.WM_SIZE:
                     self.Layout();
                     return IntPtr.Zero;

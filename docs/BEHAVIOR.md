@@ -52,6 +52,13 @@ O preview em tempo real so recria readers e reinicia searches quando o pipeline 
 - Ao encerrar o LogBlade, editores aninhados sao resolvidos do mais interno para o externo. Cancelar um alerta ou falhar ao salvar interrompe o encerramento da aplicacao.
 - `Configure Parser Rules` nao mostra esse alerta porque suas operacoes sao persistidas imediatamente.
 
+## Temas
+
+- O checkbox `Dark mode` alterna imediatamente entre `dark-theme` e `light-theme` na janela principal e em todas as janelas auxiliares abertas no mesmo processo.
+- Antes da troca, o tema de destino e validado, seus recursos GDI sao preparados e a escolha e persistida em `app-settings.json`. Qualquer falha preserva integralmente o tema atual e restaura o checkbox.
+- A troca reaplica title bars, controles nativos, ComboBoxes, tooltips, Rich Edit, panes, grids e janelas Detached sem recriar readers ou alterar parser, Filters, scroll, selecao ou highlighting.
+- Arquivos `.lbt` nao sao monitorados nem recarregados automaticamente. Outras instancias abertas mantem seu proprio tema ate uma troca local ou nova inicializacao.
+
 ### Estagios Filter
 
 Um estagio `Filter` avalia cada linha explicita existente naquele ponto da cadeia. Linhas que nao satisfazem o pattern sao removidas; cada linha aprovada continua de forma independente pelos estagios seguintes. `Filter` suporta texto literal ou Regex, `Ignore case` e `Invert match`.

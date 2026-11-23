@@ -617,7 +617,7 @@ internal sealed class ViewportPaneWindow : IDisposable
                 lpfnWndProc = s_wndProc,
                 hInstance = hInstance,
                 hCursor = NativeMethods.LoadCursorW(IntPtr.Zero, NativeMethods.IDC_ARROW),
-                hbrBackground = AppTheme.BackgroundBrush,
+                hbrBackground = IntPtr.Zero,
                 lpszClassName = WindowClassName
             };
 

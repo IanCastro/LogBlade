@@ -166,7 +166,7 @@ internal sealed class DetachedFilterWindow : IDisposable
             hInstance = NativeMethods.GetModuleHandleW(null),
             hIcon = AppIcon.Big,
             hCursor = NativeMethods.LoadCursorW(IntPtr.Zero, NativeMethods.IDC_ARROW),
-            hbrBackground = AppTheme.BackgroundBrush,
+            hbrBackground = IntPtr.Zero,
             lpszClassName = WindowClassName,
             hIconSm = AppIcon.Small
         };

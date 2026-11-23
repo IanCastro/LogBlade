@@ -64,6 +64,7 @@ internal static class NativeMethods
     public const uint SWP_SHOWWINDOW = 0x0040;
     public const uint SWP_HIDEWINDOW = 0x0080;
     public const uint RDW_INVALIDATE = 0x0001;
+    public const uint RDW_ERASE = 0x0004;
     public const uint RDW_UPDATENOW = 0x0100;
     public const uint RDW_FRAME = 0x0400;
     public const uint RDW_ALLCHILDREN = 0x0080;

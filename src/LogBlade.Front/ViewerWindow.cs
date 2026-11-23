@@ -579,7 +579,7 @@ internal sealed class ViewerWindow
             hInstance = hInstance,
             hIcon = AppIcon.Big,
             hCursor = NativeMethods.LoadCursorW(IntPtr.Zero, NativeMethods.IDC_ARROW),
-            hbrBackground = AppTheme.BackgroundBrush,
+            hbrBackground = IntPtr.Zero,
             lpszClassName = className,
             hIconSm = AppIcon.Small
         };
@@ -6367,34 +6367,61 @@ internal sealed class ViewerWindow
     {
         bool darkMode = IsButtonChecked(_darkModeCheckbox);
         string themeName = GetBuiltInThemeName(darkMode);
-        if (!ApplicationSettingsStore.TrySetTheme(themeName, out string? error))
+        ThemePalette palette = ThemeSettingsStore.LoadOrCreate(themeName, out string? loadError);
+        if (loadError is not null)
         {
-            SetButtonChecked(_darkModeCheckbox, !darkMode);
-            AppLog.Instance.Error(
-                "settings.theme_save.failed",
-                "failed",
-                new LogField("theme", themeName),
-                new LogField("path", ApplicationSettingsStore.StorePath),
-                new LogField("message", error ?? "unknown error"));
-            NativeMethods.MessageBoxW(
-                _hwnd,
-                "Could not save theme: " + (error ?? "unknown error"),
-                Program.AppTitle,
-                NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
+            RejectThemeChange(themeName, "Could not load theme: " + loadError);
             return;
         }
 
+        AppTheme.PreparedThemeResources prepared;
+        try
+        {
+            prepared = AppTheme.PreparePalette(palette);
+        }
+        catch (InvalidOperationException ex)
+        {
+            RejectThemeChange(themeName, "Could not prepare theme: " + ex.Message);
+            return;
+        }
+
+        using (prepared)
+        {
+            if (!ApplicationSettingsStore.TrySetTheme(themeName, out string? saveError))
+            {
+                RejectThemeChange(themeName, "Could not save theme: " + (saveError ?? "unknown error"));
+                return;
+            }
+
+            IntPtr[] auxiliaryWindows = AuxiliaryWindowRegistry.GetOpenWindowsSnapshot();
+            var themeWindows = new List<IntPtr>(auxiliaryWindows.Length + 1) { _hwnd };
+            themeWindows.AddRange(auxiliaryWindows);
+            AppTheme.ApplyPreparedPalette(prepared, themeWindows);
+        }
+
+        _configuredThemeName = themeName;
+        AppTheme.ApplyTooltip(_tooltipWindow);
         AppLog.Instance.Info(
-            "settings.theme_save.succeeded",
-            "saved",
+            "settings.theme_change.succeeded",
+            "applied",
             new LogField("theme", themeName),
             new LogField("path", ApplicationSettingsStore.StorePath));
-        _configuredThemeName = themeName;
+    }
+
+    private void RejectThemeChange(string themeName, string error)
+    {
+        SetButtonChecked(_darkModeCheckbox, IsDarkMode(_configuredThemeName));
+        AppLog.Instance.Error(
+            "settings.theme_change.failed",
+            "failed",
+            new LogField("theme", themeName),
+            new LogField("path", ApplicationSettingsStore.StorePath),
+            new LogField("message", error));
         NativeMethods.MessageBoxW(
             _hwnd,
-            "Theme saved. Restart LogBlade to apply it.",
+            error + Environment.NewLine + Environment.NewLine + "The current theme remains active.",
             Program.AppTitle,
-            NativeMethods.MB_OK | NativeMethods.MB_ICONINFORMATION);
+            NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
     }
 
     private void OnCommand(IntPtr wParam, IntPtr lParam)

@@ -47,6 +47,24 @@ internal static class AuxiliaryWindowRegistry
         s_configurationCloseHandlers.Remove(hwnd);
     }
 
+    public static IntPtr[] GetOpenWindowsSnapshot()
+    {
+        for (int i = s_openWindows.Count - 1; i >= 0; i--)
+        {
+            IntPtr hwnd = s_openWindows[i];
+            if (NativeMethods.IsWindow(hwnd))
+            {
+                continue;
+            }
+
+            s_openWindows.RemoveAt(i);
+            s_hiddenByMainWindow.Remove(hwnd);
+            s_configurationCloseHandlers.Remove(hwnd);
+        }
+
+        return s_openWindows.ToArray();
+    }
+
     public static ConfigurationWindowCloseResult TryCloseTopConfigurationWindow()
     {
         for (int i = s_openWindows.Count - 1; i >= 0; i--)

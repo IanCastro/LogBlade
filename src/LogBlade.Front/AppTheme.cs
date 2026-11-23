@@ -4,6 +4,135 @@ using System.Text;
 
 internal static class AppTheme
 {
+    internal sealed class PreparedThemeResources : IDisposable
+    {
+        internal readonly ThemePalette Palette;
+        internal IntPtr BackgroundBrush;
+        internal IntPtr SurfaceBrush;
+        internal IntPtr ControlBrush;
+        internal IntPtr ButtonBrush;
+        internal IntPtr BorderBrush;
+        internal IntPtr GridLineBrush;
+        internal IntPtr TrailingAreaBrush;
+        internal IntPtr SelectionBrush;
+        internal IntPtr InactiveSelectionBrush;
+        internal IntPtr AccentBrush;
+        internal IntPtr ProgressBrush;
+        internal IntPtr HoverBrush;
+        internal IntPtr InteractiveBorderBrush;
+        internal IntPtr DataRowBrush;
+        internal IntPtr HeaderBrush;
+        internal IntPtr PressedBrush;
+        internal IntPtr FocusBrush;
+        internal IntPtr BorderPen;
+        internal IntPtr AccentPen;
+        internal IntPtr InteractiveBorderPen;
+        internal IntPtr CheckmarkPen;
+        internal IntPtr DisabledCheckmarkPen;
+        private bool _transferred;
+
+        internal PreparedThemeResources(ThemePalette palette)
+        {
+            Palette = palette;
+            try
+            {
+                BackgroundBrush = CreateBrushObject(palette.Background);
+                SurfaceBrush = CreateBrushObject(palette.Surface);
+                ControlBrush = CreateBrushObject(palette.Control);
+                ButtonBrush = CreateBrushObject(palette.Button);
+                BorderBrush = CreateBrushObject(palette.Border);
+                GridLineBrush = CreateBrushObject(palette.GridLine);
+                TrailingAreaBrush = CreateBrushObject(palette.TrailingArea);
+                SelectionBrush = CreateBrushObject(palette.Selection);
+                InactiveSelectionBrush = CreateBrushObject(palette.InactiveSelection);
+                AccentBrush = CreateBrushObject(palette.Accent);
+                ProgressBrush = CreateBrushObject(palette.Progress);
+                HoverBrush = CreateBrushObject(palette.Hover);
+                InteractiveBorderBrush = CreateBrushObject(palette.InteractiveBorder);
+                DataRowBrush = CreateBrushObject(palette.DataRow);
+                HeaderBrush = CreateBrushObject(palette.Header);
+                PressedBrush = CreateBrushObject(palette.Pressed);
+                FocusBrush = CreateBrushObject(palette.Focus);
+                BorderPen = CreatePenObject(palette.Border);
+                AccentPen = CreatePenObject(palette.Accent);
+                InteractiveBorderPen = CreatePenObject(palette.InteractiveBorder);
+                CheckmarkPen = CreatePenObject(palette.Text, width: 2);
+                DisabledCheckmarkPen = CreatePenObject(palette.DisabledText, width: 2);
+            }
+            catch
+            {
+                Dispose();
+                throw;
+            }
+        }
+
+        internal void TransferToCurrent()
+        {
+            if (_transferred)
+            {
+                throw new InvalidOperationException("Theme resources were already applied.");
+            }
+
+            s_palette = Palette;
+            s_backgroundBrush = Take(ref BackgroundBrush);
+            s_surfaceBrush = Take(ref SurfaceBrush);
+            s_controlBrush = Take(ref ControlBrush);
+            s_buttonBrush = Take(ref ButtonBrush);
+            s_borderBrush = Take(ref BorderBrush);
+            s_gridLineBrush = Take(ref GridLineBrush);
+            s_trailingAreaBrush = Take(ref TrailingAreaBrush);
+            s_selectionBrush = Take(ref SelectionBrush);
+            s_inactiveSelectionBrush = Take(ref InactiveSelectionBrush);
+            s_accentBrush = Take(ref AccentBrush);
+            s_progressBrush = Take(ref ProgressBrush);
+            s_hoverBrush = Take(ref HoverBrush);
+            s_interactiveBorderBrush = Take(ref InteractiveBorderBrush);
+            s_dataRowBrush = Take(ref DataRowBrush);
+            s_headerBrush = Take(ref HeaderBrush);
+            s_pressedBrush = Take(ref PressedBrush);
+            s_focusBrush = Take(ref FocusBrush);
+            s_borderPen = Take(ref BorderPen);
+            s_accentPen = Take(ref AccentPen);
+            s_interactiveBorderPen = Take(ref InteractiveBorderPen);
+            s_checkmarkPen = Take(ref CheckmarkPen);
+            s_disabledCheckmarkPen = Take(ref DisabledCheckmarkPen);
+            _transferred = true;
+        }
+
+        public void Dispose()
+        {
+            DeleteObject(ref BackgroundBrush);
+            DeleteObject(ref SurfaceBrush);
+            DeleteObject(ref ControlBrush);
+            DeleteObject(ref ButtonBrush);
+            DeleteObject(ref BorderBrush);
+            DeleteObject(ref GridLineBrush);
+            DeleteObject(ref TrailingAreaBrush);
+            DeleteObject(ref SelectionBrush);
+            DeleteObject(ref InactiveSelectionBrush);
+            DeleteObject(ref AccentBrush);
+            DeleteObject(ref ProgressBrush);
+            DeleteObject(ref HoverBrush);
+            DeleteObject(ref InteractiveBorderBrush);
+            DeleteObject(ref DataRowBrush);
+            DeleteObject(ref HeaderBrush);
+            DeleteObject(ref PressedBrush);
+            DeleteObject(ref FocusBrush);
+            DeleteObject(ref BorderPen);
+            DeleteObject(ref AccentPen);
+            DeleteObject(ref InteractiveBorderPen);
+            DeleteObject(ref CheckmarkPen);
+            DeleteObject(ref DisabledCheckmarkPen);
+        }
+
+        private static IntPtr Take(ref IntPtr value)
+        {
+            IntPtr result = value;
+            value = IntPtr.Zero;
+            return result;
+        }
+    }
+
     private static ThemePalette s_palette = ThemeSettingsStore.DefaultPalette;
 
     public static int BackgroundColor => s_palette.Background;
@@ -32,6 +161,7 @@ internal static class AppTheme
     public static int HeaderColor => s_palette.Header;
     public static int PressedColor => s_palette.Pressed;
     public static int FocusColor => s_palette.Focus;
+    internal static ThemeNativeMode NativeMode => s_palette.NativeMode;
 
     private const nuint ButtonSubclassId = 0x4C424454;
     private const nuint ComboSubclassId = 0x4C42434D;
@@ -81,13 +211,95 @@ internal static class AppTheme
 
     public static void Initialize(ThemePalette palette)
     {
-        s_palette = palette ?? throw new ArgumentNullException(nameof(palette));
+        using PreparedThemeResources prepared = PreparePalette(palette);
+        ApplyPreparedPalette(prepared, Array.Empty<IntPtr>());
+    }
+
+    internal static PreparedThemeResources PreparePalette(ThemePalette palette) =>
+        new(palette ?? throw new ArgumentNullException(nameof(palette)));
+
+    internal static void ApplyPreparedPalette(
+        PreparedThemeResources prepared,
+        IReadOnlyList<IntPtr> topLevelWindows)
+    {
+        ArgumentNullException.ThrowIfNull(prepared);
+        ArgumentNullException.ThrowIfNull(topLevelWindows);
+
+        IntPtr[] previousObjects =
+        [
+            s_backgroundBrush,
+            s_surfaceBrush,
+            s_controlBrush,
+            s_buttonBrush,
+            s_borderBrush,
+            s_gridLineBrush,
+            s_trailingAreaBrush,
+            s_selectionBrush,
+            s_inactiveSelectionBrush,
+            s_accentBrush,
+            s_progressBrush,
+            s_hoverBrush,
+            s_interactiveBorderBrush,
+            s_dataRowBrush,
+            s_headerBrush,
+            s_pressedBrush,
+            s_focusBrush,
+            s_borderPen,
+            s_accentPen,
+            s_interactiveBorderPen,
+            s_checkmarkPen,
+            s_disabledCheckmarkPen
+        ];
+        prepared.TransferToCurrent();
+        try
+        {
+            ApplyNativeMode();
+
+            HashSet<IntPtr> roots = [];
+            for (int i = 0; i < topLevelWindows.Count; i++)
+            {
+                IntPtr hwnd = topLevelWindows[i];
+                if (hwnd == IntPtr.Zero || !NativeMethods.IsWindow(hwnd) || !roots.Add(hwnd))
+                {
+                    continue;
+                }
+
+                ApplyTopLevelWindow(hwnd);
+                ApplyChildren(hwnd);
+            }
+
+            foreach (IntPtr hwnd in roots)
+            {
+                NativeMethods.RedrawWindow(
+                    hwnd,
+                    IntPtr.Zero,
+                    IntPtr.Zero,
+                    NativeMethods.RDW_INVALIDATE |
+                    NativeMethods.RDW_ERASE |
+                    NativeMethods.RDW_FRAME |
+                    NativeMethods.RDW_ALLCHILDREN);
+            }
+        }
+        finally
+        {
+            for (int i = 0; i < previousObjects.Length; i++)
+            {
+                if (previousObjects[i] != IntPtr.Zero)
+                {
+                    NativeMethods.DeleteObject(previousObjects[i]);
+                }
+            }
+        }
+    }
+
+    private static void ApplyNativeMode()
+    {
         try
         {
             const int forceDarkMode = 2;
             const int forceLightMode = 3;
             NativeMethods.SetPreferredAppMode(
-                palette.NativeMode == ThemeNativeMode.Dark ? forceDarkMode : forceLightMode);
+                s_palette.NativeMode == ThemeNativeMode.Dark ? forceDarkMode : forceLightMode);
             NativeMethods.RefreshImmersiveColorPolicyState();
         }
         catch (DllNotFoundException)
@@ -96,24 +308,6 @@ internal static class AppTheme
         catch (EntryPointNotFoundException)
         {
         }
-
-        _ = BackgroundBrush;
-        _ = SurfaceBrush;
-        _ = ControlBrush;
-        _ = ButtonBrush;
-        _ = BorderBrush;
-        _ = GridLineBrush;
-        _ = TrailingAreaBrush;
-        _ = SelectionBrush;
-        _ = InactiveSelectionBrush;
-        _ = AccentBrush;
-        _ = ProgressBrush;
-        _ = HoverBrush;
-        _ = InteractiveBorderBrush;
-        _ = DataRowBrush;
-        _ = HeaderBrush;
-        _ = PressedBrush;
-        _ = FocusBrush;
     }
 
     public static void Dispose()
@@ -233,6 +427,28 @@ internal static class AppTheme
         catch (EntryPointNotFoundException)
         {
         }
+
+        if (className.StartsWith("RichEdit", StringComparison.OrdinalIgnoreCase))
+        {
+            NativeMethods.SendMessageW(
+                hwnd,
+                NativeMethods.EM_SETBKGNDCOLOR,
+                IntPtr.Zero,
+                new IntPtr(ControlColor));
+        }
+        else if (className.Equals(NativeMethods.TOOLTIPS_CLASS, StringComparison.OrdinalIgnoreCase))
+        {
+            NativeMethods.SendMessageW(
+                hwnd,
+                NativeMethods.TTM_SETTIPBKCOLOR,
+                new IntPtr(TooltipBackgroundColor),
+                IntPtr.Zero);
+            NativeMethods.SendMessageW(
+                hwnd,
+                NativeMethods.TTM_SETTIPTEXTCOLOR,
+                new IntPtr(TooltipTextColor),
+                IntPtr.Zero);
+        }
     }
 
     public static void ApplyComboPopup(IntPtr combo)
@@ -279,8 +495,18 @@ internal static class AppTheme
     public static void ApplyTooltip(IntPtr hwnd)
     {
         ApplyControl(hwnd);
-        NativeMethods.SendMessageW(hwnd, NativeMethods.TTM_SETTIPBKCOLOR, new IntPtr(TooltipBackgroundColor), IntPtr.Zero);
-        NativeMethods.SendMessageW(hwnd, NativeMethods.TTM_SETTIPTEXTCOLOR, new IntPtr(TooltipTextColor), IntPtr.Zero);
+    }
+
+    public static IntPtr EraseBackground(IntPtr hwnd, IntPtr hdc, IntPtr brush)
+    {
+        if (hwnd == IntPtr.Zero || hdc == IntPtr.Zero ||
+            !NativeMethods.GetClientRect(hwnd, out NativeMethods.RECT clientRect))
+        {
+            return IntPtr.Zero;
+        }
+
+        NativeMethods.FillRect(hdc, ref clientRect, brush);
+        return new IntPtr(1);
     }
 
     public static IntPtr HandleControlColor(uint message, IntPtr hdc, IntPtr control, IntPtr parentBrush)
@@ -304,11 +530,6 @@ internal static class AppTheme
     public static void ApplyRichEditBackground(IntPtr hwnd)
     {
         ApplyControl(hwnd);
-        NativeMethods.SendMessageW(
-            hwnd,
-            NativeMethods.EM_SETBKGNDCOLOR,
-            IntPtr.Zero,
-            new IntPtr(ControlColor));
     }
 
     public static bool IsKeyboardFocusVisible(IntPtr hwnd)
@@ -835,11 +1056,7 @@ internal static class AppTheme
     {
         if (brush == IntPtr.Zero)
         {
-            brush = NativeMethods.CreateSolidBrush(color);
-            if (brush == IntPtr.Zero)
-            {
-                throw new InvalidOperationException("Could not create theme brush.");
-            }
+            brush = CreateBrushObject(color);
         }
 
         return brush;
@@ -866,11 +1083,29 @@ internal static class AppTheme
     {
         if (pen == IntPtr.Zero)
         {
-            pen = NativeMethods.CreatePen(NativeMethods.PS_SOLID, width, color);
-            if (pen == IntPtr.Zero)
-            {
-                throw new InvalidOperationException("Could not create theme pen.");
-            }
+            pen = CreatePenObject(color, width);
+        }
+
+        return pen;
+    }
+
+    private static IntPtr CreateBrushObject(int color)
+    {
+        IntPtr brush = NativeMethods.CreateSolidBrush(color);
+        if (brush == IntPtr.Zero)
+        {
+            throw new InvalidOperationException("Could not create theme brush.");
+        }
+
+        return brush;
+    }
+
+    private static IntPtr CreatePenObject(int color, int width = 1)
+    {
+        IntPtr pen = NativeMethods.CreatePen(NativeMethods.PS_SOLID, width, color);
+        if (pen == IntPtr.Zero)
+        {
+            throw new InvalidOperationException("Could not create theme pen.");
         }
 
         return pen;

@@ -139,7 +139,7 @@ internal sealed class HighlightRuleManagerWindow
             hInstance = NativeMethods.GetModuleHandleW(null),
             hIcon = AppIcon.Big,
             hCursor = NativeMethods.LoadCursorW(IntPtr.Zero, NativeMethods.IDC_ARROW),
-            hbrBackground = AppTheme.BackgroundBrush,
+            hbrBackground = IntPtr.Zero,
             lpszClassName = WindowClassName,
             hIconSm = AppIcon.Small
         };
@@ -204,6 +204,8 @@ internal sealed class HighlightRuleManagerWindow
                 case NativeMethods.WM_CTLCOLORLISTBOX:
                 case NativeMethods.WM_CTLCOLORBTN:
                     return AppTheme.HandleControlColor(message, wParam, lParam, AppTheme.SurfaceBrush);
+                case NativeMethods.WM_ERASEBKGND:
+                    return AppTheme.EraseBackground(hwnd, wParam, AppTheme.BackgroundBrush);
                 case NativeMethods.WM_SIZE:
                     self.Layout();
                     return IntPtr.Zero;
