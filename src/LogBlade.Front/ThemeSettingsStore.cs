@@ -8,7 +8,8 @@ using System.Text.Json;
 internal enum ThemeNativeMode
 {
     Dark,
-    Light
+    Light,
+    System
 }
 
 internal sealed class ThemeSettings
@@ -68,6 +69,112 @@ internal sealed class ThemeSettings
     public string? Focus { get; set; }
 }
 
+internal readonly record struct ThemeColorSource(int Value, bool IsSystemColor)
+{
+    public int Resolve(Func<int, int> systemColorResolver) =>
+        IsSystemColor ? systemColorResolver(Value) : Value;
+}
+
+internal sealed record ThemeDefinition(
+    ThemeNativeMode NativeMode,
+    ThemeColorSource Background,
+    ThemeColorSource Surface,
+    ThemeColorSource Control,
+    ThemeColorSource Button,
+    ThemeColorSource Border,
+    ThemeColorSource GridLine,
+    ThemeColorSource Text,
+    ThemeColorSource MutedText,
+    ThemeColorSource DisabledText,
+    ThemeColorSource SecondaryText,
+    ThemeColorSource TooltipBackground,
+    ThemeColorSource TooltipText,
+    ThemeColorSource TrailingArea,
+    ThemeColorSource Selection,
+    ThemeColorSource SelectionText,
+    ThemeColorSource InactiveSelection,
+    ThemeColorSource Accent,
+    ThemeColorSource Progress,
+    ThemeColorSource Link,
+    ThemeColorSource LinkFocus,
+    ThemeColorSource Hover,
+    ThemeColorSource InteractiveBorder,
+    ThemeColorSource DataRow,
+    ThemeColorSource Header,
+    ThemeColorSource Pressed,
+    ThemeColorSource Focus)
+{
+    public bool FollowsWindowsHighContrast { get; init; }
+
+    public bool UsesSystemColors =>
+        Background.IsSystemColor ||
+        Surface.IsSystemColor ||
+        Control.IsSystemColor ||
+        Button.IsSystemColor ||
+        Border.IsSystemColor ||
+        GridLine.IsSystemColor ||
+        Text.IsSystemColor ||
+        MutedText.IsSystemColor ||
+        DisabledText.IsSystemColor ||
+        SecondaryText.IsSystemColor ||
+        TooltipBackground.IsSystemColor ||
+        TooltipText.IsSystemColor ||
+        TrailingArea.IsSystemColor ||
+        Selection.IsSystemColor ||
+        SelectionText.IsSystemColor ||
+        InactiveSelection.IsSystemColor ||
+        Accent.IsSystemColor ||
+        Progress.IsSystemColor ||
+        Link.IsSystemColor ||
+        LinkFocus.IsSystemColor ||
+        Hover.IsSystemColor ||
+        InteractiveBorder.IsSystemColor ||
+        DataRow.IsSystemColor ||
+        Header.IsSystemColor ||
+        Pressed.IsSystemColor ||
+        Focus.IsSystemColor;
+
+    public ThemePalette ResolveEffectivePalette(
+        bool? windowsHighContrastEnabled,
+        Func<int, int>? systemColorResolver = null) =>
+        FollowsWindowsHighContrast && windowsHighContrastEnabled != true
+            ? ThemeSettingsStore.HighContrastFallbackPalette
+            : ResolvePalette(systemColorResolver);
+
+    public ThemePalette ResolvePalette(Func<int, int>? systemColorResolver = null)
+    {
+        systemColorResolver ??= NativeMethods.GetSysColor;
+        return new ThemePalette(
+            NativeMode,
+            Background.Resolve(systemColorResolver),
+            Surface.Resolve(systemColorResolver),
+            Control.Resolve(systemColorResolver),
+            Button.Resolve(systemColorResolver),
+            Border.Resolve(systemColorResolver),
+            GridLine.Resolve(systemColorResolver),
+            Text.Resolve(systemColorResolver),
+            MutedText.Resolve(systemColorResolver),
+            DisabledText.Resolve(systemColorResolver),
+            SecondaryText.Resolve(systemColorResolver),
+            TooltipBackground.Resolve(systemColorResolver),
+            TooltipText.Resolve(systemColorResolver),
+            TrailingArea.Resolve(systemColorResolver),
+            Selection.Resolve(systemColorResolver),
+            SelectionText.Resolve(systemColorResolver),
+            InactiveSelection.Resolve(systemColorResolver),
+            Accent.Resolve(systemColorResolver),
+            Progress.Resolve(systemColorResolver),
+            Link.Resolve(systemColorResolver),
+            LinkFocus.Resolve(systemColorResolver),
+            Hover.Resolve(systemColorResolver),
+            InteractiveBorder.Resolve(systemColorResolver),
+            DataRow.Resolve(systemColorResolver),
+            Header.Resolve(systemColorResolver),
+            Pressed.Resolve(systemColorResolver),
+            Focus.Resolve(systemColorResolver));
+    }
+}
+
 internal sealed record ThemePalette(
     ThemeNativeMode NativeMode,
     int Background,
@@ -101,15 +208,72 @@ internal static class ThemeSettingsStore
 {
     public const string DefaultThemeName = "dark-theme";
     public const string LightThemeName = "light-theme";
+    public const string HighContrastThemeName = "high-contrast-theme";
 
-    public static ThemePalette DefaultPalette { get; } = ParseDefaultPalette();
+    private static readonly Dictionary<string, int> s_systemColors = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["Scrollbar"] = NativeMethods.COLOR_SCROLLBAR,
+        ["Desktop"] = NativeMethods.COLOR_DESKTOP,
+        ["ActiveCaption"] = NativeMethods.COLOR_ACTIVECAPTION,
+        ["InactiveCaption"] = NativeMethods.COLOR_INACTIVECAPTION,
+        ["Menu"] = NativeMethods.COLOR_MENU,
+        ["Window"] = NativeMethods.COLOR_WINDOW,
+        ["WindowFrame"] = NativeMethods.COLOR_WINDOWFRAME,
+        ["MenuText"] = NativeMethods.COLOR_MENUTEXT,
+        ["WindowText"] = NativeMethods.COLOR_WINDOWTEXT,
+        ["CaptionText"] = NativeMethods.COLOR_CAPTIONTEXT,
+        ["ActiveBorder"] = NativeMethods.COLOR_ACTIVEBORDER,
+        ["InactiveBorder"] = NativeMethods.COLOR_INACTIVEBORDER,
+        ["AppWorkspace"] = NativeMethods.COLOR_APPWORKSPACE,
+        ["Highlight"] = NativeMethods.COLOR_HIGHLIGHT,
+        ["HighlightText"] = NativeMethods.COLOR_HIGHLIGHTTEXT,
+        ["ButtonFace"] = NativeMethods.COLOR_BTNFACE,
+        ["ButtonShadow"] = NativeMethods.COLOR_BTNSHADOW,
+        ["GrayText"] = NativeMethods.COLOR_GRAYTEXT,
+        ["ButtonText"] = NativeMethods.COLOR_BTNTEXT,
+        ["InactiveCaptionText"] = NativeMethods.COLOR_INACTIVECAPTIONTEXT,
+        ["ButtonHighlight"] = NativeMethods.COLOR_BTNHIGHLIGHT,
+        ["ButtonDarkShadow"] = NativeMethods.COLOR_3DDKSHADOW,
+        ["ButtonLight"] = NativeMethods.COLOR_3DLIGHT,
+        ["InfoText"] = NativeMethods.COLOR_INFOTEXT,
+        ["InfoBackground"] = NativeMethods.COLOR_INFOBK,
+        ["HotLight"] = NativeMethods.COLOR_HOTLIGHT,
+        ["GradientActiveCaption"] = NativeMethods.COLOR_GRADIENTACTIVECAPTION,
+        ["GradientInactiveCaption"] = NativeMethods.COLOR_GRADIENTINACTIVECAPTION,
+        ["MenuHighlight"] = NativeMethods.COLOR_MENUHILIGHT,
+        ["MenuBar"] = NativeMethods.COLOR_MENUBAR
+    };
 
-    public static ThemePalette LightPalette { get; } = ParseBuiltInPalette(CreateLightSettings(), LightThemeName);
+    public static ThemeDefinition DefaultDefinition { get; } =
+        ParseBuiltInDefinition(CreateDefaultSettings(), DefaultThemeName);
+
+    public static ThemeDefinition LightDefinition { get; } =
+        ParseBuiltInDefinition(CreateLightSettings(), LightThemeName);
+
+    public static ThemeDefinition HighContrastDefinition { get; } =
+        ParseBuiltInDefinition(CreateHighContrastSettings(), HighContrastThemeName);
+
+    public static ThemePalette DefaultPalette { get; } = DefaultDefinition.ResolvePalette();
+
+    public static ThemePalette LightPalette { get; } = LightDefinition.ResolvePalette();
+
+    public static ThemePalette HighContrastPalette => HighContrastDefinition.ResolvePalette();
+
+    internal static ThemePalette HighContrastFallbackPalette { get; } =
+        ParseBuiltInDefinition(CreateHighContrastFallbackSettings(), "high-contrast-fallback").ResolvePalette();
+
+    public static bool IsBuiltInThemeName(string? themeName) =>
+        string.Equals(themeName, DefaultThemeName, StringComparison.Ordinal) ||
+        string.Equals(themeName, LightThemeName, StringComparison.Ordinal) ||
+        string.Equals(themeName, HighContrastThemeName, StringComparison.Ordinal);
 
     public static string GetStorePath(string themeName) =>
         PortableConfigurationPaths.ResolveThemeSettingsPath(AppContext.BaseDirectory, themeName);
 
     public static ThemePalette LoadOrCreate(string themeName, out string? error)
+        => LoadDefinitionOrCreate(themeName, out error).ResolvePalette();
+
+    public static ThemeDefinition LoadDefinitionOrCreate(string themeName, out string? error)
     {
         string path;
         try
@@ -119,10 +283,10 @@ internal static class ThemeSettingsStore
         catch (ArgumentException ex)
         {
             error = ex.Message;
-            return DefaultPalette;
+            return DefaultDefinition;
         }
 
-        return LoadOrCreate(themeName, path, out error);
+        return LoadDefinitionOrCreate(themeName, path, out error);
     }
 
     public static void EnsureBuiltInThemeFiles(out string? error) =>
@@ -133,10 +297,18 @@ internal static class ThemeSettingsStore
         List<string>? errors = null;
         EnsureBuiltInThemeFile(applicationBaseDirectory, DefaultThemeName, CreateDefaultSettings(), ref errors);
         EnsureBuiltInThemeFile(applicationBaseDirectory, LightThemeName, CreateLightSettings(), ref errors);
+        EnsureBuiltInThemeFile(
+            applicationBaseDirectory,
+            HighContrastThemeName,
+            CreateHighContrastSettings(),
+            ref errors);
         error = errors is null ? null : string.Join(Environment.NewLine, errors);
     }
 
     internal static ThemePalette LoadOrCreate(string themeName, string path, out string? error)
+        => LoadDefinitionOrCreate(themeName, path, out error).ResolvePalette();
+
+    internal static ThemeDefinition LoadDefinitionOrCreate(string themeName, string path, out string? error)
     {
         error = null;
         if (!File.Exists(path))
@@ -145,26 +317,26 @@ internal static class ThemeSettingsStore
             if (builtInSettings is null)
             {
                 error = "Theme settings file was not found: " + path;
-                return DefaultPalette;
+                return DefaultDefinition;
             }
 
             try
             {
                 Create(path, builtInSettings);
-                return GetBuiltInPalette(themeName);
+                return GetBuiltInDefinition(themeName);
             }
             catch (IOException) when (File.Exists(path))
             {
-                return LoadExisting(themeName, path, out error);
+                return LoadExistingDefinition(themeName, path, out error);
             }
             catch (Exception ex) when (IsRecoverableFileError(ex))
             {
                 error = "Could not create theme settings: " + ex.Message;
-                return DefaultPalette;
+                return DefaultDefinition;
             }
         }
 
-        return LoadExisting(themeName, path, out error);
+        return LoadExistingDefinition(themeName, path, out error);
     }
 
     internal static ThemeSettings CreateDefaultSettings() => new()
@@ -229,13 +401,103 @@ internal static class ThemeSettingsStore
         Focus = "#000000"
     };
 
+    internal static ThemeSettings CreateHighContrastSettings() => new()
+    {
+        NativeMode = "System",
+        Background = "System:Window",
+        Surface = "System:ButtonFace",
+        Control = "System:Window",
+        Button = "System:ButtonFace",
+        Border = "System:ButtonShadow",
+        GridLine = "System:ButtonShadow",
+        Text = "System:WindowText",
+        MutedText = "System:GrayText",
+        DisabledText = "System:GrayText",
+        SecondaryText = "System:WindowText",
+        TooltipBackground = "System:InfoBackground",
+        TooltipText = "System:InfoText",
+        TrailingArea = "System:ButtonFace",
+        Selection = "System:Highlight",
+        SelectionText = "System:HighlightText",
+        InactiveSelection = "System:ButtonFace",
+        Accent = "System:HotLight",
+        Progress = "System:Highlight",
+        Link = "System:HotLight",
+        LinkFocus = "System:WindowText",
+        Hover = "System:ButtonFace",
+        InteractiveBorder = "System:WindowText",
+        DataRow = "System:Window",
+        Header = "System:ButtonFace",
+        Pressed = "System:ButtonFace",
+        Focus = "System:WindowText"
+    };
+
+    private static ThemeSettings CreateHighContrastFallbackSettings() => new()
+    {
+        NativeMode = "Dark",
+        Background = "#000000",
+        Surface = "#101010",
+        Control = "#000000",
+        Button = "#000000",
+        Border = "#FFFFFF",
+        GridLine = "#767676",
+        Text = "#FFFFFF",
+        MutedText = "#BFBFBF",
+        DisabledText = "#BFBFBF",
+        SecondaryText = "#FFFFFF",
+        TooltipBackground = "#000000",
+        TooltipText = "#FFFFFF",
+        TrailingArea = "#1A1A1A",
+        Selection = "#FFFF00",
+        SelectionText = "#000000",
+        InactiveSelection = "#303030",
+        Accent = "#FFFF00",
+        Progress = "#006D78",
+        Link = "#00E5FF",
+        LinkFocus = "#FFFF00",
+        Hover = "#1A1A1A",
+        InteractiveBorder = "#FFFFFF",
+        DataRow = "#000000",
+        Header = "#101010",
+        Pressed = "#303030",
+        Focus = "#FFFF00"
+    };
+
     internal static bool TryCreatePalette(ThemeSettings settings, out ThemePalette palette, out string? error)
     {
-        palette = null!;
-        error = null;
-        if (!Enum.TryParse(settings.NativeMode, ignoreCase: true, out ThemeNativeMode nativeMode))
+        if (!TryCreateDefinition(settings, out ThemeDefinition definition, out error))
         {
-            error = "NativeMode must be 'Dark' or 'Light'.";
+            palette = null!;
+            return false;
+        }
+
+        palette = definition.ResolvePalette();
+        return true;
+    }
+
+    internal static bool TryCreateDefinition(
+        ThemeSettings settings,
+        out ThemeDefinition definition,
+        out string? error)
+    {
+        definition = null!;
+        error = null;
+        ThemeNativeMode nativeMode;
+        if (string.Equals(settings.NativeMode, "Dark", StringComparison.OrdinalIgnoreCase))
+        {
+            nativeMode = ThemeNativeMode.Dark;
+        }
+        else if (string.Equals(settings.NativeMode, "Light", StringComparison.OrdinalIgnoreCase))
+        {
+            nativeMode = ThemeNativeMode.Light;
+        }
+        else if (string.Equals(settings.NativeMode, "System", StringComparison.OrdinalIgnoreCase))
+        {
+            nativeMode = ThemeNativeMode.System;
+        }
+        else
+        {
+            error = "NativeMode must be 'Dark', 'Light' or 'System'.";
             return false;
         }
 
@@ -297,17 +559,17 @@ internal static class ThemeSettingsStore
             settings.Pressed,
             settings.Focus
         ];
-        int[] colors = new int[values.Length];
+        ThemeColorSource[] colors = new ThemeColorSource[values.Length];
         for (int index = 0; index < values.Length; index++)
         {
-            if (!TryParseColor(values[index], out colors[index]))
+            if (!TryParseColorSource(values[index], out colors[index]))
             {
-                error = names[index] + " must use the format #RRGGBB.";
+                error = names[index] + " must use #RRGGBB or System:<name>.";
                 return false;
             }
         }
 
-        palette = new ThemePalette(
+        definition = new ThemeDefinition(
             nativeMode,
             colors[0],
             colors[1],
@@ -338,7 +600,7 @@ internal static class ThemeSettingsStore
         return true;
     }
 
-    private static ThemePalette LoadExisting(string themeName, string path, out string? error)
+    private static ThemeDefinition LoadExistingDefinition(string themeName, string path, out string? error)
     {
         string loadError;
         try
@@ -349,10 +611,10 @@ internal static class ThemeSettingsStore
                 LogBladeJsonSerializerContext.Default.ThemeSettings);
             string? validationError = null;
             if (settings is not null &&
-                TryCreatePalette(settings, out ThemePalette palette, out validationError))
+                TryCreateDefinition(settings, out ThemeDefinition definition, out validationError))
             {
                 error = null;
-                return palette;
+                return SetThemeBehavior(definition, themeName);
             }
 
             loadError = validationError ?? "Theme settings must contain a complete palette.";
@@ -363,7 +625,7 @@ internal static class ThemeSettingsStore
         }
 
         error = RecoverInvalidBuiltInTheme(themeName, path, loadError);
-        return DefaultPalette;
+        return DefaultDefinition;
     }
 
     private static void Create(string path, ThemeSettings settings)
@@ -528,40 +790,59 @@ internal static class ThemeSettingsStore
     {
         DefaultThemeName => CreateDefaultSettings(),
         LightThemeName => CreateLightSettings(),
+        HighContrastThemeName => CreateHighContrastSettings(),
         _ => null
     };
 
-    private static ThemePalette GetBuiltInPalette(string themeName) =>
-        string.Equals(themeName, LightThemeName, StringComparison.Ordinal)
-            ? LightPalette
-            : DefaultPalette;
-
-    private static ThemePalette ParseDefaultPalette()
-        => ParseBuiltInPalette(CreateDefaultSettings(), DefaultThemeName);
-
-    private static ThemePalette ParseBuiltInPalette(ThemeSettings settings, string themeName)
+    private static ThemeDefinition GetBuiltInDefinition(string themeName) => themeName switch
     {
-        if (!TryCreatePalette(settings, out ThemePalette palette, out _))
+        LightThemeName => LightDefinition,
+        HighContrastThemeName => HighContrastDefinition,
+        _ => DefaultDefinition
+    };
+
+    private static ThemeDefinition ParseBuiltInDefinition(ThemeSettings settings, string themeName)
+    {
+        if (!TryCreateDefinition(settings, out ThemeDefinition definition, out _))
         {
             throw new InvalidOperationException("The built-in theme palette is invalid: " + themeName);
         }
 
-        return palette;
+        return SetThemeBehavior(definition, themeName);
     }
 
-    private static bool TryParseColor(string? value, out int color)
+    private static ThemeDefinition SetThemeBehavior(ThemeDefinition definition, string themeName) =>
+        string.Equals(themeName, HighContrastThemeName, StringComparison.Ordinal)
+            ? definition with { FollowsWindowsHighContrast = true }
+            : definition;
+
+    private static bool TryParseColorSource(string? value, out ThemeColorSource color)
     {
-        color = 0;
+        color = default;
+        if (value is not null && value.StartsWith("System:", StringComparison.OrdinalIgnoreCase))
+        {
+            string systemColorName = value["System:".Length..];
+            if (s_systemColors.TryGetValue(systemColorName, out int systemColorIndex))
+            {
+                color = new ThemeColorSource(systemColorIndex, IsSystemColor: true);
+                return true;
+            }
+
+            return false;
+        }
+
         if (value is null || value.Length != 7 || value[0] != '#' ||
             !int.TryParse(value.AsSpan(1), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out int rgb))
         {
             return false;
         }
 
-        color = NativeMethods.RGB(
-            (byte)((rgb >> 16) & 0xFF),
-            (byte)((rgb >> 8) & 0xFF),
-            (byte)(rgb & 0xFF));
+        color = new ThemeColorSource(
+            NativeMethods.RGB(
+                (byte)((rgb >> 16) & 0xFF),
+                (byte)((rgb >> 8) & 0xFF),
+                (byte)(rgb & 0xFF)),
+            IsSystemColor: false);
         return true;
     }
 

@@ -71,7 +71,7 @@ internal readonly record struct ToolbarLayout(
     NativeMethods.RECT PasteButtonRect,
     NativeMethods.RECT ParserComboRect,
     NativeMethods.RECT HighlightingButtonRect,
-    NativeMethods.RECT DarkModeToggleRect,
+    NativeMethods.RECT ThemeButtonRect,
     NativeMethods.RECT RegexReferenceButtonRect,
     NativeMethods.RECT GuideButtonRect);
 
@@ -94,7 +94,6 @@ internal sealed class ViewerWindow
     private const int PasteButtonWidth = 64;
     private const int ParserComboWidth = 360;
     private const int HighlightingButtonWidth = 110;
-    private const int DarkModeToggleWidth = 96;
     private const int ReferenceButtonWidth = 36;
     private const int SearchInputRowHeight = 24;
     private const int SearchProgressRowHeight = 24;
@@ -118,6 +117,10 @@ internal sealed class ViewerWindow
     private const string SearchReattachGlyph = "\uE72B";
     private const string SearchSwapGlyph = "\uE8AB";
     private const string SearchMoveUpGlyph = "^";
+    private const string ThemeGlyph = "\uE790";
+    private const uint ThemeMenuDarkCommand = 1;
+    private const uint ThemeMenuLightCommand = 2;
+    private const uint ThemeMenuHighContrastCommand = 3;
     private const int SearchResizeHitSlopPx = 4;
     private const string NoParserText = "Choose a parser...";
     private const string ConfigureParserText = "Configure parsers...";
@@ -141,11 +144,12 @@ internal sealed class ViewerWindow
     private IntPtr _pasteButton;
     private IntPtr _parserCombo;
     private IntPtr _highlightingButton;
-    private IntPtr _darkModeCheckbox;
+    private IntPtr _themeButton;
     private IntPtr _regexReferenceButton;
     private IntPtr _guideButton;
     private IntPtr _regexReferenceTooltipText;
     private IntPtr _guideTooltipText;
+    private IntPtr _themeTooltipText;
     private IntPtr _searchInputVisibilityFont;
     private IntPtr _tooltipWindow;
     private TextReferenceWindow? _regexReferenceWindow;
@@ -163,6 +167,7 @@ internal sealed class ViewerWindow
     private ViewportPaneWindow? _viewportPanePendingFocusRestore;
     private bool _updatingParserCombo;
     private bool _updatingSearchControls;
+    private bool _systemThemeRefreshPending;
     private long _nextOpenRequestId;
     private long _latestOpenRequestId;
     private List<DisplayParserRule> _parserRules = new();
@@ -533,7 +538,7 @@ internal sealed class ViewerWindow
         NativeMethods.RECT PasteButtonRect,
         NativeMethods.RECT ParserComboRect,
         NativeMethods.RECT HighlightingButtonRect,
-        NativeMethods.RECT DarkModeToggleRect,
+        NativeMethods.RECT ThemeButtonRect,
         NativeMethods.RECT RegexReferenceButtonRect,
         NativeMethods.RECT GuideButtonRect,
         NativeMethods.RECT ViewerRect,
@@ -754,6 +759,10 @@ internal sealed class ViewerWindow
                 case NativeMethods.WM_ACTIVATEAPP:
                     self.OnAppActivationChanged(wParam != IntPtr.Zero);
                     return NativeMethods.DefWindowProcW(hwnd, msg, wParam, lParam);
+                case NativeMethods.WM_SYSCOLORCHANGE:
+                case NativeMethods.WM_SETTINGCHANGE when wParam == new IntPtr(NativeMethods.SPI_SETHIGHCONTRAST):
+                    self.QueueSystemThemeRefresh();
+                    return NativeMethods.DefWindowProcW(hwnd, msg, wParam, lParam);
                 case NativeMethods.WM_COMMAND:
                     self.OnCommand(wParam, lParam);
                     return IntPtr.Zero;
@@ -817,6 +826,9 @@ internal sealed class ViewerWindow
                     return IntPtr.Zero;
                 case NativeMethods.WM_APP_RESTORE_VIEWPORT_FOCUS:
                     self.RestoreViewportPaneFocus();
+                    return IntPtr.Zero;
+                case NativeMethods.WM_APP_REFRESH_SYSTEM_THEME:
+                    self.RefreshSystemTheme();
                     return IntPtr.Zero;
                 case NativeMethods.WM_CLOSE:
                     if (self._closing)
@@ -900,6 +912,7 @@ internal sealed class ViewerWindow
         IntPtr hInstance = NativeMethods.GetModuleHandleW(null);
         CreateParserControls(hInstance);
         CreateTooltipWindow(hInstance);
+        _themeTooltipText = AddButtonTooltip(_themeButton, "Themes");
         _regexReferenceTooltipText = AddButtonTooltip(_regexReferenceButton, "Regex reference");
         _guideTooltipText = AddButtonTooltip(_guideButton, "LogBlade guide");
         ReloadParserRules(selectRuleName: null);
@@ -1019,11 +1032,11 @@ internal sealed class ViewerWindow
 
         NativeMethods.SendMessageW(_highlightingButton, NativeMethods.WM_SETFONT, _font, new IntPtr(1));
 
-        _darkModeCheckbox = NativeMethods.CreateWindowExW(
+        _themeButton = NativeMethods.CreateWindowExW(
             0,
             "BUTTON",
-            "Dark mode",
-            NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_TABSTOP | NativeMethods.BS_AUTOCHECKBOX,
+            ThemeGlyph,
+            NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_TABSTOP | NativeMethods.BS_PUSHBUTTON,
             0,
             0,
             1,
@@ -1032,13 +1045,16 @@ internal sealed class ViewerWindow
             IntPtr.Zero,
             hInstance,
             IntPtr.Zero);
-        if (_darkModeCheckbox == IntPtr.Zero)
+        if (_themeButton == IntPtr.Zero)
         {
-            throw new InvalidOperationException("CreateWindowExW failed for dark-mode checkbox.");
+            throw new InvalidOperationException("CreateWindowExW failed for theme button.");
         }
 
-        NativeMethods.SendMessageW(_darkModeCheckbox, NativeMethods.WM_SETFONT, _font, new IntPtr(1));
-        SetButtonChecked(_darkModeCheckbox, IsDarkMode(_configuredThemeName));
+        NativeMethods.SendMessageW(
+            _themeButton,
+            NativeMethods.WM_SETFONT,
+            _searchInputVisibilityFont,
+            new IntPtr(1));
 
         _regexReferenceButton = NativeMethods.CreateWindowExW(
             0,
@@ -6355,19 +6371,97 @@ internal sealed class ViewerWindow
         return ConfigureParserText;
     }
 
-    internal static bool IsDarkMode(string? configuredThemeName) =>
-        string.Equals(configuredThemeName, ThemeSettingsStore.DefaultThemeName, StringComparison.Ordinal);
-
-    internal static string GetBuiltInThemeName(bool darkMode) =>
-        darkMode
-            ? ThemeSettingsStore.DefaultThemeName
-            : ThemeSettingsStore.LightThemeName;
-
-    private void OnDarkModeChanged()
+    internal static uint GetThemeMenuCommand(string? themeName) => themeName switch
     {
-        bool darkMode = IsButtonChecked(_darkModeCheckbox);
-        string themeName = GetBuiltInThemeName(darkMode);
-        ThemePalette palette = ThemeSettingsStore.LoadOrCreate(themeName, out string? loadError);
+        ThemeSettingsStore.DefaultThemeName => ThemeMenuDarkCommand,
+        ThemeSettingsStore.LightThemeName => ThemeMenuLightCommand,
+        ThemeSettingsStore.HighContrastThemeName => ThemeMenuHighContrastCommand,
+        _ => 0
+    };
+
+    internal static string? GetThemeName(uint command) => command switch
+    {
+        ThemeMenuDarkCommand => ThemeSettingsStore.DefaultThemeName,
+        ThemeMenuLightCommand => ThemeSettingsStore.LightThemeName,
+        ThemeMenuHighContrastCommand => ThemeSettingsStore.HighContrastThemeName,
+        _ => null
+    };
+
+    private void OpenThemeMenu()
+    {
+        IntPtr menu = NativeMethods.CreatePopupMenu();
+        if (menu == IntPtr.Zero)
+        {
+            RejectThemeChange(_configuredThemeName, "Could not create the Themes menu.");
+            return;
+        }
+
+        try
+        {
+            uint checkedCommand = GetThemeMenuCommand(_configuredThemeName);
+            AppendThemeMenuItem(menu, ThemeMenuDarkCommand, "Dark", checkedCommand);
+            AppendThemeMenuItem(menu, ThemeMenuLightCommand, "Light", checkedCommand);
+            AppendThemeMenuItem(
+                menu,
+                ThemeMenuHighContrastCommand,
+                "High contrast",
+                checkedCommand);
+
+            if (!NativeMethods.GetWindowRect(_themeButton, out NativeMethods.RECT buttonRect))
+            {
+                throw new InvalidOperationException("Could not position the Themes menu.");
+            }
+
+            uint command = NativeMethods.TrackPopupMenuEx(
+                menu,
+                NativeMethods.TPM_LEFTALIGN |
+                NativeMethods.TPM_TOPALIGN |
+                NativeMethods.TPM_NONOTIFY |
+                NativeMethods.TPM_RETURNCMD,
+                buttonRect.left,
+                buttonRect.bottom,
+                _hwnd,
+                IntPtr.Zero);
+            string? themeName = GetThemeName(command);
+            if (themeName is not null &&
+                !string.Equals(themeName, _configuredThemeName, StringComparison.Ordinal))
+            {
+                ApplyTheme(themeName);
+            }
+        }
+        catch (InvalidOperationException ex)
+        {
+            RejectThemeChange(_configuredThemeName, ex.Message);
+        }
+        finally
+        {
+            NativeMethods.DestroyMenu(menu);
+        }
+    }
+
+    private static void AppendThemeMenuItem(
+        IntPtr menu,
+        uint command,
+        string text,
+        uint checkedCommand)
+    {
+        uint flags = NativeMethods.MF_STRING;
+        if (command == checkedCommand)
+        {
+            flags |= NativeMethods.MF_CHECKED;
+        }
+
+        if (!NativeMethods.AppendMenuW(menu, flags, command, text))
+        {
+            throw new InvalidOperationException("Could not populate the Themes menu.");
+        }
+    }
+
+    private void ApplyTheme(string themeName)
+    {
+        ThemeDefinition definition = ThemeSettingsStore.LoadDefinitionOrCreate(
+            themeName,
+            out string? loadError);
         if (loadError is not null)
         {
             RejectThemeChange(themeName, "Could not load theme: " + loadError);
@@ -6377,7 +6471,7 @@ internal sealed class ViewerWindow
         AppTheme.PreparedThemeResources prepared;
         try
         {
-            prepared = AppTheme.PreparePalette(palette);
+            prepared = AppTheme.PrepareDefinition(definition);
         }
         catch (InvalidOperationException ex)
         {
@@ -6393,10 +6487,7 @@ internal sealed class ViewerWindow
                 return;
             }
 
-            IntPtr[] auxiliaryWindows = AuxiliaryWindowRegistry.GetOpenWindowsSnapshot();
-            var themeWindows = new List<IntPtr>(auxiliaryWindows.Length + 1) { _hwnd };
-            themeWindows.AddRange(auxiliaryWindows);
-            AppTheme.ApplyPreparedPalette(prepared, themeWindows);
+            AppTheme.ApplyPreparedPalette(prepared, GetThemeWindows());
         }
 
         _configuredThemeName = themeName;
@@ -6408,9 +6499,66 @@ internal sealed class ViewerWindow
             new LogField("path", ApplicationSettingsStore.StorePath));
     }
 
+    private IntPtr[] GetThemeWindows()
+    {
+        IntPtr[] auxiliaryWindows = AuxiliaryWindowRegistry.GetOpenWindowsSnapshot();
+        var windows = new IntPtr[auxiliaryWindows.Length + 1];
+        windows[0] = _hwnd;
+        Array.Copy(auxiliaryWindows, 0, windows, 1, auxiliaryWindows.Length);
+        return windows;
+    }
+
+    private void QueueSystemThemeRefresh()
+    {
+        if (_systemThemeRefreshPending || !AppTheme.RequiresSystemColorRefresh)
+        {
+            return;
+        }
+
+        _systemThemeRefreshPending = true;
+        if (!NativeMethods.PostMessageW(
+                _hwnd,
+                NativeMethods.WM_APP_REFRESH_SYSTEM_THEME,
+                IntPtr.Zero,
+                IntPtr.Zero))
+        {
+            _systemThemeRefreshPending = false;
+        }
+    }
+
+    private void RefreshSystemTheme()
+    {
+        _systemThemeRefreshPending = false;
+        AppTheme.PreparedThemeResources? prepared;
+        try
+        {
+            prepared = AppTheme.PrepareSystemColorRefresh();
+        }
+        catch (InvalidOperationException ex)
+        {
+            RejectThemeChange(_configuredThemeName, "Could not refresh system colors: " + ex.Message);
+            return;
+        }
+
+        if (prepared is null)
+        {
+            return;
+        }
+
+        using (prepared)
+        {
+            AppTheme.ApplyPreparedPalette(prepared, GetThemeWindows());
+        }
+
+        AppTheme.ApplyTooltip(_tooltipWindow);
+        AppLog.Instance.Info(
+            "settings.theme_system_colors.succeeded",
+            "applied",
+            new LogField("theme", _configuredThemeName));
+    }
+
     private void RejectThemeChange(string themeName, string error)
     {
-        SetButtonChecked(_darkModeCheckbox, IsDarkMode(_configuredThemeName));
         AppLog.Instance.Error(
             "settings.theme_change.failed",
             "failed",
@@ -6458,9 +6606,9 @@ internal sealed class ViewerWindow
             return;
         }
 
-        if (lParam == _darkModeCheckbox && notification == NativeMethods.BN_CLICKED)
+        if (lParam == _themeButton && notification == NativeMethods.BN_CLICKED)
         {
-            OnDarkModeChanged();
+            OpenThemeMenu();
             return;
         }
 
@@ -10407,7 +10555,7 @@ internal sealed class ViewerWindow
             toolbarLayout.PasteButtonRect,
             toolbarLayout.ParserComboRect,
             toolbarLayout.HighlightingButtonRect,
-            toolbarLayout.DarkModeToggleRect,
+            toolbarLayout.ThemeButtonRect,
             toolbarLayout.RegexReferenceButtonRect,
             toolbarLayout.GuideButtonRect,
             viewerRect,
@@ -10462,8 +10610,14 @@ internal sealed class ViewerWindow
             ? Math.Min(SearchToggleGap, remainingBeforeRegexReference)
             : 0;
         remainingBeforeRegexReference -= regexReferenceGap;
-        int highlightingWidth = Math.Min(HighlightingButtonWidth, remainingBeforeRegexReference);
-        int remainingBeforeHighlighting = Math.Max(0, remainingBeforeRegexReference - highlightingWidth);
+        int themeWidth = Math.Min(ReferenceButtonWidth, remainingBeforeRegexReference);
+        int remainingBeforeTheme = Math.Max(0, remainingBeforeRegexReference - themeWidth);
+        int themeGap = themeWidth > 0 && remainingBeforeTheme > 0
+            ? Math.Min(SearchToggleGap, remainingBeforeTheme)
+            : 0;
+        remainingBeforeTheme -= themeGap;
+        int highlightingWidth = Math.Min(HighlightingButtonWidth, remainingBeforeTheme);
+        int remainingBeforeHighlighting = Math.Max(0, remainingBeforeTheme - highlightingWidth);
         int highlightingGap = highlightingWidth > 0 && remainingBeforeHighlighting > 0
             ? Math.Min(SearchToggleGap, remainingBeforeHighlighting)
             : 0;
@@ -10501,26 +10655,22 @@ internal sealed class ViewerWindow
             right = regexReferenceRight,
             bottom = controlBottom
         };
-
-        int unusedWidth = Math.Max(
-            0,
-            regexReferenceButtonRect.left - highlightingButtonRect.right);
-        NativeMethods.RECT darkModeToggleRect = unusedWidth >= SearchToggleGap + DarkModeToggleWidth
-            ? new NativeMethods.RECT
-            {
-                left = highlightingButtonRect.right + SearchToggleGap,
-                top = controlTop,
-                right = highlightingButtonRect.right + SearchToggleGap + DarkModeToggleWidth,
-                bottom = controlBottom
-            }
-            : CreateZeroRect();
+        int themeRight = Math.Max(parserComboLeft, regexReferenceButtonRect.left - regexReferenceGap);
+        int themeLeft = Math.Max(parserComboLeft, themeRight - themeWidth);
+        NativeMethods.RECT themeButtonRect = new()
+        {
+            left = themeLeft,
+            top = controlTop,
+            right = themeRight,
+            bottom = controlBottom
+        };
 
         return new ToolbarLayout(
             openButtonRect,
             pasteButtonRect,
             parserComboRect,
             highlightingButtonRect,
-            darkModeToggleRect,
+            themeButtonRect,
             regexReferenceButtonRect,
             guideButtonRect);
     }
@@ -10577,18 +10727,18 @@ internal sealed class ViewerWindow
             NativeMethods.ShowWindow(_highlightingButton, GetRectWidth(_layout.HighlightingButtonRect) > 0 ? NativeMethods.SW_SHOW : NativeMethods.SW_HIDE);
         }
 
-        if (_darkModeCheckbox != IntPtr.Zero)
+        if (_themeButton != IntPtr.Zero)
         {
             NativeMethods.MoveWindow(
-                _darkModeCheckbox,
-                _layout.DarkModeToggleRect.left,
-                _layout.DarkModeToggleRect.top,
-                GetRectWidth(_layout.DarkModeToggleRect),
-                GetRectHeight(_layout.DarkModeToggleRect),
+                _themeButton,
+                _layout.ThemeButtonRect.left,
+                _layout.ThemeButtonRect.top,
+                GetRectWidth(_layout.ThemeButtonRect),
+                GetRectHeight(_layout.ThemeButtonRect),
                 false);
             NativeMethods.ShowWindow(
-                _darkModeCheckbox,
-                GetRectWidth(_layout.DarkModeToggleRect) > 0
+                _themeButton,
+                GetRectWidth(_layout.ThemeButtonRect) > 0
                     ? NativeMethods.SW_SHOW
                     : NativeMethods.SW_HIDE);
         }
@@ -10793,10 +10943,10 @@ internal sealed class ViewerWindow
             _highlightingButton = IntPtr.Zero;
         }
 
-        if (_darkModeCheckbox != IntPtr.Zero)
+        if (_themeButton != IntPtr.Zero)
         {
-            NativeMethods.DestroyWindow(_darkModeCheckbox);
-            _darkModeCheckbox = IntPtr.Zero;
+            NativeMethods.DestroyWindow(_themeButton);
+            _themeButton = IntPtr.Zero;
         }
 
         if (_regexReferenceButton != IntPtr.Zero)
@@ -10840,6 +10990,12 @@ internal sealed class ViewerWindow
         {
             Marshal.FreeHGlobal(_regexReferenceTooltipText);
             _regexReferenceTooltipText = IntPtr.Zero;
+        }
+
+        if (_themeTooltipText != IntPtr.Zero)
+        {
+            Marshal.FreeHGlobal(_themeTooltipText);
+            _themeTooltipText = IntPtr.Zero;
         }
 
         if (_guideTooltipText != IntPtr.Zero)

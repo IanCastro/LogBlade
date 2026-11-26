@@ -49,11 +49,11 @@ internal static class ApplicationSettingsStore
 
     internal static bool TrySetTheme(string path, string themeName, out string? error)
     {
-        if (!string.Equals(themeName, ThemeSettingsStore.DefaultThemeName, StringComparison.Ordinal) &&
-            !string.Equals(themeName, ThemeSettingsStore.LightThemeName, StringComparison.Ordinal))
+        if (!ThemeSettingsStore.IsBuiltInThemeName(themeName))
         {
-            error = "Theme must be '" + ThemeSettingsStore.DefaultThemeName + "' or '" +
-                ThemeSettingsStore.LightThemeName + "'.";
+            error = "Theme must be '" + ThemeSettingsStore.DefaultThemeName + "', '" +
+                ThemeSettingsStore.LightThemeName + "' or '" +
+                ThemeSettingsStore.HighContrastThemeName + "'.";
             return false;
         }
 

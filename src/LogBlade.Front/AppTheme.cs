@@ -6,6 +6,7 @@ internal static class AppTheme
 {
     internal sealed class PreparedThemeResources : IDisposable
     {
+        internal readonly ThemeDefinition? Definition;
         internal readonly ThemePalette Palette;
         internal IntPtr BackgroundBrush;
         internal IntPtr SurfaceBrush;
@@ -31,8 +32,9 @@ internal static class AppTheme
         internal IntPtr DisabledCheckmarkPen;
         private bool _transferred;
 
-        internal PreparedThemeResources(ThemePalette palette)
+        internal PreparedThemeResources(ThemePalette palette, ThemeDefinition? definition = null)
         {
+            Definition = definition;
             Palette = palette;
             try
             {
@@ -73,6 +75,7 @@ internal static class AppTheme
                 throw new InvalidOperationException("Theme resources were already applied.");
             }
 
+            s_definition = Definition;
             s_palette = Palette;
             s_backgroundBrush = Take(ref BackgroundBrush);
             s_surfaceBrush = Take(ref SurfaceBrush);
@@ -133,6 +136,7 @@ internal static class AppTheme
         }
     }
 
+    private static ThemeDefinition? s_definition = ThemeSettingsStore.DefaultDefinition;
     private static ThemePalette s_palette = ThemeSettingsStore.DefaultPalette;
 
     public static int BackgroundColor => s_palette.Background;
@@ -162,6 +166,8 @@ internal static class AppTheme
     public static int PressedColor => s_palette.Pressed;
     public static int FocusColor => s_palette.Focus;
     internal static ThemeNativeMode NativeMode => s_palette.NativeMode;
+    internal static bool RequiresSystemColorRefresh =>
+        NeedsSystemColorRefresh(s_definition);
 
     private const nuint ButtonSubclassId = 0x4C424454;
     private const nuint ComboSubclassId = 0x4C42434D;
@@ -215,8 +221,42 @@ internal static class AppTheme
         ApplyPreparedPalette(prepared, Array.Empty<IntPtr>());
     }
 
+    public static void Initialize(ThemeDefinition definition)
+    {
+        using PreparedThemeResources prepared = PrepareDefinition(definition);
+        ApplyPreparedPalette(prepared, Array.Empty<IntPtr>());
+    }
+
     internal static PreparedThemeResources PreparePalette(ThemePalette palette) =>
         new(palette ?? throw new ArgumentNullException(nameof(palette)));
+
+    internal static PreparedThemeResources PrepareDefinition(
+        ThemeDefinition definition,
+        Func<bool?>? queryHighContrast = null,
+        Func<int, int>? systemColorResolver = null)
+    {
+        ArgumentNullException.ThrowIfNull(definition);
+        bool? highContrastEnabled = definition.FollowsWindowsHighContrast
+            ? (queryHighContrast ?? NativeMethods.QueryWindowsHighContrast)()
+            : null;
+        ThemePalette palette = definition.ResolveEffectivePalette(highContrastEnabled, systemColorResolver);
+        return new PreparedThemeResources(palette, definition);
+    }
+
+    internal static PreparedThemeResources? PrepareSystemColorRefresh(
+        Func<bool?>? queryHighContrast = null,
+        Func<int, int>? systemColorResolver = null)
+    {
+        ThemeDefinition? definition = s_definition;
+        return definition is not null && NeedsSystemColorRefresh(definition)
+            ? PrepareDefinition(definition, queryHighContrast, systemColorResolver)
+            : null;
+    }
+
+    private static bool NeedsSystemColorRefresh(ThemeDefinition? definition) =>
+        definition is not null &&
+        (definition.FollowsWindowsHighContrast || definition.UsesSystemColors ||
+            definition.NativeMode == ThemeNativeMode.System);
 
     internal static void ApplyPreparedPalette(
         PreparedThemeResources prepared,
@@ -296,10 +336,16 @@ internal static class AppTheme
     {
         try
         {
+            const int defaultMode = 0;
             const int forceDarkMode = 2;
             const int forceLightMode = 3;
-            NativeMethods.SetPreferredAppMode(
-                s_palette.NativeMode == ThemeNativeMode.Dark ? forceDarkMode : forceLightMode);
+            int preferredMode = s_palette.NativeMode switch
+            {
+                ThemeNativeMode.Dark => forceDarkMode,
+                ThemeNativeMode.Light => forceLightMode,
+                _ => defaultMode
+            };
+            NativeMethods.SetPreferredAppMode(preferredMode);
             NativeMethods.RefreshImmersiveColorPolicyState();
         }
         catch (DllNotFoundException)

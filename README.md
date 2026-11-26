@@ -29,7 +29,7 @@ LogBlade opens large text logs without building a global line index before showi
 - Custom highlighting rules with foreground, background, bold, and italic styles.
 - Live updates when an open file grows.
 - Open files from the UI, command line, or Explorer drag-and-drop, or paste text from the clipboard.
-- Built-in dark and light themes, plus editable custom palettes.
+- Built-in dark, light and Windows high-contrast themes, plus editable custom palettes.
 - Import and export parser and highlighting configurations.
 - Portable NativeAOT executable for Windows x64.
 
@@ -50,7 +50,7 @@ Parser and highlighting configurations are stored in the `.local` folder beside 
 
 On first start, LogBlade also creates `.local\app-settings.json`. `RegexNonBacktrackingMaxAutomataSize` controls the structural size accepted by the non-backtracking Regex engine and defaults to `10000`; it accepts any positive integer, but larger values can increase compilation time and memory use. `Theme` selects `.local\<Theme>.lbt` and defaults to `dark-theme`; existing settings receive that property automatically without changing the Regex limit.
 
-The built-in palettes are created as `.local\dark-theme.lbt` and `.local\light-theme.lbt`. They contain JSON with `#RRGGBB` colors and a `NativeMode` of `Dark` or `Light`. Use the **Dark mode** checkbox in the top bar to switch the current LogBlade window and its open auxiliary windows immediately. Custom themes can still be selected with the `Theme` property in `app-settings.json`. Existing theme files are never overwritten. An invalid or incomplete theme displays a warning and falls back to the complete built-in dark palette.
+The built-in palettes are created as `.local\dark-theme.lbt`, `.local\light-theme.lbt` and `.local\high-contrast-theme.lbt`. Use the palette button in the top bar to switch immediately between **Dark**, **Light** and **High contrast** in the current LogBlade window and all of its open auxiliary windows. Theme colors accept fixed `#RRGGBB` values or Windows colors such as `System:Window`, while `NativeMode` accepts `Dark`, `Light` or `System`. High contrast follows the Windows contrast theme when enabled; otherwise, LogBlade uses a built-in black palette with white text, yellow selection and cyan links. Windows changes take effect without restarting or changing the saved theme. Custom themes can still be selected with the `Theme` property in `app-settings.json`. A valid customized theme file is never overwritten. An invalid built-in theme displays a warning, is preserved in a timestamped backup and is replaced with its complete default palette; the current run uses the built-in dark theme when the error is first found.
 
 > [!WARNING]
 > The `0.1.0` beta is not digitally signed. Windows SmartScreen may display an “unrecognized app” warning. Only run a binary downloaded from this repository and verify its SHA-256 checksum before bypassing the warning.
@@ -89,7 +89,7 @@ O LogBlade abre logs de texto grandes sem precisar criar um índice global de li
 - Regras de destaque com cores, negrito e itálico.
 - Atualização ao vivo quando o arquivo aberto cresce.
 - Abertura pela interface, linha de comando ou arrastar e soltar do Explorer, além de texto da área de transferência.
-- Temas escuro e claro embutidos, além de paletas personalizadas editáveis.
+- Temas escuro, claro e alto contraste do Windows, além de paletas personalizadas editáveis.
 - Importação e exportação de configurações de parser e destaque.
 - Executável NativeAOT portátil para Windows x64.
 
@@ -110,7 +110,7 @@ As configurações de parser e destaque ficam na pasta `.local` ao lado de `LogB
 
 Na primeira inicialização, o LogBlade também cria `.local\app-settings.json`. `RegexNonBacktrackingMaxAutomataSize` controla o tamanho estrutural aceito pelo mecanismo Regex sem backtracking e usa `10000` por padrão; ele aceita qualquer inteiro positivo, mas valores maiores podem aumentar o tempo de compilação e o uso de memória. `Theme` seleciona `.local\<Theme>.lbt` e usa `dark-theme` por padrão; configurações existentes recebem essa propriedade automaticamente sem alterar o limite Regex.
 
-As paletas embutidas são criadas em `.local\dark-theme.lbt` e `.local\light-theme.lbt`. Elas contêm JSON com cores `#RRGGBB` e um `NativeMode` igual a `Dark` ou `Light`. Use o checkbox **Dark mode** na barra superior para alternar imediatamente o tema da janela atual do LogBlade e de suas janelas auxiliares abertas. Temas personalizados ainda podem ser selecionados pela propriedade `Theme` de `app-settings.json`. Arquivos de tema existentes nunca são sobrescritos. Um tema inválido ou incompleto mostra um aviso e usa toda a paleta escura embutida.
+As paletas embutidas são criadas em `.local\dark-theme.lbt`, `.local\light-theme.lbt` e `.local\high-contrast-theme.lbt`. Use o botão de paleta na barra superior para alternar imediatamente entre **Dark**, **Light** e **High contrast** na janela atual do LogBlade e em todas as janelas auxiliares abertas. As cores aceitam valores fixos `#RRGGBB` ou cores do Windows, como `System:Window`, enquanto `NativeMode` aceita `Dark`, `Light` ou `System`. O High contrast segue o tema de contraste do Windows quando ativo; caso contrário, o LogBlade usa uma paleta embutida com fundo preto, texto branco, seleção amarela e links ciano. Mudanças no Windows são aplicadas sem reiniciar nem alterar o tema salvo. Temas personalizados ainda podem ser selecionados pela propriedade `Theme` de `app-settings.json`. Um tema personalizado válido nunca é sobrescrito. Um tema embutido inválido mostra um aviso, é preservado em um backup com timestamp e é substituído pela paleta padrão completa; na primeira execução que encontra o erro, o aplicativo usa o tema escuro embutido.
 
 > [!WARNING]
 > A beta `0.1.0` ainda não possui assinatura digital. O Windows SmartScreen pode mostrar um aviso de “aplicativo não reconhecido”. Execute somente o binário baixado deste repositório e confira o SHA-256 antes de ignorar o aviso.

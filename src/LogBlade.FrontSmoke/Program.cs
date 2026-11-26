@@ -42,6 +42,7 @@ internal static class Program
             Run("file size formatting", RunFileSizeFormatting);
             Run("dark theme palette", RunAppThemePalette);
             Run("live theme switching", RunLiveThemeSwitching);
+            Run("repeated native high contrast switching", RunRepeatedNativeHighContrastSwitching);
             Run("theme toolbar", RunThemeToolbar);
             Run("multiline edit normalization", RunMultilineEditNormalization);
             Run("clipboard headers", RunClipboardHeaders);
@@ -233,7 +234,7 @@ internal static class Program
     private static void RunLiveThemeSwitching()
     {
         IntPtr initialBackgroundBrush = AppTheme.BackgroundBrush;
-        using (AppTheme.PreparedThemeResources unused = AppTheme.PreparePalette(ThemeSettingsStore.LightPalette))
+        using (AppTheme.PreparedThemeResources unused = AppTheme.PrepareDefinition(ThemeSettingsStore.LightDefinition))
         {
             AssertEqual(
                 "preparing light theme does not change active mode",
@@ -245,7 +246,7 @@ internal static class Program
                 NativeMethods.RGB(30, 30, 30));
         }
 
-        using (AppTheme.PreparedThemeResources light = AppTheme.PreparePalette(ThemeSettingsStore.LightPalette))
+        using (AppTheme.PreparedThemeResources light = AppTheme.PrepareDefinition(ThemeSettingsStore.LightDefinition))
         {
             AppTheme.ApplyPreparedPalette(light, Array.Empty<IntPtr>());
         }
@@ -257,8 +258,63 @@ internal static class Program
             "live theme replaces background brush",
             AppTheme.BackgroundBrush == initialBackgroundBrush,
             false);
+        AssertEqual("fixed light theme does not follow system colors", AppTheme.RequiresSystemColorRefresh, false);
 
-        using (AppTheme.PreparedThemeResources dark = AppTheme.PreparePalette(ThemeSettingsStore.DefaultPalette))
+        ThemeDefinition highContrastDefinition = ThemeSettingsStore.HighContrastDefinition;
+        ThemePalette highContrastFallback = ThemeSettingsStore.HighContrastFallbackPalette;
+        AssertEqual("high contrast fallback differs from light", highContrastFallback == ThemeSettingsStore.LightPalette, false);
+        AssertEqual("high contrast fallback differs from dark", highContrastFallback == ThemeSettingsStore.DefaultPalette, false);
+        using (AppTheme.PreparedThemeResources highContrast =
+            AppTheme.PrepareDefinition(highContrastDefinition, queryHighContrast: () => false))
+        {
+            AssertEqual("disabled Windows high contrast prepares fallback", highContrast.Palette, highContrastFallback);
+            AppTheme.ApplyPreparedPalette(highContrast, Array.Empty<IntPtr>());
+        }
+
+        AssertEqual("fallback uses dark native controls", AppTheme.NativeMode, ThemeNativeMode.Dark);
+        AssertEqual("fallback background", AppTheme.BackgroundColor, NativeMethods.RGB(0, 0, 0));
+        AssertEqual("fallback text", AppTheme.TextColor, NativeMethods.RGB(255, 255, 255));
+        AssertEqual("fallback selection", AppTheme.SelectionColor, NativeMethods.RGB(255, 255, 0));
+        AssertEqual("fallback selected text", AppTheme.SelectionTextColor, NativeMethods.RGB(0, 0, 0));
+        AssertEqual("fallback links", AppTheme.LinkColor, NativeMethods.RGB(0, 229, 255));
+        AssertEqual("fallback keyboard focus", AppTheme.FocusColor, NativeMethods.RGB(255, 255, 0));
+        AssertEqual("fallback still follows Windows high contrast", AppTheme.RequiresSystemColorRefresh, true);
+        using (AppTheme.PreparedThemeResources? refreshed = AppTheme.PrepareSystemColorRefresh(
+            queryHighContrast: () => true,
+            systemColorResolver: index => 1_000 + index))
+        {
+            AssertEqual("enabling high contrast keeps selected definition", refreshed?.Definition, highContrastDefinition);
+            AppTheme.ApplyPreparedPalette(refreshed!, Array.Empty<IntPtr>());
+        }
+
+        AssertEqual("live theme switches to system native mode", AppTheme.NativeMode, ThemeNativeMode.System);
+        AssertEqual("live theme resolves Windows colors", AppTheme.BackgroundColor, 1_000 + NativeMethods.COLOR_WINDOW);
+        using (AppTheme.PreparedThemeResources? refreshed = AppTheme.PrepareSystemColorRefresh(
+            queryHighContrast: () => null))
+        {
+            AssertEqual("failed Windows query prepares fallback", refreshed?.Palette, highContrastFallback);
+            AssertEqual("failed Windows query keeps selected definition", refreshed?.Definition, highContrastDefinition);
+            AppTheme.ApplyPreparedPalette(refreshed!, Array.Empty<IntPtr>());
+        }
+
+        using (AppTheme.PreparedThemeResources? refreshed = AppTheme.PrepareSystemColorRefresh(
+            queryHighContrast: () => true,
+            systemColorResolver: index => 2_000 + index))
+        {
+            AppTheme.ApplyPreparedPalette(refreshed!, Array.Empty<IntPtr>());
+        }
+
+        AssertEqual("refresh continues after fallback", AppTheme.BackgroundColor, 2_000 + NativeMethods.COLOR_WINDOW);
+        using (AppTheme.PreparedThemeResources? refreshed = AppTheme.PrepareSystemColorRefresh(
+            queryHighContrast: () => false))
+        {
+            AssertEqual("disabling high contrast keeps selected definition", refreshed?.Definition, highContrastDefinition);
+            AppTheme.ApplyPreparedPalette(refreshed!, Array.Empty<IntPtr>());
+        }
+
+        AssertEqual("disabling Windows high contrast restores fallback", AppTheme.BackgroundColor, highContrastFallback.Background);
+
+        using (AppTheme.PreparedThemeResources dark = AppTheme.PrepareDefinition(ThemeSettingsStore.DefaultDefinition))
         {
             AppTheme.ApplyPreparedPalette(dark, Array.Empty<IntPtr>());
         }
@@ -266,40 +322,57 @@ internal static class Program
         AssertEqual("live theme restores native mode", AppTheme.NativeMode, ThemeNativeMode.Dark);
         AssertEqual("live theme restores background", AppTheme.BackgroundColor, NativeMethods.RGB(30, 30, 30));
         AssertEqual("live theme restores text", AppTheme.TextColor, NativeMethods.RGB(241, 241, 241));
+        AssertEqual("restored dark theme does not follow system colors", AppTheme.RequiresSystemColorRefresh, false);
+    }
+
+    private static void RunRepeatedNativeHighContrastSwitching()
+    {
+        try
+        {
+            for (int i = 0; i < 8; i++)
+            {
+                AppTheme.Initialize(ThemeSettingsStore.LightDefinition);
+                AppTheme.Initialize(ThemeSettingsStore.HighContrastDefinition);
+                AssertEqual("native high contrast remains refreshable", AppTheme.RequiresSystemColorRefresh, true);
+            }
+        }
+        finally
+        {
+            AppTheme.Initialize(ThemeSettingsStore.DefaultDefinition);
+        }
     }
 
     private static void RunThemeToolbar()
     {
-        AssertEqual("dark theme checks toolbar option", ViewerWindow.IsDarkMode(ThemeSettingsStore.DefaultThemeName), true);
-        AssertEqual("light theme clears toolbar option", ViewerWindow.IsDarkMode(ThemeSettingsStore.LightThemeName), false);
-        AssertEqual("custom theme clears toolbar option", ViewerWindow.IsDarkMode("custom-theme"), false);
-
-        ThemeSettings lightNameWithDarkNativeModeSettings = ThemeSettingsStore.CreateLightSettings();
-        lightNameWithDarkNativeModeSettings.NativeMode = "Dark";
         AssertEqual(
-            "light-name regression palette is dark native mode",
-            ThemeSettingsStore.TryCreatePalette(
-                lightNameWithDarkNativeModeSettings,
-                out ThemePalette lightNameWithDarkNativeModePalette,
-                out string? lightNameWithDarkNativeModeError),
-            true);
-        AssertEqual("light-name regression palette error", lightNameWithDarkNativeModeError, null);
+            "dark theme selects dark menu item",
+            ViewerWindow.GetThemeMenuCommand(ThemeSettingsStore.DefaultThemeName),
+            1U);
         AssertEqual(
-            "light-name regression palette stays dark native mode",
-            lightNameWithDarkNativeModePalette.NativeMode,
-            ThemeNativeMode.Dark);
+            "light theme selects light menu item",
+            ViewerWindow.GetThemeMenuCommand(ThemeSettingsStore.LightThemeName),
+            2U);
         AssertEqual(
-            "light theme remains unchecked regardless of native mode",
-            ViewerWindow.IsDarkMode(ThemeSettingsStore.LightThemeName),
-            false);
+            "high contrast theme selects high contrast menu item",
+            ViewerWindow.GetThemeMenuCommand(ThemeSettingsStore.HighContrastThemeName),
+            3U);
         AssertEqual(
-            "checked toolbar option selects dark theme",
-            ViewerWindow.GetBuiltInThemeName(darkMode: true),
+            "custom theme does not select a built-in menu item",
+            ViewerWindow.GetThemeMenuCommand("custom-theme"),
+            0U);
+        AssertEqual(
+            "dark menu item selects dark theme",
+            ViewerWindow.GetThemeName(1),
             ThemeSettingsStore.DefaultThemeName);
         AssertEqual(
-            "cleared toolbar option selects light theme",
-            ViewerWindow.GetBuiltInThemeName(darkMode: false),
+            "light menu item selects light theme",
+            ViewerWindow.GetThemeName(2),
             ThemeSettingsStore.LightThemeName);
+        AssertEqual(
+            "high contrast menu item selects high contrast theme",
+            ViewerWindow.GetThemeName(3),
+            ThemeSettingsStore.HighContrastThemeName);
+        AssertEqual("unknown menu item is ignored", ViewerWindow.GetThemeName(99), null);
 
         ToolbarLayout wide = ViewerWindow.CalculateToolbarLayout(new NativeMethods.RECT
         {
@@ -309,16 +382,16 @@ internal static class Program
             bottom = 34
         });
         AssertEqual(
-            "wide toolbar shows full dark-mode option",
-            wide.DarkModeToggleRect.right - wide.DarkModeToggleRect.left,
-            96);
+            "wide toolbar shows full theme button",
+            wide.ThemeButtonRect.right - wide.ThemeButtonRect.left,
+            36);
         AssertEqual(
-            "dark-mode option follows highlighting",
-            wide.DarkModeToggleRect.left > wide.HighlightingButtonRect.right,
+            "theme button follows highlighting",
+            wide.ThemeButtonRect.left > wide.HighlightingButtonRect.right,
             true);
         AssertEqual(
-            "dark-mode option precedes Regex reference",
-            wide.DarkModeToggleRect.right < wide.RegexReferenceButtonRect.left,
+            "theme button precedes Regex reference",
+            wide.ThemeButtonRect.right < wide.RegexReferenceButtonRect.left,
             true);
 
         ToolbarLayout narrow = ViewerWindow.CalculateToolbarLayout(new NativeMethods.RECT
@@ -329,12 +402,16 @@ internal static class Program
             bottom = 34
         });
         AssertEqual(
-            "narrow toolbar hides dark-mode option instead of clipping it",
-            narrow.DarkModeToggleRect.right - narrow.DarkModeToggleRect.left,
-            0);
+            "narrow toolbar preserves compact theme button",
+            narrow.ThemeButtonRect.right - narrow.ThemeButtonRect.left,
+            36);
         AssertEqual(
             "narrow highlighting does not overlap Regex reference",
             narrow.HighlightingButtonRect.right <= narrow.RegexReferenceButtonRect.left,
+            true);
+        AssertEqual(
+            "narrow theme button does not overlap Regex reference",
+            narrow.ThemeButtonRect.right <= narrow.RegexReferenceButtonRect.left,
             true);
     }
 
@@ -3834,9 +3911,34 @@ internal static class Program
             reopenedLightThemeSettings.Theme,
             ThemeSettingsStore.LightThemeName);
         AssertEqual(
-            "application settings toolbar reopened light stays unchecked",
-            ViewerWindow.IsDarkMode(reopenedLightThemeSettings.Theme),
-            false);
+            "application settings toolbar reopened light selects menu item",
+            ViewerWindow.GetThemeMenuCommand(reopenedLightThemeSettings.Theme),
+            2U);
+
+        AssertEqual(
+            "application settings toolbar selects high contrast theme",
+            ApplicationSettingsStore.TrySetTheme(
+                path,
+                ThemeSettingsStore.HighContrastThemeName,
+                out string? highContrastSaveError),
+            true);
+        AssertEqual("application settings toolbar high contrast save error", highContrastSaveError, null);
+        ApplicationSettings highContrastThemeSettings = ApplicationSettingsStore.LoadOrCreate(
+            path,
+            out string? highContrastLoadError);
+        AssertEqual("application settings toolbar high contrast load error", highContrastLoadError, null);
+        AssertEqual(
+            "application settings toolbar saved high contrast theme",
+            highContrastThemeSettings.Theme,
+            ThemeSettingsStore.HighContrastThemeName);
+        AssertEqual(
+            "application settings toolbar high contrast selects menu item",
+            ViewerWindow.GetThemeMenuCommand(highContrastThemeSettings.Theme),
+            3U);
+        AssertEqual(
+            "application settings toolbar high contrast preserves regex limit",
+            highContrastThemeSettings.RegexNonBacktrackingMaxAutomataSize,
+            25_000);
 
         byte[] beforeInvalidTheme = File.ReadAllBytes(path);
         AssertEqual(
@@ -3963,6 +4065,46 @@ internal static class Program
         AssertEqual("light theme pressed control", createdLight.Pressed, NativeMethods.RGB(218, 218, 218));
         AssertEqual("light theme file created", File.Exists(lightPath), true);
 
+        string highContrastPath = Path.Combine(themeRoot, "built-in-high-contrast-theme.lbt");
+        ThemeDefinition createdHighContrast = ThemeSettingsStore.LoadDefinitionOrCreate(
+            ThemeSettingsStore.HighContrastThemeName,
+            highContrastPath,
+            out string? highContrastCreateError);
+        AssertEqual("high contrast theme create error", highContrastCreateError, null);
+        AssertEqual("high contrast theme native mode", createdHighContrast.NativeMode, ThemeNativeMode.System);
+        AssertEqual("high contrast theme uses system colors", createdHighContrast.UsesSystemColors, true);
+        AssertEqual("created high contrast theme opts into fallback", createdHighContrast.FollowsWindowsHighContrast, true);
+        AssertEqual("high contrast theme file created", File.Exists(highContrastPath), true);
+        AssertEqual("high contrast theme no bom", HasUtf8Bom(File.ReadAllBytes(highContrastPath)), false);
+
+        ThemeDefinition loadedHighContrast = ThemeSettingsStore.LoadDefinitionOrCreate(
+            ThemeSettingsStore.HighContrastThemeName,
+            highContrastPath,
+            out string? highContrastLoadError);
+        AssertEqual("high contrast definition round trip", loadedHighContrast, createdHighContrast);
+        AssertEqual("high contrast reload error", highContrastLoadError, null);
+        ThemePalette deterministicHighContrast = loadedHighContrast.ResolveEffectivePalette(true, index => 1_000 + index);
+        AssertEqual(
+            "high contrast background resolves Window",
+            deterministicHighContrast.Background,
+            1_000 + NativeMethods.COLOR_WINDOW);
+        AssertEqual(
+            "high contrast text resolves WindowText",
+            deterministicHighContrast.Text,
+            1_000 + NativeMethods.COLOR_WINDOWTEXT);
+        AssertEqual(
+            "high contrast selection resolves Highlight",
+            deterministicHighContrast.Selection,
+            1_000 + NativeMethods.COLOR_HIGHLIGHT);
+        AssertEqual(
+            "high contrast selection text resolves HighlightText",
+            deterministicHighContrast.SelectionText,
+            1_000 + NativeMethods.COLOR_HIGHLIGHTTEXT);
+        AssertEqual(
+            "high contrast links resolve HotLight",
+            deterministicHighContrast.Link,
+            1_000 + NativeMethods.COLOR_HOTLIGHT);
+
         string builtInRoot = Path.Combine(themeRoot, "built-ins");
         ThemeSettingsStore.EnsureBuiltInThemeFiles(builtInRoot, out string? builtInCreateError);
         string builtInDarkPath = PortableConfigurationPaths.ResolveThemeSettingsPath(
@@ -3971,12 +4113,20 @@ internal static class Program
         string builtInLightPath = PortableConfigurationPaths.ResolveThemeSettingsPath(
             builtInRoot,
             ThemeSettingsStore.LightThemeName);
+        string builtInHighContrastPath = PortableConfigurationPaths.ResolveThemeSettingsPath(
+            builtInRoot,
+            ThemeSettingsStore.HighContrastThemeName);
         AssertEqual("built-in themes create error", builtInCreateError, null);
         AssertEqual("built-in dark theme created", File.Exists(builtInDarkPath), true);
         AssertEqual("built-in light theme created", File.Exists(builtInLightPath), true);
+        AssertEqual("built-in high contrast theme created", File.Exists(builtInHighContrastPath), true);
         AssertEqual(
             "built-in light theme no bom",
             HasUtf8Bom(File.ReadAllBytes(builtInLightPath)),
+            false);
+        AssertEqual(
+            "built-in high contrast theme no bom",
+            HasUtf8Bom(File.ReadAllBytes(builtInHighContrastPath)),
             false);
 
         ThemeSettings customizedBuiltInLight = ThemeSettingsStore.CreateLightSettings();
@@ -4009,6 +4159,32 @@ internal static class Program
         AssertEqual("theme settings custom background", custom.Background, NativeMethods.RGB(1, 2, 3));
         AssertEqual("theme settings custom focus", custom.Focus, NativeMethods.RGB(0xA1, 0xB2, 0xC3));
 
+        ThemeSettings mixedSettings = ThemeSettingsStore.CreateDefaultSettings();
+        mixedSettings.NativeMode = "System";
+        mixedSettings.Background = "system:window";
+        AssertEqual(
+            "theme settings accept mixed fixed and system colors",
+            ThemeSettingsStore.TryCreateDefinition(
+                mixedSettings,
+                out ThemeDefinition mixedDefinition,
+                out string? mixedError),
+            true);
+        AssertEqual("theme settings mixed palette error", mixedError, null);
+        AssertEqual("theme settings mixed palette uses system colors", mixedDefinition.UsesSystemColors, true);
+        ThemePalette resolvedMixed = mixedDefinition.ResolvePalette(index => 2_000 + index);
+        AssertEqual(
+            "theme settings resolve case-insensitive system color",
+            resolvedMixed.Background,
+            2_000 + NativeMethods.COLOR_WINDOW);
+        AssertEqual(
+            "theme settings preserve fixed color beside system color",
+            resolvedMixed.Text,
+            NativeMethods.RGB(241, 241, 241));
+        AssertEqual(
+            "custom system colors are not replaced by high contrast fallback",
+            mixedDefinition.ResolveEffectivePalette(false, index => 2_000 + index),
+            mixedDefinition.ResolvePalette(index => 2_000 + index));
+
         AssertInvalidThemeSettings(path, "{not-json", "invalid json");
         AssertInvalidThemeSettings(path, "{}", "missing palette");
 
@@ -4021,11 +4197,18 @@ internal static class Program
             "invalid color");
 
         ThemeSettings invalidMode = ThemeSettingsStore.CreateDefaultSettings();
-        invalidMode.NativeMode = "System";
+        invalidMode.NativeMode = "2";
         AssertInvalidThemeSettings(
             path,
             JsonSerializer.Serialize(invalidMode, LogBladeJsonSerializerContext.Default.ThemeSettings),
             "invalid native mode");
+
+        ThemeSettings invalidSystemColor = ThemeSettingsStore.CreateDefaultSettings();
+        invalidSystemColor.Background = "System:NotAColor";
+        AssertInvalidThemeSettings(
+            path,
+            JsonSerializer.Serialize(invalidSystemColor, LogBladeJsonSerializerContext.Default.ThemeSettings),
+            "invalid system color");
 
         string invalidLightPath = Path.Combine(themeRoot, "invalid-light-theme.lbt");
         ThemeSettings invalidLight = ThemeSettingsStore.CreateLightSettings();
@@ -4036,6 +4219,18 @@ internal static class Program
             JsonSerializer.Serialize(invalidLight, LogBladeJsonSerializerContext.Default.ThemeSettings),
             "invalid light theme",
             ThemeSettingsStore.LightPalette);
+
+        string invalidHighContrastPath = Path.Combine(themeRoot, "invalid-high-contrast-theme.lbt");
+        ThemeSettings invalidHighContrast = ThemeSettingsStore.CreateHighContrastSettings();
+        invalidHighContrast.SelectionText = "System:UnknownSelectionText";
+        AssertInvalidThemeSettings(
+            ThemeSettingsStore.HighContrastThemeName,
+            invalidHighContrastPath,
+            JsonSerializer.Serialize(
+                invalidHighContrast,
+                LogBladeJsonSerializerContext.Default.ThemeSettings),
+            "invalid high contrast theme",
+            ThemeSettingsStore.HighContrastPalette);
 
         AssertThemeRecoveryFailures(themeRoot);
 

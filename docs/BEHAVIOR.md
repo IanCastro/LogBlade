@@ -54,9 +54,11 @@ O preview em tempo real so recria readers e reinicia searches quando o pipeline 
 
 ## Temas
 
-- O checkbox `Dark mode` alterna imediatamente entre `dark-theme` e `light-theme` na janela principal e em todas as janelas auxiliares abertas no mesmo processo.
-- Antes da troca, o tema de destino e validado, seus recursos GDI sao preparados e a escolha e persistida em `app-settings.json`. Qualquer falha preserva integralmente o tema atual e restaura o checkbox.
+- O botao de paleta abre as opcoes `Dark`, `Light` e `High contrast`, associadas a `dark-theme`, `light-theme` e `high-contrast-theme`. A troca e imediata na janela principal e em todas as janelas auxiliares abertas no mesmo processo.
+- Antes da troca, o tema de destino e validado, seus recursos GDI sao preparados e a escolha e persistida em `app-settings.json`. Qualquer falha preserva integralmente o tema atual.
 - A troca reaplica title bars, controles nativos, ComboBoxes, tooltips, Rich Edit, panes, grids e janelas Detached sem recriar readers ou alterar parser, Filters, scroll, selecao ou highlighting.
+- Cada cor de um `.lbt` aceita `#RRGGBB` ou `System:<name>`. `NativeMode` aceita `Dark`, `Light` ou `System`. Com `High contrast` selecionado, o LogBlade aplica `high-contrast-theme.lbt` quando o alto contraste do Windows esta ativo. Quando esta desligado ou nao pode ser consultado, usa a paleta embutida de fundo preto, texto branco, selecao amarela e links ciano. Mudancas do Windows reaplicam a paleta sem alterar a selecao nem regravar arquivos.
+- Um arquivo de tema embutido ausente e criado sem alerta. Se estiver invalido, o LogBlade mostra o erro, preserva o conteudo original em um backup timestampado e restaura o arquivo com a paleta padrao completa. A execucao que encontrou o erro usa o fallback escuro embutido.
 - Arquivos `.lbt` nao sao monitorados nem recarregados automaticamente. Outras instancias abertas mantem seu proprio tema ate uma troca local ou nova inicializacao.
 
 ### Estagios Filter

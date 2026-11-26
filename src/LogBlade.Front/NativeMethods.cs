@@ -55,6 +55,36 @@ internal static class NativeMethods
     public const int SM_CYBORDER = 6;
     public const int SM_CXDRAG = 68;
     public const int SM_CYDRAG = 69;
+    public const int COLOR_SCROLLBAR = 0;
+    public const int COLOR_DESKTOP = 1;
+    public const int COLOR_ACTIVECAPTION = 2;
+    public const int COLOR_INACTIVECAPTION = 3;
+    public const int COLOR_MENU = 4;
+    public const int COLOR_WINDOW = 5;
+    public const int COLOR_WINDOWFRAME = 6;
+    public const int COLOR_MENUTEXT = 7;
+    public const int COLOR_WINDOWTEXT = 8;
+    public const int COLOR_CAPTIONTEXT = 9;
+    public const int COLOR_ACTIVEBORDER = 10;
+    public const int COLOR_INACTIVEBORDER = 11;
+    public const int COLOR_APPWORKSPACE = 12;
+    public const int COLOR_HIGHLIGHT = 13;
+    public const int COLOR_HIGHLIGHTTEXT = 14;
+    public const int COLOR_BTNFACE = 15;
+    public const int COLOR_BTNSHADOW = 16;
+    public const int COLOR_GRAYTEXT = 17;
+    public const int COLOR_BTNTEXT = 18;
+    public const int COLOR_INACTIVECAPTIONTEXT = 19;
+    public const int COLOR_BTNHIGHLIGHT = 20;
+    public const int COLOR_3DDKSHADOW = 21;
+    public const int COLOR_3DLIGHT = 22;
+    public const int COLOR_INFOTEXT = 23;
+    public const int COLOR_INFOBK = 24;
+    public const int COLOR_HOTLIGHT = 26;
+    public const int COLOR_GRADIENTACTIVECAPTION = 27;
+    public const int COLOR_GRADIENTINACTIVECAPTION = 28;
+    public const int COLOR_MENUHILIGHT = 29;
+    public const int COLOR_MENUBAR = 30;
     public const int SRCCOPY = 0x00CC0020;
     public const uint SWP_NOSIZE = 0x0001;
     public const uint SWP_NOMOVE = 0x0002;
@@ -109,6 +139,9 @@ internal static class NativeMethods
     public const int WM_DROPFILES = 0x0233;
     public const int WM_PRINTCLIENT = 0x0318;
     public const int WM_ERASEBKGND = 0x0014;
+    public const int WM_SYSCOLORCHANGE = 0x0015;
+    public const int WM_SETTINGCHANGE = 0x001A;
+    public const int SPI_SETHIGHCONTRAST = 0x0043;
     public const int WM_NCCREATE = 0x0081;
     public const int WM_NCDESTROY = 0x0082;
     public const int IDOK = 1;
@@ -152,6 +185,7 @@ internal static class NativeMethods
     public const int WM_APP_FILE_CHANGED = WM_APP + 5;
     public const int WM_APP_PASTE_COMPLETE = WM_APP + 6;
     public const int WM_APP_RESTORE_VIEWPORT_FOCUS = WM_APP + 7;
+    public const int WM_APP_REFRESH_SYSTEM_THEME = WM_APP + 8;
     public const int SB_LINEUP = 0;
     public const int SB_LINEDOWN = 1;
     public const int SB_PAGEUP = 2;
@@ -211,6 +245,12 @@ internal static class NativeMethods
     public const int BS_TYPEMASK = 0x0000000F;
     public const int BS_RADIOBUTTON = 0x00000004;
     public const int PS_SOLID = 0;
+    public const uint MF_STRING = 0x0000;
+    public const uint MF_CHECKED = 0x0008;
+    public const uint TPM_LEFTALIGN = 0x0000;
+    public const uint TPM_TOPALIGN = 0x0000;
+    public const uint TPM_NONOTIFY = 0x0080;
+    public const uint TPM_RETURNCMD = 0x0100;
     public const uint TME_LEAVE = 0x00000002;
     public const int TTS_ALWAYSTIP = 0x01;
     public const int TTS_NOPREFIX = 0x02;
@@ -630,6 +670,55 @@ internal static class NativeMethods
 
     [DllImport("user32.dll")]
     public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    [DllImport("user32.dll")]
+    public static extern int GetSysColor(int nIndex);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct HIGHCONTRASTW
+    {
+        public uint cbSize;
+        public uint dwFlags;
+        public IntPtr lpszDefaultScheme;
+    }
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SystemParametersInfoW(uint action, uint size, ref HIGHCONTRASTW value, uint flags);
+
+    public static bool? QueryWindowsHighContrast()
+    {
+        const uint SPI_GETHIGHCONTRAST = 0x0042;
+        const uint HCF_HIGHCONTRASTON = 0x00000001;
+        var state = new HIGHCONTRASTW { cbSize = (uint)Marshal.SizeOf<HIGHCONTRASTW>() };
+        bool success = SystemParametersInfoW(SPI_GETHIGHCONTRAST, state.cbSize, ref state, 0);
+        // Win32 owns lpszDefaultScheme; only dwFlags is needed here.
+        return success ? (state.dwFlags & HCF_HIGHCONTRASTON) != 0 : null;
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern IntPtr CreatePopupMenu();
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool AppendMenuW(IntPtr hMenu, uint uFlags, nuint uIDNewItem, string lpNewItem);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern uint TrackPopupMenuEx(
+        IntPtr hMenu,
+        uint uFlags,
+        int x,
+        int y,
+        IntPtr hwnd,
+        IntPtr lptpm);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool DestroyMenu(IntPtr hMenu);
 
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

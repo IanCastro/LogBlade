@@ -103,8 +103,10 @@ internal static class Program
             ApplicationSettings settings = ApplicationSettingsStore.LoadOrCreate(out string? settingsError);
             ThemeSettingsStore.EnsureBuiltInThemeFiles(out string? builtInThemeError);
             string themeName = settings.Theme ?? ThemeSettingsStore.DefaultThemeName;
-            ThemePalette palette = ThemeSettingsStore.LoadOrCreate(themeName, out string? themeError);
-            AppTheme.Initialize(palette);
+            ThemeDefinition themeDefinition = ThemeSettingsStore.LoadDefinitionOrCreate(
+                themeName,
+                out string? themeError);
+            AppTheme.Initialize(themeDefinition);
             RegexRuntimeConfiguration.Apply(settings.RegexNonBacktrackingMaxAutomataSize);
             if (settingsError is not null)
             {
@@ -135,7 +137,7 @@ internal static class Program
                     new LogField("message", themeError));
                 string loadWarning = "Could not load theme '" + themeName + "': " + themeError +
                     Environment.NewLine + Environment.NewLine +
-                    "The built-in dark theme will be used.";
+                    "The built-in dark theme will be used for this session.";
                 themeWarning = themeWarning is null
                     ? loadWarning
                     : themeWarning + Environment.NewLine + Environment.NewLine + loadWarning;
@@ -150,7 +152,7 @@ internal static class Program
                 "startup.theme_config",
                 "configured",
                 new LogField("theme", themeName),
-                new LogField("nativeMode", palette.NativeMode.ToString()));
+                new LogField("nativeMode", AppTheme.NativeMode.ToString()));
 
             AppLog.Instance.Info(
                 "startup.regex_config",
