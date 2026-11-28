@@ -121,6 +121,8 @@ internal sealed class ViewerWindow
     private const uint ThemeMenuDarkCommand = 1;
     private const uint ThemeMenuLightCommand = 2;
     private const uint ThemeMenuHighContrastCommand = 3;
+    private const uint ThemeMenuConfigureCommand = 4;
+    private const uint ThemeMenuFirstCustomCommand = 5;
     private const int SearchResizeHitSlopPx = 4;
     private const string NoParserText = "Choose a parser...";
     private const string ConfigureParserText = "Configure parsers...";
@@ -154,6 +156,7 @@ internal sealed class ViewerWindow
     private IntPtr _tooltipWindow;
     private TextReferenceWindow? _regexReferenceWindow;
     private LogBladeGuideWindow? _guideWindow;
+    private ThemeEditorWindow? _themeEditorWindow;
     private FileSystemWatcher? _fileWatcher;
     private GCHandle _selfHandle;
     private int _lineHeight = 16;
@@ -6371,24 +6374,66 @@ internal sealed class ViewerWindow
         return ConfigureParserText;
     }
 
-    internal static uint GetThemeMenuCommand(string? themeName) => themeName switch
+    internal static uint GetThemeMenuCommand(string? themeName, string[]? customThemeNames = null)
     {
-        ThemeSettingsStore.DefaultThemeName => ThemeMenuDarkCommand,
-        ThemeSettingsStore.LightThemeName => ThemeMenuLightCommand,
-        ThemeSettingsStore.HighContrastThemeName => ThemeMenuHighContrastCommand,
-        _ => 0
-    };
+        if (string.Equals(themeName, ThemeSettingsStore.DefaultThemeName, StringComparison.OrdinalIgnoreCase))
+        {
+            return ThemeMenuDarkCommand;
+        }
 
-    internal static string? GetThemeName(uint command) => command switch
+        if (string.Equals(themeName, ThemeSettingsStore.LightThemeName, StringComparison.OrdinalIgnoreCase))
+        {
+            return ThemeMenuLightCommand;
+        }
+
+        if (string.Equals(themeName, ThemeSettingsStore.HighContrastThemeName, StringComparison.OrdinalIgnoreCase))
+        {
+            return ThemeMenuHighContrastCommand;
+        }
+
+        if (customThemeNames is not null)
+        {
+            int index = Array.FindIndex(customThemeNames,
+                name => string.Equals(name, themeName, StringComparison.OrdinalIgnoreCase));
+            if (index >= 0)
+            {
+                return ThemeMenuFirstCustomCommand + (uint)index;
+            }
+        }
+
+        return 0;
+    }
+
+    internal static string? GetThemeName(uint command, string[]? customThemeNames = null) => command switch
     {
         ThemeMenuDarkCommand => ThemeSettingsStore.DefaultThemeName,
         ThemeMenuLightCommand => ThemeSettingsStore.LightThemeName,
         ThemeMenuHighContrastCommand => ThemeSettingsStore.HighContrastThemeName,
+        >= ThemeMenuFirstCustomCommand when customThemeNames is not null &&
+            command - ThemeMenuFirstCustomCommand < (uint)customThemeNames.Length =>
+            customThemeNames[(int)(command - ThemeMenuFirstCustomCommand)],
         _ => null
     };
 
     private void OpenThemeMenu()
     {
+        if (_themeEditorWindow is not null)
+        {
+            _themeEditorWindow.Activate();
+            return;
+        }
+
+        string[] customThemeNames = [];
+        try
+        {
+            customThemeNames = ThemeSettingsStore.GetCustomThemeNames(AppContext.BaseDirectory);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AppLog.Instance.Error(
+                "settings.theme_menu_list.failed", "failed", new LogField("message", ex.Message));
+        }
+
         IntPtr menu = NativeMethods.CreatePopupMenu();
         if (menu == IntPtr.Zero)
         {
@@ -6396,9 +6441,10 @@ internal sealed class ViewerWindow
             return;
         }
 
+        uint command = 0;
         try
         {
-            uint checkedCommand = GetThemeMenuCommand(_configuredThemeName);
+            uint checkedCommand = GetThemeMenuCommand(_configuredThemeName, customThemeNames);
             AppendThemeMenuItem(menu, ThemeMenuDarkCommand, "Dark", checkedCommand);
             AppendThemeMenuItem(menu, ThemeMenuLightCommand, "Light", checkedCommand);
             AppendThemeMenuItem(
@@ -6406,13 +6452,25 @@ internal sealed class ViewerWindow
                 ThemeMenuHighContrastCommand,
                 "High contrast",
                 checkedCommand);
+            if (customThemeNames.Length > 0)
+            {
+                AppendThemeMenuSeparator(menu);
+                for (int i = 0; i < customThemeNames.Length; i++)
+                {
+                    AppendThemeMenuItem(
+                        menu, ThemeMenuFirstCustomCommand + (uint)i, customThemeNames[i], checkedCommand);
+                }
+            }
+
+            AppendThemeMenuSeparator(menu);
+            AppendThemeMenuItem(menu, ThemeMenuConfigureCommand, "Configure themes...", checkedCommand);
 
             if (!NativeMethods.GetWindowRect(_themeButton, out NativeMethods.RECT buttonRect))
             {
                 throw new InvalidOperationException("Could not position the Themes menu.");
             }
 
-            uint command = NativeMethods.TrackPopupMenuEx(
+            command = NativeMethods.TrackPopupMenuEx(
                 menu,
                 NativeMethods.TPM_LEFTALIGN |
                 NativeMethods.TPM_TOPALIGN |
@@ -6422,12 +6480,6 @@ internal sealed class ViewerWindow
                 buttonRect.bottom,
                 _hwnd,
                 IntPtr.Zero);
-            string? themeName = GetThemeName(command);
-            if (themeName is not null &&
-                !string.Equals(themeName, _configuredThemeName, StringComparison.Ordinal))
-            {
-                ApplyTheme(themeName);
-            }
         }
         catch (InvalidOperationException ex)
         {
@@ -6436,6 +6488,23 @@ internal sealed class ViewerWindow
         finally
         {
             NativeMethods.DestroyMenu(menu);
+        }
+
+        if (command == ThemeMenuConfigureCommand)
+        {
+            OpenThemeEditor();
+        }
+        else if (GetThemeName(command, customThemeNames) is string themeName)
+        {
+            ApplyTheme(themeName);
+        }
+    }
+
+    private static void AppendThemeMenuSeparator(IntPtr menu)
+    {
+        if (!NativeMethods.AppendMenuW(menu, NativeMethods.MF_SEPARATOR, 0, ""))
+        {
+            throw new InvalidOperationException("Could not populate the Themes menu.");
         }
     }
 
@@ -6468,6 +6537,79 @@ internal sealed class ViewerWindow
             return;
         }
 
+        if (CommitThemeSelection(themeName, definition, null, null) is string error)
+        {
+            RejectThemeChange(themeName, error);
+        }
+    }
+
+    private void OpenThemeEditor()
+    {
+        if (_configurationWindowOpen)
+        {
+            return;
+        }
+
+        ThemeDefinition restoreDefinition = AppTheme.CurrentDefinition;
+        bool selectionCommitted = false;
+        _configurationWindowOpen = true;
+        try
+        {
+            string[] themes = ThemeSettingsStore.GetEditorThemeNames(AppContext.BaseDirectory);
+            _themeEditorWindow = new ThemeEditorWindow(
+                themes, _configuredThemeName, restoreDefinition, PreviewTheme, CommitThemeSelection, DeleteTheme, RenameTheme);
+            selectionCommitted = _themeEditorWindow.ShowModal(_hwnd);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            RejectThemeChange(_configuredThemeName, "Could not open theme editor: " + ex.Message);
+        }
+        finally
+        {
+            _themeEditorWindow = null;
+            _configurationWindowOpen = false;
+            if (!selectionCommitted && !_closing && AppTheme.CurrentDefinition != restoreDefinition &&
+                PreviewTheme(restoreDefinition) is string restoreError)
+            {
+                RejectThemeChange(_configuredThemeName, "Could not restore theme: " + restoreError);
+            }
+        }
+
+        string? DeleteTheme(string name, string replacementName, ThemeDefinition definition)
+        {
+            string? error = DeleteThemeAndPreviewReplacement(name, replacementName, definition, out bool selectionReplaced);
+            if (selectionReplaced)
+            {
+                restoreDefinition = definition;
+            }
+
+            return error;
+        }
+
+        string? RenameTheme(
+            string oldName, string newName, ThemeDefinition definition, ThemeSettings originalSettings,
+            ThemeSettings? editedSettings, bool select)
+        {
+            if (!ThemeSettingsStore.TryRenameCustomTheme(
+                    AppContext.BaseDirectory, oldName, newName, originalSettings, editedSettings, select,
+                    out bool selectionChanged, out string? error))
+            {
+                return error ?? "Could not rename theme.";
+            }
+
+            if (selectionChanged)
+            {
+                _configuredThemeName = newName;
+                restoreDefinition = definition;
+            }
+
+            return null;
+        }
+    }
+
+    private string? DeleteThemeAndPreviewReplacement(
+        string name, string replacementName, ThemeDefinition definition, out bool selectionReplaced)
+    {
         AppTheme.PreparedThemeResources prepared;
         try
         {
@@ -6475,28 +6617,92 @@ internal sealed class ViewerWindow
         }
         catch (InvalidOperationException ex)
         {
-            RejectThemeChange(themeName, "Could not prepare theme: " + ex.Message);
-            return;
+            selectionReplaced = false;
+            return "Could not prepare the replacement theme: " + ex.Message;
         }
 
         using (prepared)
         {
-            if (!ApplicationSettingsStore.TrySetTheme(themeName, out string? saveError))
+            bool deleted = ThemeSettingsStore.TryDeleteCustomTheme(
+                AppContext.BaseDirectory, name, replacementName, out selectionReplaced, out string? error);
+            if (selectionReplaced)
             {
-                RejectThemeChange(themeName, "Could not save theme: " + (saveError ?? "unknown error"));
-                return;
+                _configuredThemeName = replacementName;
             }
 
-            AppTheme.ApplyPreparedPalette(prepared, GetThemeWindows());
+            if (!deleted)
+            {
+                return error ?? "Could not delete theme.";
+            }
+
+            ApplyPreparedTheme(prepared);
+        }
+
+        return null;
+    }
+
+    private string? PreviewTheme(ThemeDefinition definition)
+    {
+        try
+        {
+            using AppTheme.PreparedThemeResources prepared = AppTheme.PrepareDefinition(definition);
+            ApplyPreparedTheme(prepared);
+            return null;
+        }
+        catch (InvalidOperationException ex)
+        {
+            return "Could not preview theme: " + ex.Message;
+        }
+    }
+
+    private string? CommitThemeSelection(
+        string themeName, ThemeDefinition definition, ThemeSettings? draft, ThemeSettings? originalSettings)
+    {
+        bool selectionChanged = !string.Equals(_configuredThemeName, themeName, StringComparison.OrdinalIgnoreCase);
+        if (draft is null && !selectionChanged && definition == AppTheme.CurrentDefinition)
+        {
+            return null;
+        }
+
+        AppTheme.PreparedThemeResources prepared;
+        try
+        {
+            prepared = AppTheme.PrepareDefinition(definition);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return "Could not prepare theme: " + ex.Message;
+        }
+
+        using (prepared)
+        {
+            string? error = null;
+            bool saved = draft is null
+                ? !selectionChanged || ApplicationSettingsStore.TrySetTheme(themeName, out error)
+                : selectionChanged
+                    ? ThemeSettingsStore.TrySaveCustomThemeAndSelect(AppContext.BaseDirectory, themeName, draft, originalSettings, out error)
+                    : ThemeSettingsStore.TrySaveCustomTheme(AppContext.BaseDirectory, themeName, draft, originalSettings, out error);
+            if (!saved)
+            {
+                return "Could not save theme: " + (error ?? "unknown error");
+            }
+
+            ApplyPreparedTheme(prepared);
         }
 
         _configuredThemeName = themeName;
-        AppTheme.ApplyTooltip(_tooltipWindow);
         AppLog.Instance.Info(
             "settings.theme_change.succeeded",
             "applied",
             new LogField("theme", themeName),
             new LogField("path", ApplicationSettingsStore.StorePath));
+        return null;
+    }
+
+    private void ApplyPreparedTheme(AppTheme.PreparedThemeResources prepared)
+    {
+        AppTheme.ApplyPreparedPalette(prepared, GetThemeWindows());
+        AppTheme.ApplyTooltip(_tooltipWindow);
     }
 
     private IntPtr[] GetThemeWindows()
@@ -6547,10 +6753,9 @@ internal sealed class ViewerWindow
 
         using (prepared)
         {
-            AppTheme.ApplyPreparedPalette(prepared, GetThemeWindows());
+            ApplyPreparedTheme(prepared);
         }
 
-        AppTheme.ApplyTooltip(_tooltipWindow);
         AppLog.Instance.Info(
             "settings.theme_system_colors.succeeded",
             "applied",

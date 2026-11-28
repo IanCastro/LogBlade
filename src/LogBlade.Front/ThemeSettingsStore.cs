@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Text.Json;
 
@@ -12,7 +14,7 @@ internal enum ThemeNativeMode
     System
 }
 
-internal sealed class ThemeSettings
+internal sealed record ThemeSettings
 {
     public string? NativeMode { get; set; }
 
@@ -262,13 +264,363 @@ internal static class ThemeSettingsStore
     internal static ThemePalette HighContrastFallbackPalette { get; } =
         ParseBuiltInDefinition(CreateHighContrastFallbackSettings(), "high-contrast-fallback").ResolvePalette();
 
-    public static bool IsBuiltInThemeName(string? themeName) =>
-        string.Equals(themeName, DefaultThemeName, StringComparison.Ordinal) ||
-        string.Equals(themeName, LightThemeName, StringComparison.Ordinal) ||
-        string.Equals(themeName, HighContrastThemeName, StringComparison.Ordinal);
+    public static bool IsBuiltInThemeName(string? themeName) => GetBuiltInThemeName(themeName) is not null;
+
+    private static string? GetBuiltInThemeName(string? themeName) =>
+        string.Equals(themeName, DefaultThemeName, StringComparison.OrdinalIgnoreCase) ? DefaultThemeName :
+        string.Equals(themeName, LightThemeName, StringComparison.OrdinalIgnoreCase) ? LightThemeName :
+        string.Equals(themeName, HighContrastThemeName, StringComparison.OrdinalIgnoreCase) ? HighContrastThemeName : null;
+
+    internal static string[] GetEditorThemeNames(string applicationBaseDirectory) =>
+        [DefaultThemeName, LightThemeName, HighContrastThemeName, .. GetCustomThemeNames(applicationBaseDirectory)];
+
+    internal static string[] AddEditorThemeName(IEnumerable<string> names, string themeName) =>
+        [DefaultThemeName, LightThemeName, HighContrastThemeName, .. OrderCustomThemeNames(names.Append(themeName))];
+
+    internal static (int Index, ThemeSettings? Settings, ThemeDefinition Definition) FindThemeAfterRemoval(
+        string applicationBaseDirectory, string[] names, int removedIndex)
+    {
+        foreach (int index in Enumerable.Range(removedIndex + 1, names.Length - removedIndex - 1)
+                     .Concat(Enumerable.Range(0, removedIndex).Reverse()))
+        {
+            string name = names[index];
+            string path = PortableConfigurationPaths.ResolveThemeSettingsPath(applicationBaseDirectory, name);
+            if (TryReadThemeFile(name, path, out ThemeSettings settings, out ThemeDefinition definition, out _))
+            {
+                return (index, settings, definition);
+            }
+        }
+
+        return (0, null, DefaultDefinition);
+    }
+
+    internal static string[] GetCustomThemeNames(string applicationBaseDirectory)
+    {
+        string directory = PortableConfigurationPaths.ResolveConfigurationDirectory(applicationBaseDirectory);
+        return OrderCustomThemeNames(EnumerateThemeNames(directory)).ToArray();
+    }
+
+    private static IEnumerable<string> OrderCustomThemeNames(IEnumerable<string> names) =>
+        names.Where(name => !IsBuiltInThemeName(name))
+            .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(name => name, StringComparer.Ordinal)
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+
+    private static IEnumerable<string> EnumerateThemeNames(string directory) =>
+        !Directory.Exists(directory)
+            ? []
+            : Directory.EnumerateFiles(directory, "*.lbt")
+                .Select(path => Path.GetFileNameWithoutExtension(path))
+                .Where(PortableConfigurationPaths.IsValidThemeName);
+
+    internal static bool TrySuggestThemeCopyName(
+        string applicationBaseDirectory, string sourceName, IEnumerable<string> editorThemeNames,
+        out string copyName, out string? error)
+    {
+        copyName = "";
+        string prefix = sourceName + "-copy";
+        string name = prefix;
+        try
+        {
+            string directory = PortableConfigurationPaths.ResolveConfigurationDirectory(applicationBaseDirectory);
+            var names = EnumerateThemeNames(directory).Concat(editorThemeNames).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            for (int suffix = 2; names.Contains(name); suffix++)
+            {
+                name = prefix + "-" + suffix.ToString(CultureInfo.InvariantCulture);
+            }
+        }
+        catch (Exception ex) when (IsRecoverableFileError(ex))
+        {
+            error = "Could not list saved themes: " + ex.Message;
+            return false;
+        }
+
+        error = null;
+        copyName = name;
+        return true;
+    }
+
+    internal static bool TryDeleteCustomTheme(
+        string applicationBaseDirectory, string themeName, string replacementName,
+        out bool selectionReplaced, out string? error)
+    {
+        selectionReplaced = false;
+        if (!PortableConfigurationPaths.IsValidThemeName(themeName) || IsBuiltInThemeName(themeName))
+        {
+            error = "Only saved custom themes can be deleted.";
+            return false;
+        }
+
+        if (string.Equals(themeName, replacementName, StringComparison.OrdinalIgnoreCase))
+        {
+            error = "Choose a different replacement theme.";
+            return false;
+        }
+
+        string path = PortableConfigurationPaths.ResolveThemeSettingsPath(applicationBaseDirectory, themeName);
+        string settingsPath = PortableConfigurationPaths.ResolveApplicationSettingsPath(applicationBaseDirectory);
+        if (!ApplicationSettingsStore.TryReplaceTheme(settingsPath, themeName, replacementName, out selectionReplaced, out error))
+        {
+            return false;
+        }
+
+        try
+        {
+            File.Delete(path);
+            return true;
+        }
+        catch (Exception ex) when (IsRecoverableFileError(ex))
+        {
+            error = "Could not delete theme: " + ex.Message;
+            if (selectionReplaced)
+            {
+                if (ApplicationSettingsStore.TryReplaceTheme(settingsPath, replacementName, themeName, out _, out string? restoreError))
+                {
+                    selectionReplaced = false;
+                }
+                else
+                {
+                    error += Environment.NewLine + "Could not restore the previous theme selection: " + restoreError;
+                }
+            }
+
+            return false;
+        }
+    }
+
+    internal static bool TryRenameCustomTheme(
+        string applicationBaseDirectory, string oldName, string newName, ThemeSettings originalSettings, ThemeSettings? editedSettings,
+        bool select, out bool selectionChanged, out string? error)
+    {
+        selectionChanged = false;
+        if (!PortableConfigurationPaths.IsValidThemeName(oldName) || IsBuiltInThemeName(oldName) ||
+            !PortableConfigurationPaths.IsValidThemeName(newName) || IsBuiltInThemeName(newName) || oldName == newName)
+        {
+            error = "Choose a different, non-reserved name with letters, numbers, '_' or '-'.";
+            return false;
+        }
+
+        if (editedSettings is not null && !TryCreateDefinition(editedSettings, out _, out error))
+        {
+            return false;
+        }
+
+        string oldPath = PortableConfigurationPaths.ResolveThemeSettingsPath(applicationBaseDirectory, oldName);
+        string newPath = PortableConfigurationPaths.ResolveThemeSettingsPath(applicationBaseDirectory, newName);
+        string settingsPath = PortableConfigurationPaths.ResolveApplicationSettingsPath(applicationBaseDirectory);
+        string? stagedOriginal = null;
+        string? previousSelection = null;
+        byte[]? publishedBytes = null;
+        try
+        {
+            if (EnumerateThemeNames(Path.GetDirectoryName(oldPath)!).Any(name =>
+                    name != oldName && string.Equals(name, newName, StringComparison.OrdinalIgnoreCase)))
+            {
+                error = "A theme with this name already exists.";
+                return false;
+            }
+
+            if (!TryReadUnchangedTheme(oldName, oldPath, originalSettings, out byte[]? original, out error))
+            {
+                return false;
+            }
+
+            // Keep the old name readable during the settings update unless both names alias the same file.
+            if (string.Equals(oldName, newName, StringComparison.OrdinalIgnoreCase))
+            {
+                string temporaryPath = oldPath + ".rename-" + Guid.NewGuid().ToString("N");
+                File.Move(oldPath, temporaryPath);
+                stagedOriginal = temporaryPath;
+            }
+
+            byte[] bytes = editedSettings is null ? original : Serialize(editedSettings);
+            WriteThemeFile(newPath, bytes, overwrite: false);
+            publishedBytes = bytes;
+
+            if (ApplicationSettingsStore.TryUpdateThemeSelection(
+                    settingsPath, newName, select ? null : oldName, out previousSelection, out error))
+            {
+                DeleteThemeVersion(stagedOriginal ?? oldPath, original);
+                selectionChanged = previousSelection is not null;
+                return true;
+            }
+        }
+        catch (Exception ex) when (IsRecoverableFileError(ex) || ex is JsonException)
+        {
+            error = "Could not rename theme: " + ex.Message;
+        }
+
+        try
+        {
+            if (stagedOriginal is not null)
+            {
+                if (publishedBytes is not null)
+                {
+                    DeleteThemeVersion(newPath, publishedBytes);
+                }
+
+                File.Move(stagedOriginal, oldPath);
+            }
+
+            if (previousSelection is not null && !ApplicationSettingsStore.TryReplaceTheme(
+                    settingsPath, newName, previousSelection, out _, out string? restoreError))
+            {
+                error += Environment.NewLine + "Could not restore the previous theme selection: " + restoreError;
+                return false;
+            }
+
+            if (stagedOriginal is null && publishedBytes is not null)
+            {
+                DeleteThemeVersion(newPath, publishedBytes);
+            }
+        }
+        catch (Exception ex) when (IsRecoverableFileError(ex))
+        {
+            error += Environment.NewLine + "Could not roll back the rename: " + ex.Message;
+            if (stagedOriginal is not null && File.Exists(stagedOriginal))
+            {
+                error += Environment.NewLine + "Original theme: " + stagedOriginal;
+            }
+        }
+
+        return false;
+    }
+
+    private static void DeleteThemeVersion(string path, byte[] expected)
+    {
+        if (!File.ReadAllBytes(path).AsSpan().SequenceEqual(expected))
+        {
+            throw new IOException("The theme file changed during the rename: " + path);
+        }
+
+        File.Delete(path);
+    }
+
+    internal static bool TrySaveCustomThemeAndSelect(
+        string applicationBaseDirectory,
+        string themeName,
+        ThemeSettings settings,
+        ThemeSettings? originalSettings,
+        out string? error) =>
+        TrySaveCustomTheme(applicationBaseDirectory, themeName, settings, originalSettings, select: true, out error);
+
+    internal static bool TrySaveCustomTheme(
+        string applicationBaseDirectory,
+        string themeName,
+        ThemeSettings settings,
+        ThemeSettings? originalSettings,
+        out string? error) =>
+        TrySaveCustomTheme(applicationBaseDirectory, themeName, settings, originalSettings, select: false, out error);
+
+    private static bool TrySaveCustomTheme(
+        string applicationBaseDirectory,
+        string themeName,
+        ThemeSettings settings,
+        ThemeSettings? originalSettings,
+        bool select,
+        out string? error)
+    {
+        if (!PortableConfigurationPaths.IsValidThemeName(themeName) || IsBuiltInThemeName(themeName))
+        {
+            error = "Choose a non-reserved name with letters, numbers, '_' or '-'.";
+            return false;
+        }
+
+        if (!TryCreateDefinition(settings, out _, out error))
+        {
+            return false;
+        }
+
+        string path = PortableConfigurationPaths.ResolveThemeSettingsPath(applicationBaseDirectory, themeName);
+        byte[] bytes = Serialize(settings);
+        byte[]? previous = null;
+        bool isNew = originalSettings is null;
+        try
+        {
+            if (originalSettings is null)
+            {
+                string directory = Path.GetDirectoryName(path)!;
+                if (EnumerateThemeNames(directory).Contains(themeName, StringComparer.OrdinalIgnoreCase))
+                {
+                    error = "A theme with this name already exists.";
+                    return false;
+                }
+
+                Directory.CreateDirectory(directory);
+            }
+            else if (!TryReadUnchangedTheme(themeName, path, originalSettings, out previous, out error))
+            {
+                return false;
+            }
+
+            WriteThemeFile(path, bytes, overwrite: !isNew);
+        }
+        catch (Exception ex) when (IsRecoverableFileError(ex) || ex is JsonException)
+        {
+            error = "Could not save theme: " + ex.Message;
+            return false;
+        }
+
+        if (!select)
+        {
+            return true;
+        }
+
+        string settingsPath = PortableConfigurationPaths.ResolveApplicationSettingsPath(applicationBaseDirectory);
+        if (ApplicationSettingsStore.TrySetTheme(settingsPath, themeName, out error))
+        {
+            return true;
+        }
+
+        // Roll back only the version written by this save attempt.
+        try
+        {
+            if (!File.ReadAllBytes(path).AsSpan().SequenceEqual(bytes))
+            {
+                throw new IOException("The theme file changed while it was being saved.");
+            }
+
+            if (previous is null)
+            {
+                File.Delete(path);
+            }
+            else
+            {
+                WriteThemeFile(path, previous, overwrite: true);
+            }
+        }
+        catch (Exception ex) when (IsRecoverableFileError(ex))
+        {
+            error += Environment.NewLine + "Could not roll back the theme file: " + ex.Message;
+        }
+
+        return false;
+    }
+
+    private static bool TryReadUnchangedTheme(
+        string themeName, string path, ThemeSettings expected, [NotNullWhen(true)] out byte[]? bytes, out string? error)
+    {
+        try
+        {
+            bytes = File.ReadAllBytes(path);
+            using var reader = new StreamReader(new MemoryStream(bytes), Encoding.UTF8);
+            if (TryParseTheme(themeName, reader.ReadToEnd(), out ThemeSettings current, out _, out _) && current == expected)
+            {
+                error = null;
+                return true;
+            }
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or JsonException)
+        {
+        }
+
+        bytes = null;
+        error = "The theme was changed or removed outside the editor. Reopen it before saving your changes.";
+        return false;
+    }
 
     public static string GetStorePath(string themeName) =>
-        PortableConfigurationPaths.ResolveThemeSettingsPath(AppContext.BaseDirectory, themeName);
+        PortableConfigurationPaths.ResolveThemeSettingsPath(AppContext.BaseDirectory, GetBuiltInThemeName(themeName) ?? themeName);
 
     public static ThemePalette LoadOrCreate(string themeName, out string? error)
         => LoadDefinitionOrCreate(themeName, out error).ResolvePalette();
@@ -310,6 +662,7 @@ internal static class ThemeSettingsStore
 
     internal static ThemeDefinition LoadDefinitionOrCreate(string themeName, string path, out string? error)
     {
+        themeName = GetBuiltInThemeName(themeName) ?? themeName;
         error = null;
         if (!File.Exists(path))
         {
@@ -501,70 +854,14 @@ internal static class ThemeSettingsStore
             return false;
         }
 
-        string[] names =
-        [
-            nameof(settings.Background),
-            nameof(settings.Surface),
-            nameof(settings.Control),
-            nameof(settings.Button),
-            nameof(settings.Border),
-            nameof(settings.GridLine),
-            nameof(settings.Text),
-            nameof(settings.MutedText),
-            nameof(settings.DisabledText),
-            nameof(settings.SecondaryText),
-            nameof(settings.TooltipBackground),
-            nameof(settings.TooltipText),
-            nameof(settings.TrailingArea),
-            nameof(settings.Selection),
-            nameof(settings.SelectionText),
-            nameof(settings.InactiveSelection),
-            nameof(settings.Accent),
-            nameof(settings.Progress),
-            nameof(settings.Link),
-            nameof(settings.LinkFocus),
-            nameof(settings.Hover),
-            nameof(settings.InteractiveBorder),
-            nameof(settings.DataRow),
-            nameof(settings.Header),
-            nameof(settings.Pressed),
-            nameof(settings.Focus)
-        ];
-        string?[] values =
-        [
-            settings.Background,
-            settings.Surface,
-            settings.Control,
-            settings.Button,
-            settings.Border,
-            settings.GridLine,
-            settings.Text,
-            settings.MutedText,
-            settings.DisabledText,
-            settings.SecondaryText,
-            settings.TooltipBackground,
-            settings.TooltipText,
-            settings.TrailingArea,
-            settings.Selection,
-            settings.SelectionText,
-            settings.InactiveSelection,
-            settings.Accent,
-            settings.Progress,
-            settings.Link,
-            settings.LinkFocus,
-            settings.Hover,
-            settings.InteractiveBorder,
-            settings.DataRow,
-            settings.Header,
-            settings.Pressed,
-            settings.Focus
-        ];
-        ThemeColorSource[] colors = new ThemeColorSource[values.Length];
-        for (int index = 0; index < values.Length; index++)
+        IReadOnlyList<ThemeColorField> fields = ThemeColorField.All;
+        ThemeColorSource[] colors = new ThemeColorSource[fields.Count];
+        for (int index = 0; index < fields.Count; index++)
         {
-            if (!TryParseColorSource(values[index], out colors[index]))
+            ThemeColorField field = fields[index];
+            if (!TryParseColorSource(field.Read(settings), out colors[index]))
             {
-                error = names[index] + " must use #RRGGBB or System:<name>.";
+                error = field.PropertyName + " must use #RRGGBB or System:<name>.";
                 return false;
             }
         }
@@ -602,30 +899,57 @@ internal static class ThemeSettingsStore
 
     private static ThemeDefinition LoadExistingDefinition(string themeName, string path, out string? error)
     {
-        string loadError;
+        if (TryReadThemeFile(themeName, path, out _, out ThemeDefinition definition, out error))
+        {
+            return definition;
+        }
+
+        error = RecoverInvalidBuiltInTheme(themeName, path, error!);
+        return DefaultDefinition;
+    }
+
+    internal static bool TryReadThemeFile(
+        string themeName,
+        string path,
+        out ThemeSettings settings,
+        out ThemeDefinition definition,
+        out string? error)
+    {
         try
         {
-            string json = File.ReadAllText(path, Encoding.UTF8);
-            ThemeSettings? settings = JsonSerializer.Deserialize(
-                json,
-                LogBladeJsonSerializerContext.Default.ThemeSettings);
-            string? validationError = null;
-            if (settings is not null &&
-                TryCreateDefinition(settings, out ThemeDefinition definition, out validationError))
-            {
-                error = null;
-                return SetThemeBehavior(definition, themeName);
-            }
-
-            loadError = validationError ?? "Theme settings must contain a complete palette.";
+            return TryParseTheme(themeName, File.ReadAllText(path, Encoding.UTF8), out settings, out definition, out error);
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
         {
-            loadError = "Could not read theme settings: " + ex.Message;
+            settings = null!;
+            definition = null!;
+            error = "Could not read theme settings: " + ex.Message;
+            return false;
+        }
+    }
+
+    private static bool TryParseTheme(
+        string themeName,
+        string json,
+        out ThemeSettings settings,
+        out ThemeDefinition definition,
+        out string? error)
+    {
+        settings = JsonSerializer.Deserialize(json, LogBladeJsonSerializerContext.Default.ThemeSettings)!;
+        if (settings is null)
+        {
+            definition = null!;
+            error = "Theme settings must contain a complete palette.";
+            return false;
         }
 
-        error = RecoverInvalidBuiltInTheme(themeName, path, loadError);
-        return DefaultDefinition;
+        if (!TryCreateDefinition(settings, out definition, out error))
+        {
+            return false;
+        }
+
+        definition = SetThemeBehavior(definition, themeName);
+        return true;
     }
 
     private static void Create(string path, ThemeSettings settings)
@@ -717,9 +1041,11 @@ internal static class ThemeSettingsStore
         }
     }
 
-    private static void Replace(string path, ThemeSettings settings)
+    private static void Replace(string path, ThemeSettings settings) =>
+        WriteThemeFile(path, Serialize(settings), overwrite: true);
+
+    private static void WriteThemeFile(string path, byte[] bytes, bool overwrite)
     {
-        byte[] bytes = Serialize(settings);
         string temporaryPath = path + ".tmp-" + Guid.NewGuid().ToString("N");
         try
         {
@@ -733,7 +1059,7 @@ internal static class ThemeSettingsStore
                 stream.Flush(flushToDisk: true);
             }
 
-            File.Move(temporaryPath, path, overwrite: true);
+            File.Move(temporaryPath, path, overwrite);
         }
         finally
         {
@@ -812,11 +1138,11 @@ internal static class ThemeSettingsStore
     }
 
     private static ThemeDefinition SetThemeBehavior(ThemeDefinition definition, string themeName) =>
-        string.Equals(themeName, HighContrastThemeName, StringComparison.Ordinal)
+        string.Equals(themeName, HighContrastThemeName, StringComparison.OrdinalIgnoreCase)
             ? definition with { FollowsWindowsHighContrast = true }
             : definition;
 
-    private static bool TryParseColorSource(string? value, out ThemeColorSource color)
+    internal static bool TryParseColorSource(string? value, out ThemeColorSource color)
     {
         color = default;
         if (value is not null && value.StartsWith("System:", StringComparison.OrdinalIgnoreCase))

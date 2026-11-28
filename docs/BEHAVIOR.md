@@ -54,12 +54,18 @@ O preview em tempo real so recria readers e reinicia searches quando o pipeline 
 
 ## Temas
 
-- O botao de paleta abre as opcoes `Dark`, `Light` e `High contrast`, associadas a `dark-theme`, `light-theme` e `high-contrast-theme`. A troca e imediata na janela principal e em todas as janelas auxiliares abertas no mesmo processo.
+- O botao de paleta abre as opcoes `Dark`, `Light` e `High contrast`, associadas a `dark-theme`, `light-theme` e `high-contrast-theme`, seguidas pelos temas personalizados em ordem alfabetica. A lista e recarregada a cada abertura e marca o tema ativo. A troca e imediata na janela principal e em todas as janelas auxiliares abertas no mesmo processo.
 - Antes da troca, o tema de destino e validado, seus recursos GDI sao preparados e a escolha e persistida em `app-settings.json`. Qualquer falha preserva integralmente o tema atual.
 - A troca reaplica title bars, controles nativos, ComboBoxes, tooltips, Rich Edit, panes, grids e janelas Detached sem recriar readers ou alterar parser, Filters, scroll, selecao ou highlighting.
 - Cada cor de um `.lbt` aceita `#RRGGBB` ou `System:<name>`. `NativeMode` aceita `Dark`, `Light` ou `System`. Com `High contrast` selecionado, o LogBlade aplica `high-contrast-theme.lbt` quando o alto contraste do Windows esta ativo. Quando esta desligado ou nao pode ser consultado, usa a paleta embutida de fundo preto, texto branco, selecao amarela e links ciano. Mudancas do Windows reaplicam a paleta sem alterar a selecao nem regravar arquivos.
 - Um arquivo de tema embutido ausente e criado sem alerta. Se estiver invalido, o LogBlade mostra o erro, preserva o conteudo original em um backup timestampado e restaura o arquivo com a paleta padrao completa. A execucao que encontrou o erro usa o fallback escuro embutido.
-- Arquivos `.lbt` nao sao monitorados nem recarregados automaticamente. Outras instancias abertas mantem seu proprio tema ate uma troca local ou nova inicializacao.
+- Arquivos `.lbt` nao sao monitorados nem recarregados automaticamente. Para recarregar um tema, clique nele no menu rapido, mesmo se ja estiver marcado. Outras instancias abertas mantem seu proprio tema ate uma troca local ou nova inicializacao.
+- `Configure themes...` lista os temas padrao e os `.lbt` personalizados. Os padroes sao somente leitura. `Duplicate` adiciona uma copia com nome unico marcada como `Unsaved` na lista do editor. A copia so vira um arquivo e aparece no menu rapido depois de salva. A copia de High contrast fixa as cores efetivamente exibidas.
+- A previa valida atualiza todas as janelas sem gravar arquivos. `Save` grava apenas a paleta personalizada e mantem o editor aberto. Ao fechar, o ultimo tema valido e salvo fica ativo e e gravado em `app-settings.json` se a selecao mudou. Uma copia nova precisa ser salva antes de virar o tema ativo.
+- Ao trocar de tema ou fechar com um rascunho, o aviso permite salvar, descartar ou continuar editando. Ao trocar, salvar ou descartar leva a previa ao tema escolhido; ao fechar, salvar mantem a paleta editada e descartar mantem a ultima selecao valida sem o rascunho. Se a gravacao falhar, o editor fica aberto.
+- `Delete` apaga definitivamente um tema personalizado salvo apos confirmacao. O editor permanece aberto e seleciona o primeiro tema valido seguinte ou, se nao houver, o anterior mais proximo. Sem tema valido, usa o Dark embutido. Se o tema excluido era o salvo para a proxima abertura, o substituto e gravado antes da exclusao.
+- Edite `Name` e salve para renomear um tema personalizado. A mudanca pode ser salva junto com as cores, e so altera a selecao persistida antes de fechar se o tema renomeado ja estava selecionado no arquivo de configuracao. Temas padrao nao podem ser renomeados.
+- Salvar ou renomear um tema existente verifica se os valores no arquivo ainda correspondem aos que o editor carregou. Se outra instancia mudou o tema, o editor mostra o conflito e mantem o rascunho aberto sem sobrescrever o arquivo.
 
 ### Estagios Filter
 

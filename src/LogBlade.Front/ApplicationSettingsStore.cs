@@ -47,13 +47,31 @@ internal static class ApplicationSettingsStore
         return LoadExisting(path, out error);
     }
 
-    internal static bool TrySetTheme(string path, string themeName, out string? error)
+    internal static bool TrySetTheme(string path, string themeName, out string? error) =>
+        TryUpdateThemeSelection(path, themeName, expectedTheme: null, out _, out error);
+
+    internal static bool TryReplaceTheme(
+        string path, string expectedTheme, string themeName, out bool replaced, out string? error)
     {
-        if (!ThemeSettingsStore.IsBuiltInThemeName(themeName))
+        bool success = TryUpdateThemeSelection(path, themeName, expectedTheme, out string? previousTheme, out error);
+        replaced = previousTheme is not null;
+        return success;
+    }
+
+    internal static bool TryUpdateThemeSelection(
+        string path, string themeName, string? expectedTheme, out string? previousTheme, out string? error)
+    {
+        previousTheme = null;
+        if (!PortableConfigurationPaths.IsValidThemeName(themeName))
         {
-            error = "Theme must be '" + ThemeSettingsStore.DefaultThemeName + "', '" +
-                ThemeSettingsStore.LightThemeName + "' or '" +
-                ThemeSettingsStore.HighContrastThemeName + "'.";
+            error = "Invalid theme name: " + themeName;
+            return false;
+        }
+
+        if (!ThemeSettingsStore.IsBuiltInThemeName(themeName) &&
+            !File.Exists(Path.Combine(Path.GetDirectoryName(path) ?? ".", themeName + ".lbt")))
+        {
+            error = "Theme file was not found: " + themeName + ".lbt";
             return false;
         }
 
@@ -63,10 +81,17 @@ internal static class ApplicationSettingsStore
             return false;
         }
 
+        if (expectedTheme is not null && !string.Equals(settings.Theme, expectedTheme, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        string originalTheme = settings.Theme ?? ThemeSettingsStore.DefaultThemeName;
         settings.Theme = themeName;
         try
         {
             Save(path, settings);
+            previousTheme = originalTheme;
             return true;
         }
         catch (Exception ex) when (IsRecoverableFileError(ex))

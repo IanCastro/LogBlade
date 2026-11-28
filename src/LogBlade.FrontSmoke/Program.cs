@@ -66,6 +66,12 @@ internal static class Program
             Run("startup content selection", RunStartupContentSelection);
             Run("application settings store", () => RunApplicationSettingsStore(tempRoot));
             Run("theme settings store", () => RunThemeSettingsStore(tempRoot));
+            Run("custom theme editing", () => RunCustomThemeEditing(tempRoot));
+            Run("custom theme external edits", () => RunCustomThemeExternalEdits(tempRoot));
+            Run("theme editor field color", RunThemeEditorFieldColor);
+            Run("custom theme duplication", () => RunCustomThemeDuplication(tempRoot));
+            Run("custom theme deletion", () => RunCustomThemeDeletion(tempRoot));
+            Run("custom theme rename", () => RunCustomThemeRename(tempRoot));
             Run("configuration rule stores", () => RunConfigurationRuleStores(tempRoot));
             Run("portable configuration paths", () => RunPortableConfigurationPaths(tempRoot));
             Run("regex reference content", RunRegexReferenceContent);
@@ -357,7 +363,7 @@ internal static class Program
             ViewerWindow.GetThemeMenuCommand(ThemeSettingsStore.HighContrastThemeName),
             3U);
         AssertEqual(
-            "custom theme does not select a built-in menu item",
+            "unlisted custom theme does not select a menu item",
             ViewerWindow.GetThemeMenuCommand("custom-theme"),
             0U);
         AssertEqual(
@@ -373,6 +379,7 @@ internal static class Program
             ViewerWindow.GetThemeName(3),
             ThemeSettingsStore.HighContrastThemeName);
         AssertEqual("unknown menu item is ignored", ViewerWindow.GetThemeName(99), null);
+        AssertEqual("configure themes command is not a theme", ViewerWindow.GetThemeName(4, ["custom"]), null);
 
         ToolbarLayout wide = ViewerWindow.CalculateToolbarLayout(new NativeMethods.RECT
         {
@@ -3942,7 +3949,7 @@ internal static class Program
 
         byte[] beforeInvalidTheme = File.ReadAllBytes(path);
         AssertEqual(
-            "application settings toolbar rejects custom theme",
+            "application settings rejects missing custom theme",
             ApplicationSettingsStore.TrySetTheme(path, "custom-theme", out string? invalidThemeError),
             false);
         AssertEqual("application settings toolbar invalid theme reports error", invalidThemeError is not null, true);
@@ -4021,6 +4028,455 @@ internal static class Program
             settings.Theme,
             ThemeSettingsStore.DefaultThemeName);
         AssertEqual("application settings " + label + " preserves file", File.ReadAllText(path), json);
+    }
+
+    private static void RunCustomThemeEditing(string tempRoot)
+    {
+        string root = Path.Combine(tempRoot, "theme-editor");
+        ThemeSettingsStore.EnsureBuiltInThemeFiles(root, out string? error);
+        AssertEqual("theme editor creates presets", error, null);
+        string preset = PortableConfigurationPaths.ResolveThemeSettingsPath(root, ThemeSettingsStore.LightThemeName);
+        byte[] presetBytes = File.ReadAllBytes(preset);
+        string appSettings = PortableConfigurationPaths.ResolveApplicationSettingsPath(root);
+        const string initialAppSettings = """{"Theme":"light-theme","RegexNonBacktrackingMaxAutomataSize":25000}""";
+        File.WriteAllText(appSettings, initialAppSettings);
+
+        string invalidFile = PortableConfigurationPaths.ResolveThemeSettingsPath(root, "broken");
+        File.WriteAllText(invalidFile, "{");
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(invalidFile)!, "dark-theme.backup-123.lbt"), "{");
+        AssertEqual("editor displays errors without recovering files",
+            ThemeSettingsStore.TryReadThemeFile("broken", invalidFile, out _, out _, out error), false);
+        AssertEqual("invalid editor theme left alone", File.ReadAllText(invalidFile), "{");
+
+        ThemeSettings custom = ThemeSettingsStore.CreateLightSettings();
+        custom.Background = "#050607";
+        custom.Link = "System:HotLight";
+        AssertEqual("create and select custom theme",
+            ThemeSettingsStore.TrySaveCustomThemeAndSelect(root, "Zulu", custom, originalSettings: null, out error), true);
+        AssertEqual("create custom theme error", error, null);
+        string[] beforeSecondTheme = ThemeSettingsStore.GetCustomThemeNames(root);
+        uint zuluCommand = ViewerWindow.GetThemeMenuCommand("Zulu", beforeSecondTheme);
+        AssertEqual("new custom theme is immediately available in menu",
+            ViewerWindow.GetThemeName(zuluCommand, beforeSecondTheme), "Zulu");
+
+        AssertEqual("create another custom theme",
+            ThemeSettingsStore.TrySaveCustomThemeAndSelect(root, "alpha", custom, originalSettings: null, out error), true);
+        string[] menuThemes = ThemeSettingsStore.GetCustomThemeNames(root);
+        AssertEqual("quick menu custom names sorted without presets or backup files",
+            string.Join(",", menuThemes), "alpha,broken,Zulu");
+        AssertEqual("first custom theme appears after reserved menu commands",
+            ViewerWindow.GetThemeMenuCommand("alpha", menuThemes), 5U);
+        uint checkedCommand = ViewerWindow.GetThemeMenuCommand("ZULU", menuThemes);
+        AssertEqual("custom theme menu check ignores case", checkedCommand, 7U);
+        AssertEqual("custom menu command resolves saved name",
+            ViewerWindow.GetThemeName(checkedCommand, menuThemes), "Zulu");
+        AssertEqual("menu uses names from when it was opened",
+            ViewerWindow.GetThemeName(zuluCommand, beforeSecondTheme), "Zulu");
+        AssertEqual("out of range custom command is ignored", ViewerWindow.GetThemeName(8, menuThemes), null);
+        AssertEqual("built-in check remains available with custom themes",
+            ViewerWindow.GetThemeMenuCommand("LIGHT-THEME", menuThemes), 2U);
+
+        AssertEqual("discover presets first and sort custom names",
+            string.Join(",", ThemeSettingsStore.GetEditorThemeNames(root)),
+            "dark-theme,light-theme,high-contrast-theme,alpha,broken,Zulu");
+        AssertEqual("reject case-insensitive duplicates",
+            ThemeSettingsStore.TrySaveCustomThemeAndSelect(root, "zulu", custom, originalSettings: null, out error), false);
+        AssertEqual("reject reserved built-in names",
+            ThemeSettingsStore.TrySaveCustomThemeAndSelect(root, "LIGHT-THEME", custom, originalSettings: custom, out error), false);
+        AssertEqual("reject device names",
+            ThemeSettingsStore.TrySaveCustomThemeAndSelect(root, "CON", custom, originalSettings: null, out error), false);
+        AssertEqual("reject invalid color",
+            ThemeSettingsStore.TrySaveCustomThemeAndSelect(root, "invalid_color", custom with { Text = "#123" },
+                originalSettings: null, out error), false);
+        AssertEqual("cannot overwrite invalid custom theme",
+            ThemeSettingsStore.TrySaveCustomThemeAndSelect(root, "broken", custom, originalSettings: custom, out error), false);
+
+        string customFile = PortableConfigurationPaths.ResolveThemeSettingsPath(root, "alpha");
+        AssertEqual("new custom theme is UTF-8 without BOM", HasUtf8Bom(File.ReadAllBytes(customFile)), false);
+        AssertEqual("custom theme loaded on startup",
+            ThemeSettingsStore.TryReadThemeFile("alpha", customFile, out ThemeSettings loaded,
+                out ThemeDefinition definition, out error), true);
+        AssertEqual("store preserves color and System token", loaded, custom);
+        AssertEqual("custom theme contains the expected preview color", definition.Background.Value, NativeMethods.RGB(5, 6, 7));
+
+        ThemeSettings edited = custom with { Background = "#123456" };
+        AssertEqual("persist edits to custom theme",
+            ThemeSettingsStore.TrySaveCustomThemeAndSelect(root, "alpha", edited, originalSettings: loaded, out error), true);
+        ApplicationSettings persisted = ApplicationSettingsStore.LoadOrCreate(appSettings, out error);
+        AssertEqual("custom theme remains selected on reload", persisted.Theme, "alpha");
+        AssertEqual("theme settings preserve custom regex size", persisted.RegexNonBacktrackingMaxAutomataSize, 25000);
+        AssertEqual("theme settings load cleanly", error, null);
+        AssertEqual("presets are unchanged", File.ReadAllBytes(preset).SequenceEqual(presetBytes), true);
+        AssertEqual("apply an existing custom theme",
+            ApplicationSettingsStore.TrySetTheme(appSettings, "Zulu", out error), true);
+        ApplicationSettings selectedCustom = ApplicationSettingsStore.LoadOrCreate(appSettings, out error);
+        AssertEqual("saved custom selection maps to its menu item",
+            ViewerWindow.GetThemeMenuCommand(selectedCustom.Theme, menuThemes), checkedCommand);
+
+        byte[] settingsBeforePaletteOnlySave = File.ReadAllBytes(appSettings);
+        using (var locked = new FileStream(appSettings, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            AssertEqual("palette-only save does not need write access to app settings",
+                ThemeSettingsStore.TrySaveCustomTheme(root, "Zulu", edited, originalSettings: custom, out error), true);
+            AssertEqual("palette-only save can create a copy",
+                ThemeSettingsStore.TrySaveCustomTheme(root, "A-copy", custom, originalSettings: null, out error), true);
+        }
+
+        AssertEqual("palette-only save preserves app settings exactly",
+            File.ReadAllBytes(appSettings).SequenceEqual(settingsBeforePaletteOnlySave), true);
+        string zuluFile = PortableConfigurationPaths.ResolveThemeSettingsPath(root, "Zulu");
+        AssertEqual("palette-only save writes the active theme edit",
+            ThemeSettingsStore.TryReadThemeFile("Zulu", zuluFile, out ThemeSettings savedZulu, out _, out error), true);
+        AssertEqual("active theme file contains the edit", savedZulu, edited);
+
+        string[] updatedNames = ThemeSettingsStore.AddEditorThemeName(
+            [ThemeSettingsStore.DefaultThemeName, ThemeSettingsStore.LightThemeName,
+                ThemeSettingsStore.HighContrastThemeName, .. menuThemes],
+            "A-copy");
+        AssertEqual("new copy joins the editor list without changing an existing destination name",
+            string.Join(",", updatedNames), "dark-theme,light-theme,high-contrast-theme,A-copy,alpha,broken,Zulu");
+
+        AssertEqual("palette-only save rejects invalid palette",
+            ThemeSettingsStore.TrySaveCustomTheme(root, "Zulu", edited with { Text = "#123" },
+                originalSettings: edited, out error), false);
+        byte[] previousZulu = File.ReadAllBytes(zuluFile);
+        using (var locked = new FileStream(zuluFile, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            AssertEqual("palette-only save fails when the theme cannot be replaced",
+                ThemeSettingsStore.TrySaveCustomTheme(root, "Zulu", custom, originalSettings: edited, out error), false);
+            AssertEqual("failed palette-only save preserves the original theme",
+                File.ReadAllBytes(zuluFile).SequenceEqual(previousZulu), true);
+        }
+
+        File.WriteAllText(customFile, File.ReadAllText(customFile), new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+        byte[] original = File.ReadAllBytes(customFile);
+        byte[] savedSelection = File.ReadAllBytes(appSettings);
+        using (var locked = new FileStream(appSettings, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            AssertEqual("failed selection removes only the newly created theme",
+                ThemeSettingsStore.TrySaveCustomThemeAndSelect(root, "not_saved", custom, originalSettings: null, out error), false);
+            AssertEqual("failed new theme removed",
+                File.Exists(PortableConfigurationPaths.ResolveThemeSettingsPath(root, "not_saved")), false);
+            AssertEqual("failed selection rolls back edited theme",
+                ThemeSettingsStore.TrySaveCustomThemeAndSelect(root, "alpha", custom, originalSettings: edited, out error), false);
+            AssertEqual("rollback restores original bytes including BOM", File.ReadAllBytes(customFile).SequenceEqual(original), true);
+            AssertEqual("failed save leaves active theme settings unchanged", File.ReadAllBytes(appSettings).SequenceEqual(savedSelection), true);
+        }
+
+        foreach (bool windowsHighContrastEnabled in new[] { false, true })
+        {
+            ThemePalette visible = ThemeSettingsStore.HighContrastDefinition.ResolveEffectivePalette(
+                windowsHighContrastEnabled, index => NativeMethods.RGB((byte)index, 50, 90));
+            ThemeSettings copy = ThemeColorField.FromPalette(visible);
+            AssertEqual("high contrast copy has complete valid fields",
+                ThemeSettingsStore.TryCreateDefinition(copy, out ThemeDefinition clone, out error), true);
+            AssertEqual("high contrast copy uses fixed colors", clone.UsesSystemColors, false);
+            AssertEqual("high contrast copy opts out of Windows fallback", clone.FollowsWindowsHighContrast, false);
+            AssertEqual("high contrast copy matches effective palette", clone.ResolveEffectivePalette(false), visible);
+        }
+    }
+
+    private static void RunCustomThemeExternalEdits(string tempRoot)
+    {
+        string root = Path.Combine(tempRoot, "external-theme-edit");
+        const string name = "custom";
+        string path = PortableConfigurationPaths.ResolveThemeSettingsPath(root, name);
+        string appSettingsPath = PortableConfigurationPaths.ResolveApplicationSettingsPath(root);
+        ThemeSettings initial = ThemeSettingsStore.CreateLightSettings();
+        AssertEqual("create shared custom theme",
+            ThemeSettingsStore.TrySaveCustomTheme(root, name, initial, originalSettings: null, out string? error), true);
+        File.WriteAllText(appSettingsPath, """{"Theme":"dark-theme","RegexNonBacktrackingMaxAutomataSize":25000}""");
+        byte[] originalAppSettings = File.ReadAllBytes(appSettingsPath);
+
+        AssertEqual("first editor reads theme",
+            ThemeSettingsStore.TryReadThemeFile(name, path, out ThemeSettings firstOriginal, out _, out error), true);
+        AssertEqual("second editor reads same theme",
+            ThemeSettingsStore.TryReadThemeFile(name, path, out ThemeSettings secondOriginal, out _, out error), true);
+        ThemeSettings firstDraft = firstOriginal with { Background = "#123456" };
+        ThemeSettings secondDraft = secondOriginal with { Text = "#654321" };
+        AssertEqual("first editor saves a change",
+            ThemeSettingsStore.TrySaveCustomTheme(root, name, firstDraft, firstOriginal, out error), true);
+        byte[] firstSaved = File.ReadAllBytes(path);
+
+        AssertEqual("stale save is rejected",
+            ThemeSettingsStore.TrySaveCustomTheme(root, name, secondDraft, secondOriginal, out error), false);
+        AssertContentContains("stale save explains the conflict", error!, "changed or removed outside the editor");
+        AssertEqual("stale save and select is rejected",
+            ThemeSettingsStore.TrySaveCustomThemeAndSelect(root, name, secondDraft, secondOriginal, out error), false);
+        AssertEqual("stale rename and select is rejected",
+            ThemeSettingsStore.TryRenameCustomTheme(root, name, "new-name", secondOriginal, secondDraft,
+                select: true, out bool selectionChanged, out error), false);
+        AssertEqual("conflicting rename does not select the draft", selectionChanged, false);
+        AssertContentContains("stale rename explains the conflict", error!, "changed or removed outside the editor");
+        AssertEqual("stale case-only rename is rejected",
+            ThemeSettingsStore.TryRenameCustomTheme(root, name, "CUSTOM", secondOriginal, null,
+                select: false, out _, out error), false);
+        AssertEqual("conflicts leave the saved palette intact", File.ReadAllBytes(path).SequenceEqual(firstSaved), true);
+        AssertEqual("conflicts leave app settings intact", File.ReadAllBytes(appSettingsPath).SequenceEqual(originalAppSettings), true);
+        AssertEqual("conflicts leave only the original name",
+            string.Join(",", ThemeSettingsStore.GetCustomThemeNames(root)), name);
+
+        File.WriteAllText(path, Environment.NewLine + File.ReadAllText(path), new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+        ThemeSettings updated = firstDraft with { Text = secondDraft.Text };
+        AssertEqual("formatting-only changes do not block save",
+            ThemeSettingsStore.TrySaveCustomTheme(root, name, updated, firstDraft, out error), true);
+
+        File.WriteAllText(path, Environment.NewLine + File.ReadAllText(path), new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+        byte[] reformatted = File.ReadAllBytes(path);
+        AssertEqual("formatting-only changes do not block rename",
+            ThemeSettingsStore.TryRenameCustomTheme(root, name, "new-name", updated, null, select: false, out _, out error), true);
+        string renamedPath = PortableConfigurationPaths.ResolveThemeSettingsPath(root, "new-name");
+        AssertEqual("rename preserves reformatted bytes", File.ReadAllBytes(renamedPath).SequenceEqual(reformatted), true);
+    }
+
+    private static void RunThemeEditorFieldColor()
+    {
+        ThemeColorField background = ThemeColorField.All.Single(field => field.PropertyName == nameof(ThemeSettings.Background));
+        ThemeSettings draft = ThemeSettingsStore.CreateLightSettings() with { Text = "#", Background = "#123456" };
+        AssertEqual("an incomplete field prevents applying the palette",
+            ThemeSettingsStore.TryCreateDefinition(draft, out _, out _), false);
+        ThemePalette applied = ThemeSettingsStore.LightPalette;
+        static int FakeSystemColor(int index) => 1_000 + index;
+
+        AssertEqual("editor uses typed color even if the preview is stale",
+            background.ResolveEditorColor(draft, applied, FakeSystemColor), (NativeMethods.RGB(0x12, 0x34, 0x56), true));
+        draft.Background = "System:Window";
+        AssertEqual("editor resolves a system color independently of the preview",
+            background.ResolveEditorColor(draft, applied, FakeSystemColor), (1_000 + NativeMethods.COLOR_WINDOW, true));
+        draft.Background = "#12";
+        AssertEqual("editor falls back only when the requested field is incomplete",
+            background.ResolveEditorColor(draft, applied, FakeSystemColor), (applied.Background, false));
+    }
+
+    private static void RunCustomThemeDuplication(string tempRoot)
+    {
+        string root = Path.Combine(tempRoot, "theme-duplication");
+        ThemeSettingsStore.EnsureBuiltInThemeFiles(root, out string? error);
+        AssertEqual("duplication fixture presets", error, null);
+        string settingsPath = PortableConfigurationPaths.ResolveApplicationSettingsPath(root);
+        File.WriteAllText(settingsPath, """{"Theme":"high-contrast-theme","RegexNonBacktrackingMaxAutomataSize":25000}""");
+        byte[] originalAppSettings = File.ReadAllBytes(settingsPath);
+
+        const string sourceName = ThemeSettingsStore.HighContrastThemeName;
+        ThemePalette visible = ThemeSettingsStore.HighContrastDefinition.ResolveEffectivePalette(windowsHighContrastEnabled: false);
+        ThemeSettings snapshot = ThemeColorField.FromPalette(visible);
+        string[] names = ThemeSettingsStore.GetEditorThemeNames(root);
+        using (var locked = new FileStream(settingsPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            AssertEqual("suggest a name for a copy",
+                ThemeSettingsStore.TrySuggestThemeCopyName(root, sourceName, names, out string firstCopy, out error), true);
+            AssertEqual("first duplication uses the base copy suffix", firstCopy, "high-contrast-theme-copy");
+            string firstCopyPath = PortableConfigurationPaths.ResolveThemeSettingsPath(root, firstCopy);
+            AssertEqual("suggesting a duplicate does not create a file", File.Exists(firstCopyPath), false);
+            AssertEqual("unsaved draft is absent from quick menu", ThemeSettingsStore.GetCustomThemeNames(root).Length, 0);
+            AssertEqual("another draft after discard can reuse the same name",
+                ThemeSettingsStore.TrySuggestThemeCopyName(root, sourceName, names, out string nextDraft, out error), true);
+            AssertEqual("discarded draft did not reserve the name", nextDraft, firstCopy);
+
+            AssertEqual("save the duplicate without write access to app settings",
+                ThemeSettingsStore.TrySaveCustomTheme(root, firstCopy, snapshot, originalSettings: null, out error), true);
+            AssertEqual("saved copy contains the visible palette",
+                ThemeSettingsStore.TryReadThemeFile(firstCopy, firstCopyPath,
+                    out ThemeSettings saved, out ThemeDefinition definition, out error), true);
+            AssertEqual("saved copy keeps fixed values", saved, snapshot);
+            AssertEqual("saved copy matches the visible palette", definition.ResolveEffectivePalette(false), visible);
+
+            AssertEqual("another instance saves the next name with different casing",
+                ThemeSettingsStore.TrySaveCustomTheme(root, "HIGH-CONTRAST-THEME-COPY-2", snapshot, originalSettings: null, out error), true);
+            AssertEqual("copy name skips disk names and names still visible in the editor",
+                ThemeSettingsStore.TrySuggestThemeCopyName(root, sourceName, [.. names, "High-Contrast-Theme-Copy-3"],
+                    out string secondCopy, out error), true);
+            AssertEqual("suffix search is case-insensitive", secondCopy, "high-contrast-theme-copy-4");
+            AssertEqual("saving a copy rejects a name claimed since the draft was created",
+                ThemeSettingsStore.TrySaveCustomTheme(root, "high-contrast-theme-copy-2", snapshot, originalSettings: null, out error), false);
+            AssertEqual("saving a copy with a renamed draft uses the name entered",
+                ThemeSettingsStore.TrySaveCustomTheme(root, "new-name", snapshot, originalSettings: null, out error), true);
+
+            AssertEqual("cannot save and select the draft while app settings are locked",
+                ThemeSettingsStore.TrySaveCustomThemeAndSelect(root, secondCopy, snapshot, originalSettings: null, out error), false);
+            AssertEqual("failed save and select leaves no copy on disk",
+                File.Exists(PortableConfigurationPaths.ResolveThemeSettingsPath(root, secondCopy)), false);
+        }
+
+        string[] beforeFailure = ThemeSettingsStore.GetCustomThemeNames(root);
+        AssertEqual("fresh menu lists only copies that were saved",
+            string.Join(",", beforeFailure), "high-contrast-theme-copy,HIGH-CONTRAST-THEME-COPY-2,new-name");
+        string blockedCopy = PortableConfigurationPaths.ResolveThemeSettingsPath(root, "light-theme-copy");
+        Directory.CreateDirectory(blockedCopy);
+        AssertEqual("saving the copy fails when the destination is unavailable",
+            ThemeSettingsStore.TrySaveCustomTheme(root, "light-theme-copy", snapshot, originalSettings: null, out error), false);
+        AssertEqual("failed copy leaves theme list unchanged",
+            ThemeSettingsStore.GetCustomThemeNames(root).SequenceEqual(beforeFailure), true);
+        AssertEqual("saving just the copy does not rewrite app settings",
+            File.ReadAllBytes(settingsPath).SequenceEqual(originalAppSettings), true);
+
+        AssertEqual("save and select a duplicate when closing the editor",
+            ThemeSettingsStore.TrySaveCustomThemeAndSelect(root, "selected-copy", snapshot, originalSettings: null, out error), true);
+        ApplicationSettings persisted = ApplicationSettingsStore.LoadOrCreate(settingsPath, out error);
+        AssertEqual("closing with Save remembers the new theme", persisted.Theme, "selected-copy");
+        AssertEqual("closing with Save preserves the Regex limit", persisted.RegexNonBacktrackingMaxAutomataSize, 25000);
+    }
+
+    private static void RunCustomThemeDeletion(string tempRoot)
+    {
+        string root = Path.Combine(tempRoot, "theme-deletion");
+        ThemeSettingsStore.EnsureBuiltInThemeFiles(root, out string? error);
+        AssertEqual("deletion fixture presets", error, null);
+        ThemeSettings palette = ThemeSettingsStore.CreateLightSettings();
+        AssertEqual("create theme to delete",
+            ThemeSettingsStore.TrySaveCustomTheme(root, "alpha", palette, originalSettings: null, out error), true);
+        AssertEqual("create next valid theme",
+            ThemeSettingsStore.TrySaveCustomTheme(root, "Zulu", palette, originalSettings: null, out error), true);
+
+        string alphaFile = PortableConfigurationPaths.ResolveThemeSettingsPath(root, "alpha");
+        string brokenFile = PortableConfigurationPaths.ResolveThemeSettingsPath(root, "broken");
+        File.WriteAllText(brokenFile, "{");
+        string settingsPath = PortableConfigurationPaths.ResolveApplicationSettingsPath(root);
+        File.WriteAllText(settingsPath, """{"Theme":"alpha","RegexNonBacktrackingMaxAutomataSize":25000}""");
+
+        string[] names = ThemeSettingsStore.GetEditorThemeNames(root);
+        var next = ThemeSettingsStore.FindThemeAfterRemoval(root, names, Array.IndexOf(names, "alpha"));
+        AssertEqual("next valid theme skips invalid JSON", names[next.Index], "Zulu");
+        AssertEqual("next theme settings are loaded", next.Settings, palette);
+        var previous = ThemeSettingsStore.FindThemeAfterRemoval(root, names, Array.IndexOf(names, "Zulu"));
+        AssertEqual("last theme chooses previous valid theme", names[previous.Index], "alpha");
+
+        AssertEqual("built-in cannot be deleted",
+            ThemeSettingsStore.TryDeleteCustomTheme(root, "LIGHT-THEME", "Zulu", out _, out error), false);
+        AssertEqual("built-in file is preserved",
+            File.Exists(PortableConfigurationPaths.ResolveThemeSettingsPath(root, ThemeSettingsStore.LightThemeName)), true);
+        AssertEqual("theme deletion rejects traversal",
+            ThemeSettingsStore.TryDeleteCustomTheme(root, "../alpha", "Zulu", out _, out error), false);
+        AssertEqual("replacement cannot be the deleted theme",
+            ThemeSettingsStore.TryDeleteCustomTheme(root, "alpha", "ALPHA", out _, out error), false);
+
+        using (var locked = new FileStream(settingsPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            AssertEqual("failed selection write prevents active deletion",
+                ThemeSettingsStore.TryDeleteCustomTheme(root, "alpha", "Zulu", out bool replaced, out error), false);
+            AssertEqual("failed selection write does not replace the selection", replaced, false);
+            AssertEqual("active file survives failed selection write", File.Exists(alphaFile), true);
+        }
+
+        byte[] originalTheme = File.ReadAllBytes(alphaFile);
+        using (var locked = new FileStream(alphaFile, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            AssertEqual("locked theme cannot be deleted",
+                ThemeSettingsStore.TryDeleteCustomTheme(root, "alpha", "Zulu", out bool replaced, out error), false);
+            AssertEqual("failed delete rolls back the selection", replaced, false);
+            AssertEqual("rollback restores persisted selection",
+                ApplicationSettingsStore.LoadOrCreate(settingsPath, out _).Theme, "alpha");
+            AssertEqual("failed delete leaves palette bytes unchanged", File.ReadAllBytes(alphaFile).SequenceEqual(originalTheme), true);
+        }
+
+        AssertEqual("delete persisted active theme",
+            ThemeSettingsStore.TryDeleteCustomTheme(root, "ALPHA", "Zulu", out bool selectionReplaced, out error), true);
+        AssertEqual("active deletion updates persisted selection", selectionReplaced, true);
+        AssertEqual("active deletion removes the file", File.Exists(alphaFile), false);
+        ApplicationSettings persisted = ApplicationSettingsStore.LoadOrCreate(settingsPath, out error);
+        AssertEqual("replacement survives reload", persisted.Theme, "Zulu");
+        AssertEqual("deleting active theme preserves regex limit", persisted.RegexNonBacktrackingMaxAutomataSize, 25000);
+
+        byte[] settingsBeforeInactiveDelete = File.ReadAllBytes(settingsPath);
+        using (var locked = new FileStream(settingsPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            AssertEqual("invalid inactive theme can be deleted without writing app settings",
+                ThemeSettingsStore.TryDeleteCustomTheme(root, "broken", "Zulu", out bool replaced, out error), true);
+            AssertEqual("deleting inactive theme does not replace the selection", replaced, false);
+        }
+
+        AssertEqual("invalid inactive file was deleted", File.Exists(brokenFile), false);
+        AssertEqual("inactive deletion preserves settings bytes", File.ReadAllBytes(settingsPath).SequenceEqual(settingsBeforeInactiveDelete), true);
+        AssertEqual("next quick menu omits deleted themes", string.Join(",", ThemeSettingsStore.GetCustomThemeNames(root)), "Zulu");
+
+        string fallbackRoot = Path.Combine(tempRoot, "theme-deletion-fallback");
+        AssertEqual("create only saved custom theme without preset files",
+            ThemeSettingsStore.TrySaveCustomTheme(fallbackRoot, "only", palette, originalSettings: null, out error), true);
+        string[] fallbackNames = ThemeSettingsStore.GetEditorThemeNames(fallbackRoot);
+        var fallback = ThemeSettingsStore.FindThemeAfterRemoval(fallbackRoot, fallbackNames, Array.IndexOf(fallbackNames, "only"));
+        AssertEqual("no readable neighbors selects Dark", fallbackNames[fallback.Index], ThemeSettingsStore.DefaultThemeName);
+        AssertEqual("fallback uses the embedded definition", fallback.Definition, ThemeSettingsStore.DefaultDefinition);
+        AssertEqual("fallback does not read or create a theme file", fallback.Settings, null);
+    }
+
+    private static void RunCustomThemeRename(string tempRoot)
+    {
+        string root = Path.Combine(tempRoot, "theme-rename");
+        string settingsPath = PortableConfigurationPaths.ResolveApplicationSettingsPath(root);
+        string ThemePath(string name) => PortableConfigurationPaths.ResolveThemeSettingsPath(root, name);
+        ThemeSettings palette = ThemeSettingsStore.CreateLightSettings();
+        AssertEqual("create rename fixture",
+            ThemeSettingsStore.TrySaveCustomTheme(root, "Zulu", palette, originalSettings: null, out string? error), true);
+        AssertEqual("create another custom theme",
+            ThemeSettingsStore.TrySaveCustomTheme(root, "alpha", palette, originalSettings: null, out error), true);
+        File.WriteAllText(settingsPath, """{"Theme":"Zulu","RegexNonBacktrackingMaxAutomataSize":25000}""");
+        File.WriteAllText(ThemePath("alpha"), File.ReadAllText(ThemePath("alpha")) + Environment.NewLine,
+            new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+        byte[] original = File.ReadAllBytes(ThemePath("alpha"));
+        byte[] settingsBeforeRename = File.ReadAllBytes(settingsPath);
+
+        foreach (string rejected in new[] { "", "alpha", "ZULU", "LIGHT-THEME", "../unsafe", "CON", "bad name" })
+        {
+            AssertEqual("rename rejects invalid or conflicting name " + rejected,
+                ThemeSettingsStore.TryRenameCustomTheme(root, "alpha", rejected, palette, null, select: false, out _, out error), false);
+        }
+        AssertEqual("rename rejects preset source",
+            ThemeSettingsStore.TryRenameCustomTheme(root, "dark-theme", "not-allowed", palette, null, select: false, out _, out error), false);
+        AssertEqual("rename rejects invalid palette",
+            ThemeSettingsStore.TryRenameCustomTheme(root, "alpha", "beta", palette, palette with { Text = "#1" },
+                select: false, out _, out error), false);
+
+        using (var locked = new FileStream(settingsPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            AssertEqual("rename an inactive theme without writing settings",
+                ThemeSettingsStore.TryRenameCustomTheme(root, "alpha", "beta", palette, null, select: false, out bool replaced, out error), true);
+            AssertEqual("inactive rename does not change selection", replaced, false);
+        }
+        AssertEqual("rename preserves exact bytes including BOM and whitespace",
+            File.ReadAllBytes(ThemePath("beta")).SequenceEqual(original), true);
+        AssertEqual("rename removes old file", File.Exists(ThemePath("alpha")), false);
+        AssertEqual("inactive rename leaves app settings byte-for-byte unchanged",
+            File.ReadAllBytes(settingsPath).SequenceEqual(settingsBeforeRename), true);
+
+        using (var locked = new FileStream(settingsPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            AssertEqual("failed active case-only rename restores original spelling",
+                ThemeSettingsStore.TryRenameCustomTheme(root, "Zulu", "zulu", palette, null, select: false, out _, out error), false);
+            AssertEqual("failed rename and select rolls back edited palette",
+                ThemeSettingsStore.TryRenameCustomTheme(root, "beta", "gamma", palette, palette with { Background = "#123456" },
+                    select: true, out _, out error), false);
+        }
+        AssertEqual("failed renames retain the original names",
+            string.Join(",", ThemeSettingsStore.GetCustomThemeNames(root)), "beta,Zulu");
+        AssertEqual("failed rename retains the original bytes", File.ReadAllBytes(ThemePath("beta")).SequenceEqual(original), true);
+
+        using (var locked = new FileStream(ThemePath("Zulu"), FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            AssertEqual("locked original rolls back published file and selection",
+                ThemeSettingsStore.TryRenameCustomTheme(root, "Zulu", "delta", palette, null, select: false, out bool replaced, out error), false);
+            AssertEqual("failed rename reports no committed settings change", replaced, false);
+        }
+        AssertEqual("file deletion failure restores active theme", ApplicationSettingsStore.LoadOrCreate(settingsPath, out _).Theme, "Zulu");
+        AssertEqual("file deletion failure removes published file", File.Exists(ThemePath("delta")), false);
+
+        AssertEqual("allow case-only rename of persisted theme",
+            ThemeSettingsStore.TryRenameCustomTheme(root, "Zulu", "zulu", palette, null, select: false,
+                out bool selectionChanged, out error), true);
+        AssertEqual("case-only rename updates the persisted spelling", selectionChanged, true);
+        AssertEqual("renamed theme survives reload", ApplicationSettingsStore.LoadOrCreate(settingsPath, out _).Theme, "zulu");
+        AssertEqual("quick menu uses new spelling", string.Join(",", ThemeSettingsStore.GetCustomThemeNames(root)), "beta,zulu");
+
+        ThemeSettings edited = palette with { Background = "#123456" };
+        AssertEqual("rename, edit and select together on close",
+            ThemeSettingsStore.TryRenameCustomTheme(root, "beta", "omega", palette, edited, select: true, out selectionChanged, out error), true);
+        AssertEqual("rename and select reports changed settings", selectionChanged, true);
+        AssertEqual("edited palette valid at new name",
+            ThemeSettingsStore.TryReadThemeFile("omega", ThemePath("omega"), out ThemeSettings actual, out _, out error), true);
+        AssertEqual("rename persists edited palette", actual, edited);
+        ApplicationSettings persisted = ApplicationSettingsStore.LoadOrCreate(settingsPath, out error);
+        AssertEqual("close selects the renamed theme", persisted.Theme, "omega");
+        AssertEqual("renaming preserves the Regex limit", persisted.RegexNonBacktrackingMaxAutomataSize, 25000);
+        AssertEqual("rename cleans temporary files", Directory.EnumerateFiles(Path.GetDirectoryName(settingsPath)!, "*.rename-*").Any(), false);
     }
 
     private static void RunThemeSettingsStore(string tempRoot)
@@ -4214,11 +4670,20 @@ internal static class Program
         ThemeSettings invalidLight = ThemeSettingsStore.CreateLightSettings();
         invalidLight.Button = null;
         AssertInvalidThemeSettings(
-            ThemeSettingsStore.LightThemeName,
+            "LIGHT-THEME",
             invalidLightPath,
             JsonSerializer.Serialize(invalidLight, LogBladeJsonSerializerContext.Default.ThemeSettings),
-            "invalid light theme",
+            "invalid light theme with uppercase name",
             ThemeSettingsStore.LightPalette);
+        AssertEqual("uppercase preset resolves to the canonical file",
+            Path.GetFileName(ThemeSettingsStore.GetStorePath("LIGHT-THEME")), "light-theme.lbt");
+        AssertEqual("custom theme keeps its filename casing",
+            Path.GetFileName(ThemeSettingsStore.GetStorePath("My-theme")), "My-theme.lbt");
+        string? lightMenuName = ViewerWindow.GetThemeName(ViewerWindow.GetThemeMenuCommand("LIGHT-THEME", []), []);
+        AssertEqual("checked menu item resolves to canonical preset", lightMenuName, ThemeSettingsStore.LightThemeName);
+        AssertEqual("checked Light can load the repaired palette",
+            ThemeSettingsStore.LoadOrCreate(lightMenuName!, invalidLightPath, out string? repairedLightError), ThemeSettingsStore.LightPalette);
+        AssertEqual("checked Light loads without error after recovery", repairedLightError, null);
 
         string invalidHighContrastPath = Path.Combine(themeRoot, "invalid-high-contrast-theme.lbt");
         ThemeSettings invalidHighContrast = ThemeSettingsStore.CreateHighContrastSettings();

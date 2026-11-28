@@ -166,6 +166,8 @@ internal static class AppTheme
     public static int PressedColor => s_palette.Pressed;
     public static int FocusColor => s_palette.Focus;
     internal static ThemeNativeMode NativeMode => s_palette.NativeMode;
+    internal static ThemePalette CurrentPalette => s_palette;
+    internal static ThemeDefinition CurrentDefinition => s_definition ?? ThemeSettingsStore.DefaultDefinition;
     internal static bool RequiresSystemColorRefresh =>
         NeedsSystemColorRefresh(s_definition);
 

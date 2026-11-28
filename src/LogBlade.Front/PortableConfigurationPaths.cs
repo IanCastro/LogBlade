@@ -40,7 +40,7 @@ internal static class PortableConfigurationPaths
             themeName + ".lbt");
     }
 
-    private static bool IsValidThemeName(string themeName)
+    internal static bool IsValidThemeName(string themeName)
     {
         if (string.IsNullOrEmpty(themeName))
         {
@@ -56,9 +56,15 @@ internal static class PortableConfigurationPaths
             }
         }
 
-        return true;
+        return !string.Equals(themeName, "CON", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(themeName, "PRN", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(themeName, "AUX", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(themeName, "NUL", StringComparison.OrdinalIgnoreCase) &&
+            !(themeName.Length == 4 && themeName[3] is >= '1' and <= '9' &&
+                (themeName.StartsWith("COM", StringComparison.OrdinalIgnoreCase) ||
+                    themeName.StartsWith("LPT", StringComparison.OrdinalIgnoreCase)));
     }
 
-    private static string ResolveConfigurationDirectory(string applicationBaseDirectory) =>
+    internal static string ResolveConfigurationDirectory(string applicationBaseDirectory) =>
         Path.Combine(Path.GetFullPath(applicationBaseDirectory), ".local");
 }

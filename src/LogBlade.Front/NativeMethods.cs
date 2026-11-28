@@ -39,6 +39,7 @@ internal static class NativeMethods
     public const int LBS_NOTIFY = 0x0001;
     public const int LBS_OWNERDRAWFIXED = 0x0010;
     public const int LBS_HASSTRINGS = 0x0040;
+    public const int LBS_NOINTEGRALHEIGHT = 0x0100;
     public const int CW_USEDEFAULT = unchecked((int)0x80000000);
     public const int SW_HIDE = 0;
     public const int SW_SHOWNORMAL = 1;
@@ -157,8 +158,10 @@ internal static class NativeMethods
     public const int CB_RESETCONTENT = 0x014B;
     public const int CB_GETCURSEL = 0x0147;
     public const int CB_SETCURSEL = 0x014E;
+    public const int CB_GETDROPPEDSTATE = 0x0157;
     public const int CB_ERR = -1;
     public const int LB_ADDSTRING = 0x0180;
+    public const int LB_DELETESTRING = 0x0182;
     public const int LB_RESETCONTENT = 0x0184;
     public const int LB_SETCURSEL = 0x0186;
     public const int LB_GETCURSEL = 0x0188;
@@ -232,6 +235,7 @@ internal static class NativeMethods
     public const int MB_ICONWARNING = 0x00000030;
     public const int MB_ICONQUESTION = 0x00000020;
     public const int MB_ICONINFORMATION = 0x00000040;
+    public const int MB_DEFBUTTON2 = 0x00000100;
     public const int MB_DEFBUTTON3 = 0x00000200;
     public const int IDYES = 6;
     public const int IDNO = 7;
@@ -247,6 +251,7 @@ internal static class NativeMethods
     public const int PS_SOLID = 0;
     public const uint MF_STRING = 0x0000;
     public const uint MF_CHECKED = 0x0008;
+    public const uint MF_SEPARATOR = 0x0800;
     public const uint TPM_LEFTALIGN = 0x0000;
     public const uint TPM_TOPALIGN = 0x0000;
     public const uint TPM_NONOTIFY = 0x0080;
