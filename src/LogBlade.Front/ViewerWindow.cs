@@ -132,6 +132,7 @@ internal sealed class ViewerWindow
     private const int DefaultParserRuleSampleLineLimit = 3;
 
     private LogContentSource _contentSource;
+    private MemoryContentUndoPoint? _memoryEditUndo;
     private LastOpenedFileState? _lastSuccessfullyOpenedFileState;
     private LastOpenedFileState? _savedFileStateToConsumeOnInitialOpen;
     private bool _currentContentLoadedSuccessfully;
@@ -942,7 +943,8 @@ internal sealed class ViewerWindow
             boldItalicFont: _boldItalicFont,
             onUsefulPaint: OnMainPaneUsefulPaint,
             onPasteRequested: OpenClipboardText,
-            onDeleteRowsRequested: DeleteSelectedMemoryRows);
+            onDeleteRowsRequested: DeleteSelectedMemoryRows,
+            onUndoMemoryEditRequested: UndoMemoryEdit);
         _mainPane.Create(_hwnd, hInstance);
         _mainPane.SetHighlightRules(_compiledHighlightRules);
         _mainPane.SetStatus("Loading file...");
@@ -2534,9 +2536,11 @@ internal sealed class ViewerWindow
                 LogEncodingDetector.DetectEncoding(_contentSource);
             byte[] content = MemoryContentEditor.Append(_contentSource, detected, text);
             string displayName = _contentSource.DisplayName;
-            LoadContentSource(
-                LogContentSource.FromMemory(displayName, content),
-                new OpenNavigation(InitialViewportPosition.End));
+            if (!TryApplyMemoryEdit(content, GetMemoryEditViewportOffset(), new OpenNavigation(InitialViewportPosition.End)))
+            {
+                return;
+            }
+
             AppLog.Instance.Info(
                 "memory.append",
                 "completed",
@@ -2571,13 +2575,7 @@ internal sealed class ViewerWindow
         IntPtr owner = ResolveDialogOwner(NativeMethods.GetParent(pane.Hwnd));
         try
         {
-            long? viewportOffset = null;
-            if (_mainPane is not null &&
-                _mainPane.TryGetFirstVisibleSourceOffset(out long firstVisibleOffset))
-            {
-                viewportOffset = firstVisibleOffset;
-            }
-
+            long? viewportOffset = GetMemoryEditViewportOffset();
             DetectedEncodingInfo detected = _detectedEncoding ??
                 LogEncodingDetector.DetectEncoding(_contentSource);
             MemoryContentEditResult edit = MemoryContentEditor.DeleteRows(
@@ -2586,13 +2584,16 @@ internal sealed class ViewerWindow
                 selectedRows,
                 viewportOffset);
             string displayName = _contentSource.DisplayName;
-            LoadContentSource(
-                LogContentSource.FromMemory(displayName, edit.Content),
-                new OpenNavigation(
-                    InitialViewportPosition.Offset,
-                    edit.ViewportOffset,
-                    SelectRow: true,
-                    SelectionOffset: edit.AnchorOffset));
+            var navigation = new OpenNavigation(
+                InitialViewportPosition.Offset,
+                edit.ViewportOffset,
+                SelectRow: true,
+                SelectionOffset: edit.AnchorOffset);
+            if (!TryApplyMemoryEdit(edit.Content, viewportOffset, navigation))
+            {
+                return;
+            }
+
             AppLog.Instance.Info(
                 "memory.delete_rows",
                 "completed",
@@ -2615,6 +2616,33 @@ internal sealed class ViewerWindow
                 Program.AppTitle,
                 NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
         }
+    }
+
+    private long? GetMemoryEditViewportOffset() =>
+        _mainPane is not null && _mainPane.TryGetFirstVisibleSourceOffset(out long offset) ? offset : null;
+
+    private bool TryApplyMemoryEdit(byte[] content, long? viewportOffset, OpenNavigation navigation)
+    {
+        if (MemoryContentUndoPoint.Capture(_contentSource, content, viewportOffset) is not MemoryContentUndoPoint undo)
+        {
+            return false;
+        }
+
+        LoadContentSource(LogContentSource.FromMemory(_contentSource.DisplayName, content), navigation, undo);
+        return true;
+    }
+
+    private void UndoMemoryEdit()
+    {
+        if (_contentSource.IsFile || _memoryEditUndo is not MemoryContentUndoPoint undo)
+        {
+            return;
+        }
+
+        OpenNavigation navigation = undo.ViewportOffset is long offset
+            ? new OpenNavigation(InitialViewportPosition.Offset, offset)
+            : default;
+        LoadContentSource(undo.Source, navigation);
     }
 
     private IntPtr ResolveViewerShortcutOwner(IntPtr shortcutHwnd)
@@ -3082,6 +3110,7 @@ internal sealed class ViewerWindow
             onRowActivated: OnFilteredRowActivated,
             onPasteRequested: OpenClipboardText,
             onDeleteRowsRequested: DeleteSelectedMemoryRows,
+            onUndoMemoryEditRequested: UndoMemoryEdit,
             onHostVerticalResizeHit: OnResultsPaneResizeHit,
             onHostVerticalResizeBegin: OnResultsPaneResizeBegin);
         level.ResultsPane.Create(_hwnd, hInstance);
@@ -3094,11 +3123,13 @@ internal sealed class ViewerWindow
 
     private void LoadContentSource(
         LogContentSource contentSource,
-        OpenNavigation navigation = default)
+        OpenNavigation navigation = default,
+        MemoryContentUndoPoint? memoryEditUndo = null)
     {
         CaptureCurrentSuccessfulFileState();
         _currentContentLoadedSuccessfully = false;
         _contentSource = contentSource;
+        _memoryEditUndo = memoryEditUndo;
         _contentFileSize = contentSource.IsFile
             ? default
             : ContentFileSizeState.Known(contentSource.Length);

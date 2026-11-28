@@ -123,6 +123,7 @@ Alterar um nivel inferior, continuar uma busca, processar append ou retomar um c
 - A exclusao usa os offsets do registro logico original. Linhas explicitas ou segmentos visuais do mesmo registro removem o registro original inteiro uma unica vez.
 - Terminadores CR, LF e CRLF pertencentes as linhas removidas tambem sao eliminados. O encoding e o BOM da fonte sao preservados.
 - Depois de qualquer edicao, parser e Filters sao recalculados sobre o novo conteudo. Append posiciona o viewer no final. Delete preserva a primeira linha visivel quando ela nao foi removida; caso contrario, posiciona na primeira linha restante no offset removido.
+- Com foco no viewer ou em um resultado de Filter, `Ctrl+Z` desfaz somente o ultimo append ou delete da fonte em memoria. Os bytes originais e a posicao anterior sao restaurados, sem recuperar a selecao. Campos editaveis mantem o desfazer nativo. Abrir outra fonte limpa esse ponto de desfazer; nao ha refazer.
 
 ## Selecao e copia
 

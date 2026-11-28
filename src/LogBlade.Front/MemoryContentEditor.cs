@@ -8,6 +8,15 @@ internal readonly record struct MemoryContentEditResult(
     long AnchorOffset,
     long ViewportOffset);
 
+internal readonly record struct MemoryContentUndoPoint(LogContentSource Source, long? ViewportOffset)
+{
+    // Memory edits only add or remove bytes; unchanged length means there was no edit.
+    public static MemoryContentUndoPoint? Capture(LogContentSource source, byte[] editedContent, long? viewportOffset)
+        => !source.IsFile && source.Length != editedContent.LongLength
+            ? new MemoryContentUndoPoint(source, viewportOffset)
+            : null;
+}
+
 internal static class MemoryContentEditor
 {
     private readonly record struct ByteRange(int Start, int End);

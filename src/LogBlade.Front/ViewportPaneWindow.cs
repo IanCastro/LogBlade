@@ -91,6 +91,7 @@ internal sealed class ViewportPaneWindow : IDisposable
     private readonly Action<ViewportPaneWindow, ViewportRowSelectionKey>? _onRowActivated;
     private readonly Action? _onPasteRequested;
     private readonly Action<ViewportPaneWindow>? _onDeleteRowsRequested;
+    private readonly Action? _onUndoMemoryEditRequested;
     private readonly Func<ViewportPaneWindow, int, bool>? _onHostVerticalResizeHit;
     private readonly Func<ViewportPaneWindow, int, bool>? _onHostVerticalResizeBegin;
 
@@ -196,6 +197,7 @@ internal sealed class ViewportPaneWindow : IDisposable
         Action<ViewportPaneWindow, ViewportRowSelectionKey>? onRowActivated = null,
         Action? onPasteRequested = null,
         Action<ViewportPaneWindow>? onDeleteRowsRequested = null,
+        Action? onUndoMemoryEditRequested = null,
         Func<ViewportPaneWindow, int, bool>? onHostVerticalResizeHit = null,
         Func<ViewportPaneWindow, int, bool>? onHostVerticalResizeBegin = null)
     {
@@ -210,6 +212,7 @@ internal sealed class ViewportPaneWindow : IDisposable
         _onRowActivated = onRowActivated;
         _onPasteRequested = onPasteRequested;
         _onDeleteRowsRequested = onDeleteRowsRequested;
+        _onUndoMemoryEditRequested = onUndoMemoryEditRequested;
         _onHostVerticalResizeHit = onHostVerticalResizeHit;
         _onHostVerticalResizeBegin = onHostVerticalResizeBegin;
     }
@@ -3623,6 +3626,12 @@ internal sealed class ViewportPaneWindow : IDisposable
         if (key == NativeMethods.VK_DELETE && !control && !shift)
         {
             _onDeleteRowsRequested?.Invoke(this);
+            return;
+        }
+
+        if (key == NativeMethods.VK_Z && control && !shift)
+        {
+            _onUndoMemoryEditRequested?.Invoke();
             return;
         }
 

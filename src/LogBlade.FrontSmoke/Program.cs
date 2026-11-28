@@ -2540,6 +2540,10 @@ internal static class Program
             "append preserves BOM",
             separated[..Encoding.UTF8.GetPreamble().Length],
             Encoding.UTF8.GetPreamble());
+        AssertMemoryEditUndo("undo append restores original without separator",
+            noTerminator, separated, viewportOffset: 3, CreateUtf8BomContent("alpha"));
+        AssertMemoryEditUndo("undo first append restores buffer without BOM",
+            empty, initialized, viewportOffset: null, Array.Empty<byte>());
 
         LogContentSource trailingBreak = LogContentSource.FromMemory("Pasted text", CreateUtf8BomContent("alpha\n"));
         byte[] afterTrailingBreak = MemoryContentEditor.Append(
@@ -2569,6 +2573,20 @@ internal static class Program
         AssertEqual("delete merges records and terminators", DecodeContent(middleDeleted.Content, mixedDetected), "one\r\nfour");
         AssertEqual("delete anchor", middleDeleted.AnchorOffset, 8L);
         AssertEqual("delete preserves visible row", middleDeleted.ViewportOffset, 3L);
+        AssertMemoryEditUndo("undo some deleted rows restores mixed line endings",
+            mixedSource, middleDeleted.Content, viewportOffset: 18, CreateUtf8BomContent(mixedLines));
+
+        LogContentSource reducedSource = LogContentSource.FromMemory(mixedSource.DisplayName, middleDeleted.Content);
+        byte[] appendedAfterDelete = MemoryContentEditor.Append(reducedSource, mixedDetected, "added");
+        AssertMemoryEditUndo("undo append after delete restores only the reduced content",
+            reducedSource, appendedAfterDelete, viewportOffset: middleDeleted.ViewportOffset, middleDeleted.Content);
+
+        byte[] unchanged = MemoryContentEditor.DeleteRows(
+            mixedSource, mixedDetected, Array.Empty<ViewportRowSelectionKey>()).Content;
+        AssertEqual("no-op deletion does not create an undo point",
+            MemoryContentUndoPoint.Capture(mixedSource, unchanged, viewportOffset: null), null);
+        AssertEqual("file-backed source cannot create an undo point",
+            MemoryContentUndoPoint.Capture(LogContentSource.FromFile("unused.log"), unchanged, viewportOffset: null), null);
 
         MemoryContentEditResult removedBeforeViewport = MemoryContentEditor.DeleteRows(
             mixedSource,
@@ -2610,6 +2628,8 @@ internal static class Program
             });
         AssertEqual("delete all keeps only BOM", allDeleted.Content.Length, Encoding.UTF8.GetPreamble().Length);
         AssertEqual("delete all has no text", DecodeContent(allDeleted.Content, mixedDetected), string.Empty);
+        AssertMemoryEditUndo("undo delete all restores BOM, empty boundaries and final line",
+            mixedSource, allDeleted.Content, viewportOffset: 8, CreateUtf8BomContent(mixedLines));
 
         Encoding utf16 = Encoding.Unicode;
         byte[] utf16Preamble = utf16.GetPreamble();
@@ -2625,6 +2645,8 @@ internal static class Program
             utf16Detected,
             new[] { new ViewportRowSelectionKey(utf16Detected.DataOffset, firstEnd, 0) });
         AssertEqual("delete UTF-16 row", DecodeContent(utf16Deleted.Content, utf16Detected), "second");
+        AssertMemoryEditUndo("undo restores UTF-16 bytes",
+            utf16Source, utf16Deleted.Content, viewportOffset: utf16Detected.DataOffset, utf16Content);
 
         LogContentSource parsedSource = LogContentSource.FromMemory(
             "Pasted text",
@@ -2659,6 +2681,8 @@ internal static class Program
                 parsedDetected,
                 sourceRows);
             AssertEqual("delete parser-generated row removes source record", DecodeContent(parsedDeleted.Content, parsedDetected), "keep\r\n");
+            AssertMemoryEditUndo("undo restores the entire record behind a parser-generated row",
+                parsedSource, parsedDeleted.Content, viewportOffset: parsedDetected.DataOffset, CreateUtf8BomContent("alpha|beta\r\nkeep\r\n"));
         }
 
         LogContentSource jsonSource = LogContentSource.FromMemory(
@@ -2676,6 +2700,19 @@ internal static class Program
             jsonDetected,
             new[] { combinedRecord });
         AssertEqual("delete combined JSON removes physical group", DecodeContent(jsonDeleted.Content, jsonDetected), "keep\r\n");
+    }
+
+    private static void AssertMemoryEditUndo(
+        string label, LogContentSource source, byte[] editedContent, long? viewportOffset, byte[] expected)
+    {
+        MemoryContentUndoPoint undo = MemoryContentUndoPoint.Capture(source, editedContent, viewportOffset)
+            ?? throw new InvalidOperationException(label + ": expected a memory undo point.");
+        AssertEqual(label + " by reference", ReferenceEquals(undo.Source, source), true);
+        AssertEqual(label + " at previous viewport offset", undo.ViewportOffset, viewportOffset);
+        byte[] restored = new byte[checked((int)undo.Source.Length)];
+        using Stream stream = undo.Source.OpenRead();
+        stream.ReadExactly(restored);
+        AssertByteSequence(label, restored, expected);
     }
 
     private static void RunPastedTextSerialization()
