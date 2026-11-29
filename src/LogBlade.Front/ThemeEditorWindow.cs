@@ -29,7 +29,7 @@ internal sealed class ThemeEditorWindow
     private GCHandle _handle;
     private IntPtr _hwnd;
     private IntPtr _themes, _duplicate, _deleteButton, _nameLabel, _nameEdit, _modeLabel, _modeCombo;
-    private IntPtr _groupLabel, _groupCombo, _colors, _colorLabel, _colorEdit, _choose, _status, _saveButton, _closeButton;
+    private IntPtr _groupLabel, _groupCombo, _colors, _colorLabel, _colorEdit, _choose, _status, _saveButton, _cancelButton;
     private ThemeColorField[] _fields = [];
     private ThemeSettings? _original, _draft;
     private ThemeDefinition? _loadedDefinition, _candidate, _lastPreview;
@@ -268,7 +268,7 @@ internal sealed class ThemeEditorWindow
         _choose = CreateControl("BUTTON", "Choose...", ButtonStyle);
         _status = CreateControl("STATIC", "", 0);
         _saveButton = CreateControl("BUTTON", "Save", ButtonStyle | NativeMethods.BS_DEFPUSHBUTTON, NativeMethods.IDOK);
-        _closeButton = CreateControl("BUTTON", "Close", ButtonStyle, NativeMethods.IDCANCEL);
+        _cancelButton = CreateControl("BUTTON", "Cancel", ButtonStyle, NativeMethods.IDCANCEL);
         SetListItems(_themes, _names.Select(ThemeLabel));
         foreach (string mode in s_modes)
         {
@@ -308,7 +308,7 @@ internal sealed class ThemeEditorWindow
 
     private void Layout()
     {
-        if (_closeButton == IntPtr.Zero)
+        if (_cancelButton == IntPtr.Zero)
         {
             return;
         }
@@ -335,7 +335,7 @@ internal sealed class ThemeEditorWindow
         Move(_choose, right - button, colorY, button, line);
         Move(_status, x, colorY + 33, right - x, 30);
         Move(_saveButton, right - 2 * button - 8, actions, button, line);
-        Move(_closeButton, right - button, actions, button, line);
+        Move(_cancelButton, right - button, actions, button, line);
     }
 
     private static void Move(IntPtr hwnd, int x, int y, int width, int height)
@@ -619,7 +619,7 @@ internal sealed class ThemeEditorWindow
 
     private void OnCommand(IntPtr command, IntPtr control)
     {
-        if (_syncing || _dialogOpen || _closeButton == IntPtr.Zero)
+        if (_syncing || _dialogOpen || _cancelButton == IntPtr.Zero)
         {
             return;
         }
@@ -637,6 +637,10 @@ internal sealed class ThemeEditorWindow
         else if (control == _colors && notification == NativeMethods.LBN_SELCHANGE)
         {
             SyncColorEdit();
+        }
+        else if (control == _colors && notification == NativeMethods.LBN_DBLCLK)
+        {
+            ChooseColor();
         }
         else if (control == _modeCombo && notification == NativeMethods.CBN_SELCHANGE && _draft is not null && !IsBuiltIn)
         {
@@ -669,7 +673,8 @@ internal sealed class ThemeEditorWindow
             if (control == _duplicate) DuplicateTheme();
             else if (control == _deleteButton) DeleteSelectedTheme();
             else if (control == _choose) ChooseColor();
-            else if (control == _closeButton || (control == IntPtr.Zero && NativeMethods.LowWord(command) == NativeMethods.IDCANCEL)) TryClose();
+            else if (control == _cancelButton) TryClose(promptForUnsavedChanges: false);
+            else if (control == IntPtr.Zero && NativeMethods.LowWord(command) == NativeMethods.IDCANCEL) TryClose();
             else if (control == _saveButton || (control == IntPtr.Zero && NativeMethods.LowWord(command) == NativeMethods.IDOK))
             {
                 if (HasChanges)
@@ -813,7 +818,9 @@ internal sealed class ThemeEditorWindow
         return buffer.ToString();
     }
 
-    private bool TryClose()
+    private bool TryClose() => TryClose(promptForUnsavedChanges: true);
+
+    private bool TryClose(bool promptForUnsavedChanges)
     {
         if (_dialogOpen)
         {
@@ -821,7 +828,7 @@ internal sealed class ThemeEditorWindow
         }
 
         bool saveDraft = false;
-        if (HasChanges)
+        if (promptForUnsavedChanges && HasChanges)
         {
             switch (Prompt())
             {

@@ -32,8 +32,8 @@ internal sealed class RuleEditorWindow
     private GCHandle _selfHandle;
     private IntPtr _nameLabel;
     private IntPtr _nameEdit;
-    private IntPtr _fileNameRegexLabel;
     private IntPtr _fileNameRegexEdit;
+    private FileNameRegexHelp? _fileNameRegexHelp;
     private IntPtr _stagesLabel;
     private IntPtr _stagesList;
     private IntPtr _addStageButton;
@@ -281,6 +281,7 @@ internal sealed class RuleEditorWindow
                     return IntPtr.Zero;
                 case NativeMethods.WM_DESTROY:
                     self._closed = true;
+                    self._fileNameRegexHelp?.Dispose();
                     return IntPtr.Zero;
                 case NativeMethods.WM_NCDESTROY:
                     if (self._selfHandle.IsAllocated)
@@ -301,9 +302,9 @@ internal sealed class RuleEditorWindow
         _hwnd = hwnd;
         _font = NativeMethods.GetStockObject(NativeMethods.DEFAULT_GUI_FONT);
 
-        _nameLabel = CreateLabel("Nome");
+        _nameLabel = CreateLabel("Name");
         _nameEdit = CreateEdit(IdNameEdit, multiline: false, readOnly: false);
-        _fileNameRegexLabel = CreateLabel("File name Regex");
+        _fileNameRegexHelp = new FileNameRegexHelp(hwnd, _font);
         _fileNameRegexEdit = CreateEdit(IdFileNameRegexEdit, multiline: false, readOnly: false);
         _stagesLabel = CreateLabel("Stages");
         _stagesList = CreateListBox(IdStagesList);
@@ -312,7 +313,7 @@ internal sealed class RuleEditorWindow
         _removeStageButton = CreateButton("Remove", IdRemoveStageButton);
         _upStageButton = CreateButton("Up", IdUpStageButton);
         _downStageButton = CreateButton("Down", IdDownStageButton);
-        _sampleLabel = CreateLabel("Amostra");
+        _sampleLabel = CreateLabel("Sample");
         _sampleEdit = CreateEdit(IdSampleEdit, multiline: true, readOnly: false);
         _previewLabel = CreateLabel("Preview");
         _previewEdit = CreateEdit(IdPreviewEdit, multiline: true, readOnly: true);
@@ -648,7 +649,7 @@ internal sealed class RuleEditorWindow
         Move(_nameEdit, inputLeft, y, inputWidth, rowHeight);
 
         y += rowHeight + gap;
-        Move(_fileNameRegexLabel, margin, y + 4, labelWidth, rowHeight);
+        Move(_fileNameRegexHelp?.Label ?? IntPtr.Zero, margin, y, labelWidth, rowHeight);
         Move(_fileNameRegexEdit, inputLeft, y, inputWidth, rowHeight);
 
         y += rowHeight + gap;

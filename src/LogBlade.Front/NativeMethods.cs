@@ -132,6 +132,7 @@ internal static class NativeMethods
     public const int WM_VSCROLL = 0x0115;
     public const int WM_SETCURSOR = 0x0020;
     public const int WM_MOUSEMOVE = 0x0200;
+    public const int WM_MOUSEHOVER = 0x02A1;
     public const int WM_MOUSELEAVE = 0x02A3;
     public const int WM_LBUTTONDOWN = 0x0201;
     public const int WM_LBUTTONUP = 0x0202;
@@ -256,16 +257,23 @@ internal static class NativeMethods
     public const uint TPM_TOPALIGN = 0x0000;
     public const uint TPM_NONOTIFY = 0x0080;
     public const uint TPM_RETURNCMD = 0x0100;
+    public const uint TME_HOVER = 0x00000001;
     public const uint TME_LEAVE = 0x00000002;
+    public const uint HOVER_DEFAULT = 0xFFFFFFFF;
     public const int TTS_ALWAYSTIP = 0x01;
     public const int TTS_NOPREFIX = 0x02;
     public const uint TTF_IDISHWND = 0x0001;
     public const uint TTF_SUBCLASS = 0x0010;
+    public const uint TTF_TRACK = 0x0020;
+    public const uint TTF_ABSOLUTE = 0x0080;
     public const uint TTM_ADDTOOLW = WM_USER + 50;
     public const uint TTM_DELTOOLW = WM_USER + 51;
     public const uint TTM_UPDATETIPTEXTW = WM_USER + 57;
+    public const uint TTM_TRACKACTIVATE = WM_USER + 17;
+    public const uint TTM_TRACKPOSITION = WM_USER + 18;
     public const uint TTM_SETTIPBKCOLOR = WM_USER + 19;
     public const uint TTM_SETTIPTEXTCOLOR = WM_USER + 20;
+    public const uint TTM_SETMAXTIPWIDTH = WM_USER + 24;
     public const uint ICC_WIN95_CLASSES = 0x000000FF;
     public const string TOOLTIPS_CLASS = "tooltips_class32";
     public const int ODS_SELECTED = 0x0001;
@@ -946,6 +954,9 @@ internal static class NativeMethods
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern IntPtr SendMessageW(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr SendMessageW(IntPtr hWnd, uint Msg, IntPtr wParam, ref TOOLINFOW lParam);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern IntPtr SendMessageW(IntPtr hWnd, uint Msg, out int wParam, out int lParam);

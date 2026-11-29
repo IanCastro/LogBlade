@@ -41,8 +41,8 @@ internal sealed class ParserStageEditorWindow
     private GCHandle _selfHandle;
     private IntPtr _nameLabel;
     private IntPtr _nameEdit;
-    private IntPtr _fileNameRegexLabel;
     private IntPtr _fileNameRegexEdit;
+    private FileNameRegexHelp? _fileNameRegexHelp;
     private IntPtr _typeLabel;
     private IntPtr _regexRadio;
     private IntPtr _jsonRadio;
@@ -358,6 +358,7 @@ internal sealed class ParserStageEditorWindow
                     return IntPtr.Zero;
                 case NativeMethods.WM_DESTROY:
                     self._closed = true;
+                    self._fileNameRegexHelp?.Dispose();
                     return IntPtr.Zero;
                 case NativeMethods.WM_NCDESTROY:
                     if (self._selfHandle.IsAllocated)
@@ -380,20 +381,20 @@ internal sealed class ParserStageEditorWindow
 
         if (_createRuleMode)
         {
-            _nameLabel = CreateLabel("Nome");
+            _nameLabel = CreateLabel("Name");
             _nameEdit = CreateEdit(IdNameEdit, multiline: false, readOnly: false);
             NativeMethods.SetWindowTextW(_nameEdit, _initialRuleName ?? string.Empty);
-            _fileNameRegexLabel = CreateLabel("File name Regex");
+            _fileNameRegexHelp = new FileNameRegexHelp(hwnd, _font);
             _fileNameRegexEdit = CreateEdit(IdFileNameRegexEdit, multiline: false, readOnly: false);
             NativeMethods.SetWindowTextW(_fileNameRegexEdit, _initialFileNameRegex ?? string.Empty);
         }
 
-        _typeLabel = CreateLabel("Tipo");
+        _typeLabel = CreateLabel("Type");
         _regexRadio = CreateRadio("Regex", IdRegexMode);
         _regexReplaceRadio = CreateRadio("Regex Replace", IdRegexReplaceMode);
         _jsonRadio = CreateRadio("JSON", IdJsonMode);
         _filterRadio = CreateRadio("Filter", IdFilterMode);
-        _ruleLabel = CreateLabel("Regra");
+        _ruleLabel = CreateLabel(string.Empty);
         _ruleEdit = CreateEdit(IdRuleEdit, multiline: true, readOnly: false);
         _templateLabel = CreateLabel("Display");
         _templateEdit = CreateEdit(IdTemplateEdit, multiline: true, readOnly: false);
@@ -674,7 +675,7 @@ internal sealed class ParserStageEditorWindow
             Move(_nameEdit, inputLeft, y, inputWidth, rowHeight);
             y += rowHeight + gap;
 
-            Move(_fileNameRegexLabel, margin, y + 4, labelWidth, rowHeight);
+            Move(_fileNameRegexHelp?.Label ?? IntPtr.Zero, margin, y, labelWidth, rowHeight);
             Move(_fileNameRegexEdit, inputLeft, y, inputWidth, rowHeight);
             y += rowHeight + gap;
         }
