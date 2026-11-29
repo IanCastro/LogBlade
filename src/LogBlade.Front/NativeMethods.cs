@@ -33,6 +33,7 @@ internal static class NativeMethods
     public const int BS_DEFPUSHBUTTON = 0x00000001;
     public const int BS_PUSHLIKE = 0x00001000;
     public const int SS_NOTIFY = 0x00000100;
+    public const int SS_CENTERIMAGE = 0x00000200;
     public const int CBS_DROPDOWNLIST = 0x0003;
     public const int CBS_OWNERDRAWFIXED = 0x0010;
     public const int CBS_HASSTRINGS = 0x0200;
@@ -166,7 +167,9 @@ internal static class NativeMethods
     public const int LB_RESETCONTENT = 0x0184;
     public const int LB_SETCURSEL = 0x0186;
     public const int LB_GETCURSEL = 0x0188;
+    public const int LB_GETITEMRECT = 0x0198;
     public const int LB_SETITEMHEIGHT = 0x01A0;
+    public const int LB_ITEMFROMPOINT = 0x01A9;
     public const int LB_ERR = -1;
     public const int EM_GETSEL = 0x00B0;
     public const int EM_SETSEL = 0x00B1;
@@ -259,6 +262,7 @@ internal static class NativeMethods
     public const uint TPM_RETURNCMD = 0x0100;
     public const uint TME_HOVER = 0x00000001;
     public const uint TME_LEAVE = 0x00000002;
+    public const uint TME_CANCEL = 0x80000000;
     public const uint HOVER_DEFAULT = 0xFFFFFFFF;
     public const int TTS_ALWAYSTIP = 0x01;
     public const int TTS_NOPREFIX = 0x02;
@@ -790,6 +794,10 @@ internal static class NativeMethods
     public static extern bool ScreenToClient(IntPtr hWnd, ref POINT lpPoint);
 
     [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool ClientToScreen(IntPtr hWnd, ref POINT lpPoint);
+
+    [DllImport("user32.dll")]
     public static extern IntPtr GetDC(IntPtr hWnd);
 
     [DllImport("user32.dll")]
@@ -957,6 +965,9 @@ internal static class NativeMethods
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern IntPtr SendMessageW(IntPtr hWnd, uint Msg, IntPtr wParam, ref TOOLINFOW lParam);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr SendMessageW(IntPtr hWnd, uint Msg, IntPtr wParam, ref RECT lParam);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern IntPtr SendMessageW(IntPtr hWnd, uint Msg, out int wParam, out int lParam);

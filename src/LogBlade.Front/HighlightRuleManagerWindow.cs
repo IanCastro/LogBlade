@@ -37,6 +37,7 @@ internal sealed class HighlightRuleManagerWindow
     private IntPtr _owner;
     private IntPtr _hwnd;
     private IntPtr _font;
+    private ContextHelp? _orderHelp;
     private IntPtr _rulesList;
     private IntPtr _addButton;
     private IntPtr _duplicateButton;
@@ -246,6 +247,7 @@ internal sealed class HighlightRuleManagerWindow
                     return IntPtr.Zero;
                 case NativeMethods.WM_DESTROY:
                     self._closed = true;
+                    self._orderHelp?.Dispose();
                     return IntPtr.Zero;
                 case NativeMethods.WM_NCDESTROY:
                     self.ReleaseNativeResources();
@@ -262,6 +264,7 @@ internal sealed class HighlightRuleManagerWindow
         _hwnd = hwnd;
         _font = NativeMethods.GetStockObject(NativeMethods.DEFAULT_GUI_FONT);
 
+        _orderHelp = new ContextHelp(hwnd, _font, "Rule order", "If multiple enabled rules match, the first one in the list sets the style.");
         _rulesList = CreateControl(
             "LISTBOX",
             string.Empty,
@@ -738,10 +741,12 @@ internal sealed class HighlightRuleManagerWindow
         int contentBottom = footerY - gap;
         int leftWidth = Math.Clamp((width * 35) / 100, 260, 360);
         int listButtonsHeight = (rowHeight * 3) + (gap * 2);
-        int listHeight = Math.Max(180, contentBottom - margin - listButtonsHeight - gap);
+        int listTop = margin + rowHeight + 4;
+        int listHeight = Math.Max(180, contentBottom - listTop - listButtonsHeight - gap);
 
-        Move(_rulesList, margin, margin, leftWidth, listHeight);
-        int firstButtonY = margin + listHeight + gap;
+        Move(_orderHelp?.Target ?? IntPtr.Zero, margin, margin, leftWidth, rowHeight);
+        Move(_rulesList, margin, listTop, leftWidth, listHeight);
+        int firstButtonY = listTop + listHeight + gap;
         int thirdWidth = Math.Max(70, (leftWidth - (gap * 2)) / 3);
         Move(_addButton, margin, firstButtonY, thirdWidth, rowHeight);
         Move(_duplicateButton, margin + thirdWidth + gap, firstButtonY, thirdWidth, rowHeight);
@@ -758,7 +763,7 @@ internal sealed class HighlightRuleManagerWindow
         int inputLeft = formLeft + labelWidth + 12;
         int inputWidth = Math.Max(220, width - inputLeft - margin);
         int y = margin;
-        Move(_patternLabel, formLeft, y + 4, labelWidth, rowHeight);
+        Move(_patternLabel, formLeft, y, labelWidth, rowHeight);
         Move(_patternEdit, inputLeft, y, inputWidth, rowHeight);
         y += rowHeight + gap;
         Move(_ignoreCaseCheck, inputLeft, y, 112, rowHeight);
@@ -768,11 +773,11 @@ internal sealed class HighlightRuleManagerWindow
         Move(_boldCheck, inputLeft, y, 80, rowHeight);
         Move(_italicCheck, inputLeft + 88, y, 80, rowHeight);
         y += rowHeight + gap;
-        Move(_backgroundColorLabel, formLeft, y + 4, labelWidth, rowHeight);
+        Move(_backgroundColorLabel, formLeft, y, labelWidth, rowHeight);
         Move(_backgroundColorSwatch, inputLeft, y + 2, 72, rowHeight - 4);
         Move(_chooseBackgroundColorButton, inputLeft + 84, y, 96, rowHeight);
         y += rowHeight + gap;
-        Move(_foregroundColorLabel, formLeft, y + 4, labelWidth, rowHeight);
+        Move(_foregroundColorLabel, formLeft, y, labelWidth, rowHeight);
         Move(_foregroundColorSwatch, inputLeft, y + 2, 72, rowHeight - 4);
         Move(_chooseForegroundColorButton, inputLeft + 84, y, 96, rowHeight);
 
@@ -807,7 +812,8 @@ internal sealed class HighlightRuleManagerWindow
         return index >= 0 && index < _rules.Count ? index : -1;
     }
 
-    private IntPtr CreateLabel(string text) => CreateControl("STATIC", text, NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE, 0);
+    private IntPtr CreateLabel(string text) => CreateControl("STATIC", text,
+        NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.SS_CENTERIMAGE, 0);
 
     private IntPtr CreateSwatch() => CreateControl("STATIC", string.Empty, NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_BORDER, 0);
 

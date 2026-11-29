@@ -28,9 +28,10 @@ internal sealed class ThemeEditorWindow
     private readonly Func<string, string, ThemeDefinition, ThemeSettings, ThemeSettings?, bool, string?> _renameTheme;
     private GCHandle _handle;
     private IntPtr _hwnd;
-    private IntPtr _themes, _duplicate, _deleteButton, _nameLabel, _nameEdit, _modeLabel, _modeCombo;
+    private IntPtr _themes, _duplicate, _deleteButton, _nameLabel, _nameEdit, _modeCombo;
     private IntPtr _groupLabel, _groupCombo, _colors, _colorLabel, _colorEdit, _choose, _status, _saveButton, _cancelButton;
     private ThemeColorField[] _fields = [];
+    private ContextHelp? _modeHelp, _colorsHelp;
     private ThemeSettings? _original, _draft;
     private ThemeDefinition? _loadedDefinition, _candidate, _lastPreview;
     private (string Name, ThemeDefinition Definition, bool EmbeddedFallback) _selection;
@@ -233,6 +234,10 @@ internal sealed class ThemeEditorWindow
                 return AppTheme.HandleControlColor(msg, wParam, lParam, AppTheme.SurfaceBrush);
             case NativeMethods.WM_ERASEBKGND:
                 return AppTheme.EraseBackground(hwnd, wParam, AppTheme.SurfaceBrush);
+            case NativeMethods.WM_DESTROY:
+                self._modeHelp?.Dispose();
+                self._colorsHelp?.Dispose();
+                break;
             case NativeMethods.WM_NCDESTROY:
                 NativeMethods.SetWindowLongPtrW(hwnd, NativeMethods.GWLP_USERDATA, IntPtr.Zero);
                 self._hwnd = IntPtr.Zero;
@@ -256,14 +261,16 @@ internal sealed class ThemeEditorWindow
         _themes = CreateControl("LISTBOX", "", ListStyle);
         _duplicate = CreateControl("BUTTON", "Duplicate", ButtonStyle);
         _deleteButton = CreateControl("BUTTON", "Delete", ButtonStyle);
-        _nameLabel = CreateControl("STATIC", "Name", 0);
+        _nameLabel = CreateControl("STATIC", "Name", NativeMethods.SS_CENTERIMAGE);
         _nameEdit = CreateControl("EDIT", "", EditStyle);
-        _modeLabel = CreateControl("STATIC", "Native mode", 0);
+        _modeHelp = new ContextHelp(hwnd, NativeMethods.GetStockObject(NativeMethods.DEFAULT_GUI_FONT), "Native mode",
+            "Changes the appearance of native Windows controls, not the palette colors. System uses the Windows defaults.");
         _modeCombo = CreateControl("COMBOBOX", "", ComboStyle);
-        _groupLabel = CreateControl("STATIC", "Colors", 0);
+        _groupLabel = CreateControl("STATIC", "Colors", NativeMethods.SS_CENTERIMAGE);
         _groupCombo = CreateControl("COMBOBOX", "", ComboStyle);
         _colors = CreateControl("LISTBOX", "", ListStyle);
-        _colorLabel = CreateControl("STATIC", "Color", 0);
+        _colorsHelp = new ContextHelp(hwnd, _colors, FindColorTip);
+        _colorLabel = CreateControl("STATIC", "Color", NativeMethods.SS_CENTERIMAGE);
         _colorEdit = CreateControl("EDIT", "", EditStyle);
         _choose = CreateControl("BUTTON", "Choose...", ButtonStyle);
         _status = CreateControl("STATIC", "", 0);
@@ -323,14 +330,14 @@ internal sealed class ThemeEditorWindow
         const int listButton = (width - listButtonGap) / 2;
         Move(_duplicate, left, actions - 29, listButton, line);
         Move(_deleteButton, left + listButton + listButtonGap, actions - 29, listButton, line);
-        Move(_nameLabel, x, 17, label, 20);
+        Move(_nameLabel, x, 12, label, line);
         Move(_nameEdit, x + label, 12, right - x - label, line);
-        Move(_modeLabel, x, 52, label, 20);
+        Move(_modeHelp?.Target ?? IntPtr.Zero, x, 47, label, line);
         Move(_modeCombo, x + label, 47, right - x - label, 145);
-        Move(_groupLabel, x, 87, label, 20);
+        Move(_groupLabel, x, 82, label, line);
         Move(_groupCombo, x + label, 82, right - x - label, 185);
         Move(_colors, x, 118, right - x, colorY - 126);
-        Move(_colorLabel, x, colorY + 5, label, 20);
+        Move(_colorLabel, x, colorY, label, line);
         Move(_colorEdit, x + label, colorY, right - x - label - button - 8, line);
         Move(_choose, right - button, colorY, button, line);
         Move(_status, x, colorY + 33, right - x, 30);
@@ -534,9 +541,32 @@ internal sealed class ThemeEditorWindow
 
     private void PopulateColors(int group)
     {
+        _colorsHelp?.ResetHover();
         _fields = ThemeColorField.All.Where(field => (int)field.Group == group).ToArray();
         SetListItems(_colors, _fields.Select(field => field.Label));
         SetIndex(_colors, NativeMethods.LB_SETCURSEL, 0);
+    }
+
+    private ContextHelp.Tip? FindColorTip(NativeMethods.POINT point)
+    {
+        IntPtr position = new((point.x & 0xFFFF) | ((point.y & 0xFFFF) << 16));
+        IntPtr hit = NativeMethods.SendMessageW(_colors, NativeMethods.LB_ITEMFROMPOINT, IntPtr.Zero, position);
+        int index = NativeMethods.LowWord(hit);
+        if (NativeMethods.HighWord(hit) != 0 || (uint)index >= (uint)_fields.Length ||
+            _fields[index].HelpText is not string text)
+        {
+            return null;
+        }
+
+        NativeMethods.RECT row = default;
+        if (NativeMethods.SendMessageW(_colors, NativeMethods.LB_GETITEMRECT, new IntPtr(index), ref row).ToInt32() == NativeMethods.LB_ERR ||
+            point.x < row.left || point.x >= row.right || point.y < row.top || point.y >= row.bottom)
+        {
+            return null;
+        }
+
+        NativeMethods.POINT anchor = new() { x = row.left, y = row.bottom };
+        return NativeMethods.ClientToScreen(_colors, ref anchor) ? new ContextHelp.Tip(text, anchor.x, anchor.y) : null;
     }
 
     private ThemeColorField? SelectedField
@@ -692,6 +722,7 @@ internal sealed class ThemeEditorWindow
             return;
         }
 
+        _colorsHelp?.ResetHover();
         (int initialColor, bool fromDraft) = field.ResolveEditorColor(_draft, AppTheme.CurrentPalette, NativeMethods.GetSysColor);
         IntPtr customColors = Marshal.AllocHGlobal(sizeof(int) * 16);
         _dialogOpen = true;
@@ -770,6 +801,16 @@ internal sealed class ThemeEditorWindow
             value.left = value.right - valueWidth;
             text.right = value.left - 8;
             DrawText(item.hDC, field.Label, text, textColor);
+            if (field.HelpText is not null && _colorsHelp is not null &&
+                NativeMethods.GetTextExtentPoint32W(item.hDC, field.Label, field.Label.Length, out NativeMethods.SIZE size))
+            {
+                int iconLeft = text.left + size.cx + 6;
+                if (iconLeft + ContextHelp.IconSize <= text.right)
+                {
+                    _colorsHelp.DrawIcon(item.hDC, iconLeft, row.top, row.bottom, textColor);
+                }
+            }
+
             DrawText(item.hDC, _draft is null ? "" : field.Read(_draft) ?? "", value, textColor);
         }
         else

@@ -18,6 +18,13 @@ internal sealed record ThemeColorField(
     System.Action<ThemeSettings, string?> Write,
     System.Func<ThemePalette, int> PaletteColor)
 {
+    public string? HelpText => PropertyName switch
+    {
+        nameof(ThemeSettings.TrailingArea) => "Background of the empty space around log rows.",
+        nameof(ThemeSettings.InactiveSelection) => "Selection color when the view loses focus.",
+        _ => null
+    };
+
     // This order also matches the color parameters of ThemeDefinition.
     public static IReadOnlyList<ThemeColorField> All { get; } =
     [

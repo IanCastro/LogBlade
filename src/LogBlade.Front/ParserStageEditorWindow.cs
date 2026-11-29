@@ -42,15 +42,15 @@ internal sealed class ParserStageEditorWindow
     private IntPtr _nameLabel;
     private IntPtr _nameEdit;
     private IntPtr _fileNameRegexEdit;
-    private FileNameRegexHelp? _fileNameRegexHelp;
+    private ContextHelp? _fileNameRegexHelp;
     private IntPtr _typeLabel;
     private IntPtr _regexRadio;
     private IntPtr _jsonRadio;
     private IntPtr _regexReplaceRadio;
     private IntPtr _filterRadio;
-    private IntPtr _ruleLabel;
+    private ContextHelp? _ruleHelp;
     private IntPtr _ruleEdit;
-    private IntPtr _templateLabel;
+    private ContextHelp? _templateHelp;
     private IntPtr _templateEdit;
     private IntPtr _filterRegexCheckbox;
     private IntPtr _filterIgnoreCaseCheckbox;
@@ -359,6 +359,8 @@ internal sealed class ParserStageEditorWindow
                 case NativeMethods.WM_DESTROY:
                     self._closed = true;
                     self._fileNameRegexHelp?.Dispose();
+                    self._ruleHelp?.Dispose();
+                    self._templateHelp?.Dispose();
                     return IntPtr.Zero;
                 case NativeMethods.WM_NCDESTROY:
                     if (self._selfHandle.IsAllocated)
@@ -384,7 +386,7 @@ internal sealed class ParserStageEditorWindow
             _nameLabel = CreateLabel("Name");
             _nameEdit = CreateEdit(IdNameEdit, multiline: false, readOnly: false);
             NativeMethods.SetWindowTextW(_nameEdit, _initialRuleName ?? string.Empty);
-            _fileNameRegexHelp = new FileNameRegexHelp(hwnd, _font);
+            _fileNameRegexHelp = RuleEditorWindow.CreateFileNameRegexHelp(hwnd, _font);
             _fileNameRegexEdit = CreateEdit(IdFileNameRegexEdit, multiline: false, readOnly: false);
             NativeMethods.SetWindowTextW(_fileNameRegexEdit, _initialFileNameRegex ?? string.Empty);
         }
@@ -394,9 +396,9 @@ internal sealed class ParserStageEditorWindow
         _regexReplaceRadio = CreateRadio("Regex Replace", IdRegexReplaceMode);
         _jsonRadio = CreateRadio("JSON", IdJsonMode);
         _filterRadio = CreateRadio("Filter", IdFilterMode);
-        _ruleLabel = CreateLabel(string.Empty);
+        _ruleHelp = new ContextHelp(hwnd, _font, string.Empty, null);
         _ruleEdit = CreateEdit(IdRuleEdit, multiline: true, readOnly: false);
-        _templateLabel = CreateLabel("Display");
+        _templateHelp = new ContextHelp(hwnd, _font, string.Empty, null);
         _templateEdit = CreateEdit(IdTemplateEdit, multiline: true, readOnly: false);
         _filterRegexCheckbox = CreateCheckbox("Regex", IdFilterRegex);
         _filterIgnoreCaseCheckbox = CreateCheckbox("Ignore case", IdFilterIgnoreCase);
@@ -658,7 +660,7 @@ internal sealed class ParserStageEditorWindow
         int width = Math.Max(_createRuleMode ? 620 : 520, client.right - client.left);
         int height = Math.Max(560, client.bottom - client.top);
         const int margin = 16;
-        int labelWidth = _createRuleMode ? 108 : 78;
+        const int labelWidth = 108;
         const int rowHeight = 26;
         const int gap = 10;
         int inputLeft = margin + labelWidth + 12;
@@ -671,35 +673,43 @@ internal sealed class ParserStageEditorWindow
 
         if (_createRuleMode)
         {
-            Move(_nameLabel, margin, y + 4, labelWidth, rowHeight);
+            Move(_nameLabel, margin, y, labelWidth, rowHeight);
             Move(_nameEdit, inputLeft, y, inputWidth, rowHeight);
             y += rowHeight + gap;
 
-            Move(_fileNameRegexHelp?.Label ?? IntPtr.Zero, margin, y, labelWidth, rowHeight);
+            Move(_fileNameRegexHelp?.Target ?? IntPtr.Zero, margin, y, labelWidth, rowHeight);
             Move(_fileNameRegexEdit, inputLeft, y, inputWidth, rowHeight);
             y += rowHeight + gap;
         }
 
-        Move(_typeLabel, margin, y + 4, labelWidth, rowHeight);
-        Move(_regexRadio, inputLeft, y, 76, rowHeight);
-        Move(_regexReplaceRadio, inputLeft + 84, y, 126, rowHeight);
-        Move(_jsonRadio, inputLeft + 218, y, 88, rowHeight);
-        Move(_filterRadio, inputLeft + 306, y, 80, rowHeight);
+        const int typeGap = 8;
+        const int regexWidth = 76;
+        const int regexReplaceWidth = 126;
+        const int jsonWidth = 88;
+        Move(_typeLabel, margin, y, labelWidth, rowHeight);
+        int typeLeft = inputLeft;
+        Move(_regexRadio, typeLeft, y, regexWidth, rowHeight);
+        typeLeft += regexWidth + typeGap;
+        Move(_regexReplaceRadio, typeLeft, y, regexReplaceWidth, rowHeight);
+        typeLeft += regexReplaceWidth + typeGap;
+        Move(_jsonRadio, typeLeft, y, jsonWidth, rowHeight);
+        typeLeft += jsonWidth + typeGap;
+        Move(_filterRadio, typeLeft, y, 80, rowHeight);
 
         y += rowHeight + gap;
-        Move(_ruleLabel, margin, y + 4, labelWidth, rowHeight);
+        Move(_ruleHelp?.Target ?? IntPtr.Zero, margin, y, labelWidth, rowHeight);
         Move(_ruleEdit, inputLeft, y, inputWidth, ruleHeight);
 
         y += ruleHeight + gap;
         if (hasTemplate)
         {
-            Move(_templateLabel, margin, y + 4, labelWidth, rowHeight);
+            Move(_templateHelp?.Target ?? IntPtr.Zero, margin, y, labelWidth, rowHeight);
             Move(_templateEdit, inputLeft, y, inputWidth, templateHeight);
             y += templateHeight + gap;
         }
         else
         {
-            Move(_templateLabel, 0, 0, 0, 0);
+            Move(_templateHelp?.Target ?? IntPtr.Zero, 0, 0, 0, 0);
             Move(_templateEdit, 0, 0, 0, 0);
         }
 
@@ -722,11 +732,11 @@ internal sealed class ParserStageEditorWindow
         int beforeHeight = availablePreviewHeight / 2;
         int previewHeight = availablePreviewHeight - beforeHeight;
 
-        Move(_beforeLabel, margin, y + 4, labelWidth, rowHeight);
+        Move(_beforeLabel, margin, y, labelWidth, rowHeight);
         Move(_beforeEdit, inputLeft, y, inputWidth, beforeHeight);
         y += beforeHeight + gap;
 
-        Move(_previewLabel, margin, y + 4, labelWidth, rowHeight);
+        Move(_previewLabel, margin, y, labelWidth, rowHeight);
         Move(_previewEdit, inputLeft, y, inputWidth, previewHeight);
         y += previewHeight + gap;
 
@@ -857,14 +867,26 @@ internal sealed class ParserStageEditorWindow
     {
         bool hasTemplate = _mode is DisplayParserMode.Regex or DisplayParserMode.RegexReplace;
         bool isFilter = _mode == DisplayParserMode.Filter;
-        NativeMethods.SetWindowTextW(_ruleLabel, _mode switch
+        (string ruleLabel, string? ruleTip) = _mode switch
         {
-            DisplayParserMode.Json => "Template",
-            DisplayParserMode.Filter => "Pattern",
-            _ => "Regex"
-        });
-        NativeMethods.SetWindowTextW(_templateLabel, _mode == DisplayParserMode.RegexReplace ? "Replacement" : "Display");
-        NativeMethods.ShowWindow(_templateLabel, hasTemplate ? NativeMethods.SW_SHOW : NativeMethods.SW_HIDE);
+            DisplayParserMode.Json => ("Template", "Inserts JSON values by path, for example ${State.Message}."),
+            DisplayParserMode.Filter => ("Pattern", null),
+            _ => ("Regex", null)
+        };
+        _ruleHelp?.SetLabel(ruleLabel, ruleTip);
+        const string groupHelp = "Use $0 for the full match, $1 for group 1, or ${name} for a named group.";
+        if (_mode == DisplayParserMode.RegexReplace)
+        {
+            _templateHelp?.SetLabel("Replacement",
+                "Replaces every match and preserves the rest of the text. Leave blank to remove the matches. " + groupHelp);
+        }
+        else
+        {
+            _templateHelp?.SetLabel("Display",
+                "Returns the formatted first match. Leave blank to return the full first match. " + groupHelp);
+        }
+
+        NativeMethods.ShowWindow(_templateHelp?.Target ?? IntPtr.Zero, hasTemplate ? NativeMethods.SW_SHOW : NativeMethods.SW_HIDE);
         NativeMethods.ShowWindow(_templateEdit, hasTemplate ? NativeMethods.SW_SHOW : NativeMethods.SW_HIDE);
         NativeMethods.ShowWindow(_filterRegexCheckbox, isFilter ? NativeMethods.SW_SHOW : NativeMethods.SW_HIDE);
         NativeMethods.ShowWindow(_filterIgnoreCaseCheckbox, isFilter ? NativeMethods.SW_SHOW : NativeMethods.SW_HIDE);
@@ -1136,7 +1158,7 @@ internal sealed class ParserStageEditorWindow
             0,
             "STATIC",
             text,
-            NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE,
+            NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.SS_CENTERIMAGE,
             0,
             0,
             10,

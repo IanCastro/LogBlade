@@ -61,6 +61,7 @@ internal sealed class ExportOptionsWindow
     private IntPtr _formatCombo;
     private IntPtr _includeLineNumberCheck;
     private IntPtr _includeTextCheck;
+    private ContextHelp? _includeTextHelp;
     private IntPtr _includeHeadersCheck;
     private IntPtr _exportButton;
     private IntPtr _cancelButton;
@@ -271,6 +272,7 @@ internal sealed class ExportOptionsWindow
                     break;
                 case NativeMethods.WM_DESTROY:
                     self._closed = true;
+                    self._includeTextHelp?.Dispose();
                     return IntPtr.Zero;
                 case NativeMethods.WM_NCDESTROY:
                     NativeMethods.SetWindowLongPtrW(hwnd, NativeMethods.GWLP_USERDATA, IntPtr.Zero);
@@ -291,14 +293,15 @@ internal sealed class ExportOptionsWindow
     {
         _hwnd = hwnd;
         _font = NativeMethods.GetStockObject(NativeMethods.DEFAULT_GUI_FONT);
-        _sourceLabel = CreateControl("STATIC", "Source", NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE, 0);
+        const int labelStyle = NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.SS_CENTERIMAGE;
+        _sourceLabel = CreateControl("STATIC", "Source", labelStyle, 0);
         _sourceCombo = CreateControl(
             "COMBOBOX",
             string.Empty,
             NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_TABSTOP |
                 NativeMethods.WS_VSCROLL | NativeMethods.CBS_DROPDOWNLIST,
             IdSourceCombo);
-        _formatLabel = CreateControl("STATIC", "Format", NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE, 0);
+        _formatLabel = CreateControl("STATIC", "Format", labelStyle, 0);
         _formatCombo = CreateControl(
             "COMBOBOX",
             string.Empty,
@@ -315,6 +318,8 @@ internal sealed class ExportOptionsWindow
             "Include text",
             NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_TABSTOP | NativeMethods.BS_AUTOCHECKBOX,
             IdIncludeText);
+        _includeTextHelp = new ContextHelp(hwnd, _font, string.Empty,
+            "In TSV or CSV, you can omit the Text column when the source has capture columns.");
         _includeHeadersCheck = CreateControl(
             "BUTTON",
             "Include headers",
@@ -471,15 +476,17 @@ internal sealed class ExportOptionsWindow
         int fieldWidth = Math.Max(120, client.right - fieldLeft - margin);
         int y = 18;
 
-        Move(_sourceLabel, margin, y + 5, labelWidth, rowHeight);
+        Move(_sourceLabel, margin, y, labelWidth, rowHeight);
         Move(_sourceCombo, fieldLeft, y, fieldWidth, 180);
         y += rowHeight + gap;
-        Move(_formatLabel, margin, y + 5, labelWidth, rowHeight);
+        Move(_formatLabel, margin, y, labelWidth, rowHeight);
         Move(_formatCombo, fieldLeft, y, fieldWidth, 120);
         y += rowHeight + gap;
         Move(_includeLineNumberCheck, fieldLeft, y, 180, rowHeight);
         y += rowHeight + 4;
-        Move(_includeTextCheck, fieldLeft, y, 180, rowHeight);
+        const int includeTextWidth = 84;
+        Move(_includeTextCheck, fieldLeft, y, includeTextWidth, rowHeight);
+        Move(_includeTextHelp?.Target ?? IntPtr.Zero, fieldLeft + includeTextWidth, y, 22, rowHeight);
         y += rowHeight + 4;
         Move(_includeHeadersCheck, fieldLeft, y, 180, rowHeight);
 

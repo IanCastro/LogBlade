@@ -33,7 +33,7 @@ internal sealed class RuleEditorWindow
     private IntPtr _nameLabel;
     private IntPtr _nameEdit;
     private IntPtr _fileNameRegexEdit;
-    private FileNameRegexHelp? _fileNameRegexHelp;
+    private ContextHelp? _fileNameRegexHelp;
     private IntPtr _stagesLabel;
     private IntPtr _stagesList;
     private IntPtr _addStageButton;
@@ -304,7 +304,7 @@ internal sealed class RuleEditorWindow
 
         _nameLabel = CreateLabel("Name");
         _nameEdit = CreateEdit(IdNameEdit, multiline: false, readOnly: false);
-        _fileNameRegexHelp = new FileNameRegexHelp(hwnd, _font);
+        _fileNameRegexHelp = CreateFileNameRegexHelp(hwnd, _font);
         _fileNameRegexEdit = CreateEdit(IdFileNameRegexEdit, multiline: false, readOnly: false);
         _stagesLabel = CreateLabel("Stages");
         _stagesList = CreateListBox(IdStagesList);
@@ -645,11 +645,11 @@ internal sealed class RuleEditorWindow
         int inputWidth = Math.Max(320, width - inputLeft - margin);
         int y = margin;
 
-        Move(_nameLabel, margin, y + 4, labelWidth, rowHeight);
+        Move(_nameLabel, margin, y, labelWidth, rowHeight);
         Move(_nameEdit, inputLeft, y, inputWidth, rowHeight);
 
         y += rowHeight + gap;
-        Move(_fileNameRegexHelp?.Label ?? IntPtr.Zero, margin, y, labelWidth, rowHeight);
+        Move(_fileNameRegexHelp?.Target ?? IntPtr.Zero, margin, y, labelWidth, rowHeight);
         Move(_fileNameRegexEdit, inputLeft, y, inputWidth, rowHeight);
 
         y += rowHeight + gap;
@@ -660,7 +660,7 @@ internal sealed class RuleEditorWindow
         int stageListWidth = Math.Max(180, inputWidth - stageButtonWidth - gap);
         int stageButtonLeft = inputLeft + stageListWidth + gap;
 
-        Move(_stagesLabel, margin, y + 4, labelWidth, rowHeight);
+        Move(_stagesLabel, margin, y, labelWidth, rowHeight);
         Move(_stagesList, inputLeft, y, stageListWidth, stagesHeight);
         Move(_addStageButton, stageButtonLeft, y, stageButtonWidth, rowHeight);
         Move(_editStageButton, stageButtonLeft, y + rowHeight + gap, stageButtonWidth, rowHeight);
@@ -673,11 +673,11 @@ internal sealed class RuleEditorWindow
         int sampleHeight = Math.Max(70, (remaining - gap) / 2);
         int previewHeight = Math.Max(70, remaining - sampleHeight - gap);
 
-        Move(_sampleLabel, margin, y + 4, labelWidth, rowHeight);
+        Move(_sampleLabel, margin, y, labelWidth, rowHeight);
         Move(_sampleEdit, inputLeft, y, inputWidth, sampleHeight);
 
         y += sampleHeight + gap;
-        Move(_previewLabel, margin, y + 4, labelWidth, rowHeight);
+        Move(_previewLabel, margin, y, labelWidth, rowHeight);
         Move(_previewEdit, inputLeft, y, inputWidth, previewHeight);
 
         y += previewHeight + gap;
@@ -828,13 +828,17 @@ internal sealed class RuleEditorWindow
         NativeMethods.MessageBoxW(_hwnd, message, Program.AppTitle, NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
     }
 
+    internal static ContextHelp CreateFileNameRegexHelp(IntPtr owner, IntPtr font) => new(owner, font, "File name Regex",
+        "Selects this parser automatically when opening a file whose full name, including the extension, matches. " +
+        @"Ignores case. Example: orders-.*\.log. Leave blank to disable.");
+
     private IntPtr CreateLabel(string text)
     {
         IntPtr hwnd = NativeMethods.CreateWindowExW(
             0,
             "STATIC",
             text,
-            NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE,
+            NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.SS_CENTERIMAGE,
             0,
             0,
             10,
