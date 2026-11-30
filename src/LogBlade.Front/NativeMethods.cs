@@ -126,6 +126,7 @@ internal static class NativeMethods
     public const int WM_SETICON = 0x0080;
     public const int WM_KEYDOWN = 0x0100;
     public const int WM_KEYUP = 0x0101;
+    public const long KEYDOWN_PREVIOUS_STATE = 1L << 30;
     public const int WM_CHANGEUISTATE = 0x0127;
     public const int WM_UPDATEUISTATE = 0x0128;
     public const int WM_QUERYUISTATE = 0x0129;
@@ -155,6 +156,7 @@ internal static class NativeMethods
     public const int BM_SETCHECK = 0x00F1;
     public const int BM_GETSTATE = 0x00F2;
     public const int BM_SETSTATE = 0x00F3;
+    public const int BM_CLICK = 0x00F5;
     public const int CBN_SELCHANGE = 1;
     public const int CBN_DROPDOWN = 7;
     public const int CB_ADDSTRING = 0x0143;

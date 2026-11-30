@@ -54,6 +54,8 @@ internal static partial class Program
             Run("unsaved configuration tracking", RunUnsavedConfigurationTracking);
             Run("automatic parser selection", RunAutomaticParserSelection);
             Run("search input visibility", RunSearchInputVisibility);
+            Run("visible pane focus navigation", RunVisiblePaneFocusNavigation);
+            Run("search row focus navigation", RunSearchRowFocusNavigation);
             Run("manual search reordering", RunManualSearchReordering);
             Run("detached filter branches", RunDetachedFilterBranches);
             Run("window handle target resolution", RunWindowHandleTargetResolution);
@@ -156,6 +158,13 @@ internal static partial class Program
         AssertContentContains("LogBlade guide features", featureText, "Filters added while viewing a log");
         AssertContentContains("LogBlade guide features", featureText, "Later parser stages receive only the lines kept");
         AssertContentContains("LogBlade guide features", featureText, "Highlight important records");
+        AssertContentContains("LogBlade guide features", featureText, "Ctrl+Tab");
+        AssertContentContains("LogBlade guide features", featureText, "Ctrl+Shift+Tab");
+        AssertContentContains("LogBlade guide features", featureText, "Up and Down focus the same control");
+        AssertContentContains("LogBlade guide features", featureText, "Left and Right move across a Filter row");
+        AssertContentContains("LogBlade guide features", featureText, "Enter or Space to activate");
+        AssertContentContains("LogBlade guide features", featureText, "Ctrl+Down");
+        AssertContentContains("LogBlade guide features", featureText, "Ctrl+Up");
         AssertContentContains("LogBlade guide features", featureText, "Ctrl+Shift+C");
         AssertContentContains("LogBlade guide features", featureText, "Delete removes selected source lines");
         AssertContentContains("LogBlade guide features", featureText, "Ctrl+Shift+S");
@@ -178,6 +187,13 @@ internal static partial class Program
         AssertContentContains("LogBlade full guide", guide, "later Filter buttons can create nested branches");
         AssertContentContains("LogBlade full guide", guide, "LARGE AND CHANGING LOGS");
         AssertContentContains("LogBlade full guide", guide, "HIGHLIGHTING");
+        AssertContentContains("LogBlade full guide", guide, "Ctrl+Tab");
+        AssertContentContains("LogBlade full guide", guide, "Ctrl+Shift+Tab");
+        AssertContentContains("LogBlade full guide", guide, "Up and Down focus the same control");
+        AssertContentContains("LogBlade full guide", guide, "Left and Right move across a Filter row");
+        AssertContentContains("LogBlade full guide", guide, "Enter or Space to activate");
+        AssertContentContains("LogBlade full guide", guide, "Ctrl+Down");
+        AssertContentContains("LogBlade full guide", guide, "Ctrl+Up");
         AssertEqual(
             "full guide heading count",
             LogBladeGuideContent.FullGuideHeadings.Count,
@@ -1093,6 +1109,99 @@ internal static partial class Program
             "manual searches start expanded",
             ViewerWindow.GetDefaultSearchInputVisibility(isParserFilter: false),
             true);
+    }
+
+    private static void RunVisiblePaneFocusNavigation()
+    {
+        AssertEqual("no visible pane", ViewerWindow.GetNextPaneFocusIndex(0, -1, moveBackward: false), -1);
+        AssertEqual("enter only pane", ViewerWindow.GetNextPaneFocusIndex(1, -1, moveBackward: false), 0);
+        AssertEqual("stay on only pane", ViewerWindow.GetNextPaneFocusIndex(1, 0, moveBackward: false), 0);
+        AssertEqual("stay on only pane backwards", ViewerWindow.GetNextPaneFocusIndex(1, 0, moveBackward: true), 0);
+        AssertEqual("enter first pane", ViewerWindow.GetNextPaneFocusIndex(3, -1, moveBackward: false), 0);
+        AssertEqual("enter last pane backwards", ViewerWindow.GetNextPaneFocusIndex(3, -1, moveBackward: true), 2);
+        AssertEqual("next pane", ViewerWindow.GetNextPaneFocusIndex(3, 1, moveBackward: false), 2);
+        AssertEqual("previous pane", ViewerWindow.GetNextPaneFocusIndex(3, 1, moveBackward: true), 0);
+        AssertEqual("wrap to first pane", ViewerWindow.GetNextPaneFocusIndex(3, 2, moveBackward: false), 0);
+        AssertEqual("wrap to last pane", ViewerWindow.GetNextPaneFocusIndex(3, 0, moveBackward: true), 2);
+    }
+
+    private static void RunSearchRowFocusNavigation()
+    {
+        SearchRowControls first = MakeRow(100);
+        SearchRowControls second = MakeRow(200);
+        SearchRowControls third = MakeRow(300) with { BranchAction = IntPtr.Zero };
+        SearchRowControls fourth = MakeRow(400);
+        SearchRowControls empty = MakeRow(500) with { BranchAction = IntPtr.Zero, MoveUp = IntPtr.Zero };
+        SearchRowControls[] rows = [first, second, third, fourth, empty];
+
+        for (int column = 0; column < SearchRowControls.ColumnCount; column++)
+        {
+            AssertTarget($"down stays in column {column}", first[column], false, second[column]);
+            AssertTarget($"up stays in column {column}", second[column], true, first[column]);
+        }
+
+        AssertTarget("skip missing branch button", second.BranchAction, false, fourth.BranchAction);
+        AssertTarget("skip hidden visibility button", second.InputVisibility, false, fourth.InputVisibility);
+        AssertTarget("skip disabled Regex checkbox", fourth.Regex, true, second.Regex);
+        AssertTarget("another column can still focus an available control in the row", second.IgnoreCase, false, third.IgnoreCase);
+        AssertTarget("reach the empty search field", fourth.Edit, false, empty.Edit);
+        AssertTarget("return from the empty search field", empty.Edit, true, fourth.Edit);
+        AssertTarget("do not wrap before first row", first.Regex, true, IntPtr.Zero);
+        AssertTarget("do not wrap after last available button", fourth.BranchAction, false, IntPtr.Zero);
+        AssertTarget("do not wrap after last field", empty.Edit, false, IntPtr.Zero);
+
+        AssertEqual(
+            "do not consume a shortcut from outside the branch rows",
+            Find(new IntPtr(900), false, out _),
+            false);
+        AssertEqual("missing handles cannot be a source", Find(IntPtr.Zero, false, out _), false);
+
+        AssertTarget("right from visibility reaches detach", first.InputVisibility, false, first.BranchAction, horizontally: true);
+        AssertTarget("left from move reaches edit", first.MoveUp, true, first.Edit, horizontally: true);
+        AssertTarget("skip hidden and missing buttons to the left", third.Edit, true, IntPtr.Zero, horizontally: true);
+        AssertTarget("skip disabled Regex to the right", third.MoveUp, false, third.IgnoreCase, horizontally: true);
+        AssertTarget("skip disabled Regex to the left", third.IgnoreCase, true, third.MoveUp, horizontally: true);
+        AssertTarget("skip missing move on empty row", empty.Edit, false, empty.Regex, horizontally: true);
+        AssertTarget("do not wrap horizontally", first.InvertMatch, false, IntPtr.Zero, horizontally: true);
+        AssertEqual("horizontal shortcut outside Search is ignored", Find(new IntPtr(900), true, out _, horizontally: true), false);
+
+        AssertEqual("leave populated edit from start", ViewerWindow.CanLeaveSearchEdit(0, 0, 5, true, false), true);
+        AssertEqual("leave populated edit from end", ViewerWindow.CanLeaveSearchEdit(5, 5, 5, false, false), true);
+        AssertEqual("caret at start cannot leave right", ViewerWindow.CanLeaveSearchEdit(0, 0, 5, false, false), false);
+        AssertEqual("caret at end cannot leave left", ViewerWindow.CanLeaveSearchEdit(5, 5, 5, true, false), false);
+        AssertEqual("caret inside text cannot leave left", ViewerWindow.CanLeaveSearchEdit(2, 2, 5, true, false), false);
+        AssertEqual("caret inside text cannot leave right", ViewerWindow.CanLeaveSearchEdit(2, 2, 5, false, false), false);
+        AssertEqual("selected text prevents leaving left", ViewerWindow.CanLeaveSearchEdit(0, 3, 5, true, false), false);
+        AssertEqual("selected text prevents leaving right", ViewerWindow.CanLeaveSearchEdit(2, 5, 5, false, false), false);
+        AssertEqual("leave empty edit left", ViewerWindow.CanLeaveSearchEdit(0, 0, 0, true, false), true);
+        AssertEqual("leave empty edit right", ViewerWindow.CanLeaveSearchEdit(0, 0, 0, false, false), true);
+        AssertEqual("repeat cannot leave start", ViewerWindow.CanLeaveSearchEdit(0, 0, 5, true, true), false);
+        AssertEqual("repeat cannot leave end", ViewerWindow.CanLeaveSearchEdit(5, 5, 5, false, true), false);
+
+        bool Find(IntPtr source, bool moveBackward, out IntPtr target, bool horizontally = false) =>
+            ViewerWindow.TryGetSearchRowNavigationTarget(
+                source,
+                rows.Length,
+                moveBackward,
+                horizontally,
+                row => rows[row],
+                control => control != third.InputVisibility && control != third.Regex,
+                out target);
+
+        void AssertTarget(string label, IntPtr source, bool moveBackward, IntPtr expected, bool horizontally = false)
+        {
+            AssertEqual(label + " handles shortcut", Find(source, moveBackward, out IntPtr target, horizontally), true);
+            AssertEqual(label, target, expected);
+        }
+
+        static SearchRowControls MakeRow(int start) => new(
+            new IntPtr(start),
+            new IntPtr(start + 1),
+            new IntPtr(start + 2),
+            new IntPtr(start + 3),
+            new IntPtr(start + 4),
+            new IntPtr(start + 5),
+            new IntPtr(start + 6));
     }
 
     private static void RunManualSearchReordering()

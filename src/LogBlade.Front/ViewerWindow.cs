@@ -82,6 +82,43 @@ internal readonly record struct ManualSearchMoveState(
     bool ShowInputPane,
     double? CustomResultRatio);
 
+internal readonly record struct SearchRowControls(
+    IntPtr InputVisibility,
+    IntPtr BranchAction,
+    IntPtr Edit,
+    IntPtr MoveUp,
+    IntPtr Regex,
+    IntPtr IgnoreCase,
+    IntPtr InvertMatch)
+{
+    public const int ColumnCount = 7;
+
+    public IntPtr this[int column] => column switch
+    {
+        0 => InputVisibility,
+        1 => BranchAction,
+        2 => Edit,
+        3 => MoveUp,
+        4 => Regex,
+        5 => IgnoreCase,
+        6 => InvertMatch,
+        _ => throw new ArgumentOutOfRangeException(nameof(column))
+    };
+
+    public int IndexOf(IntPtr control)
+    {
+        for (int column = 0; column < ColumnCount; column++)
+        {
+            if (this[column] == control)
+            {
+                return column;
+            }
+        }
+
+        return -1;
+    }
+}
+
 internal sealed partial class ViewerWindow
 {
     private enum LayoutRedrawMode
@@ -256,6 +293,15 @@ internal sealed partial class ViewerWindow
         public double? CustomResultRatio;
         public SavedViewportState? PendingSessionView;
         public SearchBranchButtonAction BranchButtonAction;
+
+        public SearchRowControls RowControls => new(
+            InputVisibilityButton,
+            DetachButton,
+            SearchEdit,
+            MoveUpButton,
+            RegexCheckbox,
+            IgnoreCaseCheckbox,
+            InvertMatchCheckbox);
     }
 
     private enum SearchBranchButtonAction
@@ -1758,13 +1804,47 @@ internal sealed partial class ViewerWindow
 
     private bool TryHandleGlobalShortcut(NativeMethods.MSG message)
     {
-        if (message.message != NativeMethods.WM_KEYDOWN || !IsControlKeyDown())
+        if (message.message != NativeMethods.WM_KEYDOWN)
         {
             return false;
         }
 
         int key = message.wParam.ToInt32();
+        if (key is (NativeMethods.VK_UP or NativeMethods.VK_DOWN))
+        {
+            return !IsShiftKeyDown() &&
+                TryFocusAdjacentSearchControl(message.hwnd, moveBackward: key == NativeMethods.VK_UP);
+        }
+
+        if (key is (NativeMethods.VK_LEFT or NativeMethods.VK_RIGHT))
+        {
+            return !IsShiftKeyDown() && !IsControlKeyDown() &&
+                TryFocusAdjacentSearchControl(
+                    message.hwnd,
+                    moveBackward: key == NativeMethods.VK_LEFT,
+                    horizontally: true,
+                    repeated: (message.lParam.ToInt64() & NativeMethods.KEYDOWN_PREVIOUS_STATE) != 0);
+        }
+
+        if (key == NativeMethods.VK_RETURN)
+        {
+            return !IsShiftKeyDown() && !IsControlKeyDown() &&
+                TryActivateFocusedSearchButton(
+                    message.hwnd,
+                    repeated: (message.lParam.ToInt64() & NativeMethods.KEYDOWN_PREVIOUS_STATE) != 0);
+        }
+
+        if (!IsControlKeyDown())
+        {
+            return false;
+        }
+
         bool shift = IsShiftKeyDown();
+        if (key == NativeMethods.VK_TAB)
+        {
+            return TryFocusAdjacentPane(message.hwnd, moveBackward: shift);
+        }
+
         if (key == NativeMethods.VK_V &&
             shift &&
             !_contentSource.IsFile &&
@@ -1789,6 +1869,94 @@ internal sealed partial class ViewerWindow
         }
 
         return true;
+    }
+
+    private SearchBranchState? FindShortcutBranch(IntPtr hwnd) =>
+        TryGetMainWindowTabChild(hwnd, out _)
+            ? _rootSearchBranch
+            : _detachedSearchBranches.Find(branch => branch.Window?.Contains(hwnd) == true);
+
+    private bool TryActivateFocusedSearchButton(IntPtr hwnd, bool repeated)
+    {
+        if (hwnd == IntPtr.Zero ||
+            hwnd != NativeMethods.GetFocus() ||
+            !NativeMethods.IsWindowVisible(hwnd) ||
+            !NativeMethods.IsWindowEnabled(hwnd) ||
+            FindShortcutBranch(hwnd) is not SearchBranchState branch ||
+            !branch.Levels.Exists(level => level.SearchEdit != hwnd && level.RowControls.IndexOf(hwnd) >= 0))
+        {
+            return false;
+        }
+
+        if (!repeated)
+        {
+            NativeMethods.SendMessageW(hwnd, NativeMethods.BM_CLICK, IntPtr.Zero, IntPtr.Zero);
+        }
+
+        return true;
+    }
+
+    private bool TryFocusAdjacentPane(IntPtr focusedHwnd, bool moveBackward)
+    {
+        SearchBranchState? branch = FindShortcutBranch(focusedHwnd);
+        if (branch is null)
+        {
+            return false;
+        }
+
+        List<IntPtr> visiblePanes = new();
+        if (branch.IsRoot)
+        {
+            AddVisiblePane(_mainPane);
+        }
+
+        for (int i = 0; i < branch.ActiveLevelCount && i < branch.Levels.Count; i++)
+        {
+            AddVisiblePane(branch.Levels[i].ResultsPane);
+        }
+
+        int focusedIndex = visiblePanes.FindIndex(pane =>
+            pane == focusedHwnd || NativeMethods.IsChild(pane, focusedHwnd));
+        int nextIndex = GetNextPaneFocusIndex(visiblePanes.Count, focusedIndex, moveBackward);
+        if (nextIndex < 0)
+        {
+            return false;
+        }
+
+        if (nextIndex != focusedIndex)
+        {
+            NativeMethods.SetFocus(visiblePanes[nextIndex]);
+        }
+
+        return true;
+
+        void AddVisiblePane(ViewportPaneWindow? pane)
+        {
+            if (pane is not null &&
+                pane.Hwnd != IntPtr.Zero &&
+                NativeMethods.IsWindowVisible(pane.Hwnd) &&
+                NativeMethods.IsWindowEnabled(pane.Hwnd))
+            {
+                visiblePanes.Add(pane.Hwnd);
+            }
+        }
+    }
+
+    internal static int GetNextPaneFocusIndex(int paneCount, int focusedIndex, bool moveBackward)
+    {
+        if (paneCount == 0)
+        {
+            return -1;
+        }
+
+        if (focusedIndex < 0)
+        {
+            return moveBackward ? paneCount - 1 : 0;
+        }
+
+        return moveBackward
+            ? (focusedIndex == 0 ? paneCount - 1 : focusedIndex - 1)
+            : (focusedIndex == paneCount - 1 ? 0 : focusedIndex + 1);
     }
 
     private bool IsViewerShortcutTarget(IntPtr hwnd)
@@ -4187,6 +4355,96 @@ internal sealed partial class ViewerWindow
 
         detachedBranch = null;
         index = -1;
+        return false;
+    }
+
+    private bool TryFocusAdjacentSearchControl(
+        IntPtr focusedHwnd,
+        bool moveBackward,
+        bool horizontally = false,
+        bool repeated = false)
+    {
+        SearchBranchState? branch = FindShortcutBranch(focusedHwnd);
+        if (branch is null)
+        {
+            return false;
+        }
+
+        bool leavingEdit = horizontally && branch.Levels.Exists(level => level.SearchEdit == focusedHwnd);
+        if (leavingEdit)
+        {
+            NativeMethods.SendMessageW(focusedHwnd, NativeMethods.EM_GETSEL, out int start, out int end);
+            if (!CanLeaveSearchEdit(start, end, NativeMethods.GetWindowTextLengthW(focusedHwnd), moveBackward, repeated))
+            {
+                return false;
+            }
+        }
+
+        if (!TryGetSearchRowNavigationTarget(
+                focusedHwnd,
+                branch.Levels.Count,
+                moveBackward,
+                horizontally,
+                row => branch.Levels[row].RowControls,
+                static control => NativeMethods.IsWindowVisible(control) && NativeMethods.IsWindowEnabled(control),
+                out IntPtr target))
+        {
+            return false;
+        }
+
+        if (target == IntPtr.Zero)
+        {
+            return !leavingEdit;
+        }
+
+        AppTheme.ShowKeyboardFocusCues(branch.Window?.Hwnd ?? _hwnd);
+        NativeMethods.SetFocus(target);
+        return true;
+    }
+
+    internal static bool CanLeaveSearchEdit(int start, int end, int textLength, bool moveBackward, bool repeated) =>
+        !repeated && start == end && start == (moveBackward ? 0 : textLength);
+
+    internal static bool TryGetSearchRowNavigationTarget(
+        IntPtr focusedHwnd,
+        int rowCount,
+        bool moveBackward,
+        bool horizontally,
+        Func<int, SearchRowControls> getRow,
+        Func<IntPtr, bool> canFocus,
+        out IntPtr target)
+    {
+        target = IntPtr.Zero;
+        if (focusedHwnd == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        for (int row = 0; row < rowCount; row++)
+        {
+            SearchRowControls controls = getRow(row);
+            int column = controls.IndexOf(focusedHwnd);
+            if (column < 0)
+            {
+                continue;
+            }
+
+            int step = moveBackward ? -1 : 1;
+            int origin = horizontally ? column : row;
+            int count = horizontally ? SearchRowControls.ColumnCount : rowCount;
+            for (int next = origin + step; next >= 0 && next < count; next += step)
+            {
+                IntPtr candidate = horizontally ? controls[next] : getRow(next)[column];
+                if (candidate != IntPtr.Zero && canFocus(candidate))
+                {
+                    target = candidate;
+                    break;
+                }
+            }
+
+            return true;
+        }
+
         return false;
     }
 

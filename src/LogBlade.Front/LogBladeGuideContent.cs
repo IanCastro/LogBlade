@@ -88,6 +88,13 @@ matches, copied text or exported data.
             """
 NAVIGATION AND COPY
 
+Ctrl+Tab focuses the next visible pane in this window. Ctrl+Shift+Tab goes back.
+On a Filter row, Up and Down focus the same control on the previous or next
+available row. Ctrl+Up and Ctrl+Down also work.
+Left and Right move across a Filter row. In the text field, press Left at the
+start or Right at the end to focus the neighboring control.
+Press Enter or Space to activate the focused Filter button or checkbox.
+
 Clicking a Filter result synchronizes the main viewer and the results above it.
 A single click selects a row or cell. Double-click starts text selection, which can
 be dragged across wrapped or parser-generated lines.
@@ -186,6 +193,13 @@ the first matching rule controls background, text color, bold and italic.
 Highlighting does not change parser or Filter results.
 
 NAVIGATION AND COPY
+
+Ctrl+Tab focuses the next visible pane in this window. Ctrl+Shift+Tab goes back.
+On a Filter row, Up and Down focus the same control on the previous or next
+available row. Ctrl+Up and Ctrl+Down also work.
+Left and Right move across a Filter row. In the text field, press Left at the
+start or Right at the end to focus the neighboring control.
+Press Enter or Space to activate the focused Filter button or checkbox.
 
 Clicking a Filter result synchronizes the main viewer and the results above it.
 A single click selects a row or cell. Double-click starts text selection, which can
