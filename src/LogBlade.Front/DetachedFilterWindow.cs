@@ -42,15 +42,20 @@ internal sealed class DetachedFilterWindow : IDisposable
         return WindowHandleTarget.Get<DetachedFilterWindow>(pointer);
     }
 
-    public void Show()
+    public void Show(SavedDetachedBranch? savedBranch = null, bool activate = true)
     {
         if (_hwnd != IntPtr.Zero)
         {
-            NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_SHOW);
-            NativeMethods.SetActiveWindow(_hwnd);
+            NativeMethods.ShowWindow(_hwnd, activate ? NativeMethods.SW_SHOW : NativeMethods.SW_SHOWNOACTIVATE);
+            if (activate)
+            {
+                NativeMethods.SetActiveWindow(_hwnd);
+            }
             return;
         }
 
+        SavedWindowPlacement? placement = savedBranch?.Window;
+        SavedWindowPlacement? bounds = WindowStateStore.CanRestoreSessionPlacement(placement) ? placement : null;
         RegisterClass();
         _selfHandle = GCHandle.Alloc(this);
         _hwnd = NativeMethods.CreateWindowExW(
@@ -59,10 +64,10 @@ internal sealed class DetachedFilterWindow : IDisposable
             $"Detached filters {_branchNumber}",
             (NativeMethods.WS_OVERLAPPEDWINDOW & ~NativeMethods.WS_MINIMIZEBOX) |
                 NativeMethods.WS_CLIPCHILDREN,
-            NativeMethods.CW_USEDEFAULT,
-            NativeMethods.CW_USEDEFAULT,
-            900,
-            620,
+            bounds?.Left ?? NativeMethods.CW_USEDEFAULT,
+            bounds?.Top ?? NativeMethods.CW_USEDEFAULT,
+            bounds?.Width ?? 900,
+            bounds?.Height ?? 620,
             _ownerHwnd,
             IntPtr.Zero,
             NativeMethods.GetModuleHandleW(null),
@@ -74,9 +79,18 @@ internal sealed class DetachedFilterWindow : IDisposable
         }
 
         AppIcon.ApplyToWindow(_hwnd);
+        if (savedBranch is not null)
+        {
+            _owner.InitializeRestoredDetachedBranch(this, savedBranch);
+            Layout();
+        }
+
         AuxiliaryWindowRegistry.Register(_hwnd);
         _registeredAuxiliary = true;
-        NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_SHOWNORMAL);
+        int showCommand = bounds?.WindowState == WindowStateStore.MaximizedState
+            ? NativeMethods.SW_SHOWMAXIMIZED
+            : activate ? NativeMethods.SW_SHOWNORMAL : NativeMethods.SW_SHOWNOACTIVATE;
+        NativeMethods.ShowWindow(_hwnd, showCommand);
         NativeMethods.UpdateWindow(_hwnd);
     }
 

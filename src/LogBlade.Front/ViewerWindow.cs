@@ -33,6 +33,8 @@ internal sealed class OpenWorkerResult
     public bool SelectRowAfterLoad { get; set; }
     public long SelectedOffset { get; set; }
     public LastOpenedFileState? SavedFileStateToConsume { get; set; }
+    public SavedFileSession? StartupSession { get; set; }
+    public long? StartupViewportOffset { get; set; }
 }
 
 internal sealed class SearchWorkerResult
@@ -80,7 +82,7 @@ internal readonly record struct ManualSearchMoveState(
     bool ShowInputPane,
     double? CustomResultRatio);
 
-internal sealed class ViewerWindow
+internal sealed partial class ViewerWindow
 {
     private enum LayoutRedrawMode
     {
@@ -252,6 +254,7 @@ internal sealed class ViewerWindow
         public bool IsParserFilter;
         public bool ShowInputPane = true;
         public double? CustomResultRatio;
+        public SavedViewportState? PendingSessionView;
         public SearchBranchButtonAction BranchButtonAction;
     }
 
@@ -568,6 +571,7 @@ internal sealed class ViewerWindow
         _contentSource = contentSource;
         _configuredThemeName = configuredThemeName;
         _savedFileStateToConsumeOnInitialOpen = savedFileStateToConsumeOnInitialOpen;
+        _startupFileSession = SavedFileSession.FromJson(savedFileStateToConsumeOnInitialOpen?.Session);
         _contentFileSize = contentSource.IsFile
             ? default
             : ContentFileSizeState.Known(contentSource.Length);
@@ -605,7 +609,10 @@ internal sealed class ViewerWindow
             throw new InvalidOperationException("RegisterClassExW failed.");
         }
 
-        WindowStateSettings? savedWindowState = WindowStateStore.Load();
+        SavedWindowPlacement? startupPlacement = _startupFileSession?.MainWindow;
+        SavedWindowPlacement? savedWindowState = WindowStateStore.CanRestoreSessionPlacement(startupPlacement)
+            ? startupPlacement
+            : WindowStateStore.Load();
         int initialX = savedWindowState?.Left ?? NativeMethods.CW_USEDEFAULT;
         int initialY = savedWindowState?.Top ?? NativeMethods.CW_USEDEFAULT;
         int initialWidth = savedWindowState?.Width ?? DefaultWindowWidth;
@@ -2890,6 +2897,7 @@ internal sealed class ViewerWindow
             return;
         }
 
+        DiscardPendingSessionViews(_rootSearchBranch);
         ForEachDetachedSearchBranch(
             branch =>
             {
@@ -3127,6 +3135,7 @@ internal sealed class ViewerWindow
         MemoryContentUndoPoint? memoryEditUndo = null)
     {
         CaptureCurrentSuccessfulFileState();
+        DiscardPendingSessionViews(_rootSearchBranch);
         _currentContentLoadedSuccessfully = false;
         _contentSource = contentSource;
         _memoryEditUndo = memoryEditUndo;
@@ -3155,6 +3164,8 @@ internal sealed class ViewerWindow
 
         LastOpenedFileState? savedFileStateToConsume = _savedFileStateToConsumeOnInitialOpen;
         _savedFileStateToConsumeOnInitialOpen = null;
+        SavedFileSession? startupSession = _startupFileSession;
+        _startupFileSession = null;
         long openRequestId = ++_nextOpenRequestId;
         _latestOpenRequestId = openRequestId;
         NativeMethods.KillTimer(_hwnd, SearchDebounceTimerId);
@@ -3211,20 +3222,26 @@ internal sealed class ViewerWindow
             var result = new OpenWorkerResult
             {
                 RequestId = openRequestId,
-                SavedFileStateToConsume = savedFileStateToConsume
+                SavedFileStateToConsume = savedFileStateToConsume,
+                StartupSession = startupSession
             };
             try
             {
                 AppLog.Instance.Info("file.open.begin", "begin", new LogField("source", workerSource.DisplayName));
                 result.DetectedEncoding = LogEncodingDetector.DetectEncoding(workerSource);
                 result.Reader = new LogRecordSource(workerSource, result.DetectedEncoding.Value.Encoding, result.DetectedEncoding.Value.DataOffset, workerParserRule);
-                switch (navigation.Position)
+                result.StartupViewportOffset = startupSession?.MainView?.GetMainOffset(result.Reader.ConfirmedFileSize);
+                OpenNavigation initialNavigation = result.StartupViewportOffset is long startupOffset
+                    ? new OpenNavigation(InitialViewportPosition.Offset, startupOffset)
+                    : navigation;
+
+                switch (initialNavigation.Position)
                 {
                     case InitialViewportPosition.End:
                         result.Reader.ReadFromPercentage(100d, visibleLines + 1);
                         break;
                     case InitialViewportPosition.Offset:
-                        result.Reader.ReadFromOffset(navigation.Offset, visibleLines + 1);
+                        result.Reader.ReadFromOffset(initialNavigation.Offset, visibleLines + 1);
                         break;
                     default:
                         result.Reader.ReadFromPercentage(0d, visibleLines + 1);
@@ -3233,9 +3250,9 @@ internal sealed class ViewerWindow
 
                 result.Success = true;
                 result.PreloadedVisibleLines = visibleLines;
-                result.InitialPosition = navigation.Position;
-                result.SelectRowAfterLoad = navigation.SelectRow;
-                result.SelectedOffset = navigation.SelectionOffset ?? navigation.Offset;
+                result.InitialPosition = initialNavigation.Position;
+                result.SelectRowAfterLoad = initialNavigation.SelectRow;
+                result.SelectedOffset = initialNavigation.SelectionOffset ?? initialNavigation.Offset;
             }
             catch (Exception ex)
             {
@@ -3278,11 +3295,6 @@ internal sealed class ViewerWindow
         {
             if (_contentSource.FilePath is string openedFilePath)
             {
-                if (result.SavedFileStateToConsume is LastOpenedFileState savedFileState)
-                {
-                    ConsumeSavedFileState(savedFileState);
-                }
-
                 _lastSuccessfullyOpenedFileState = new LastOpenedFileState(
                     openedFilePath,
                     GetSelectedParserRule()?.Name);
@@ -3291,6 +3303,11 @@ internal sealed class ViewerWindow
 
             _detectedEncoding = result.DetectedEncoding;
             RememberObservedContentFileSize(result.Reader.ConfirmedFileSize);
+            if (result.StartupSession is SavedFileSession session)
+            {
+                RestoreFileSessionLayout(session);
+            }
+
             var projected = new ProjectedViewport(result.Reader, wrapLongLines: true);
             if (result.InitialPosition == InitialViewportPosition.End)
             {
@@ -3301,10 +3318,20 @@ internal sealed class ViewerWindow
                 projected.UseCurrentSourceRecords(result.PreloadedVisibleLines);
             }
 
-            _mainPane.SetReader(projected, result.PreloadedVisibleLines);
+            _mainPane.SetReader(projected, result.PreloadedVisibleLines, resizeSourceOffset: result.StartupViewportOffset);
+            if (result.StartupSession?.MainView is SavedViewportState mainView)
+            {
+                _mainPane.RestoreSessionPresentation(mainView);
+            }
+
             if (result.SelectRowAfterLoad)
             {
                 _mainPane.SelectRowByOffset(result.SelectedOffset);
+            }
+
+            if (result.SavedFileStateToConsume is LastOpenedFileState savedFileState)
+            {
+                ConsumeSavedFileState(savedFileState);
             }
 
             StartFileWatcher();
@@ -3363,22 +3390,31 @@ internal sealed class ViewerWindow
         }
     }
 
-    private void CaptureCurrentSuccessfulFileState()
+    private void CaptureCurrentSuccessfulFileState(SavedWindowPlacement? placement = null)
     {
+        SavedFileSession? session = _currentContentLoadedSuccessfully && _contentSource.IsFile
+            ? CaptureFileSession(placement ?? WindowStateStore.CapturePlacement(_hwnd))
+            : null;
         _lastSuccessfullyOpenedFileState = ResolveLastOpenedFileStateToSave(
             _lastSuccessfullyOpenedFileState,
             _contentSource.FilePath,
             _currentContentLoadedSuccessfully,
-            GetSelectedParserRule()?.Name);
+            GetSelectedParserRule()?.Name,
+            session);
     }
 
     internal static LastOpenedFileState? ResolveLastOpenedFileStateToSave(
         LastOpenedFileState? previousState,
         string? currentFilePath,
         bool currentContentLoadedSuccessfully,
-        string? selectedParserRuleName) =>
+        string? selectedParserRuleName,
+        SavedFileSession? session = null) =>
         currentContentLoadedSuccessfully && currentFilePath is not null
-            ? new LastOpenedFileState(currentFilePath, selectedParserRuleName)
+            ? new LastOpenedFileState(
+                currentFilePath,
+                selectedParserRuleName,
+                session is null ? null : Guid.NewGuid().ToString("N"),
+                session?.ToJson())
             : previousState;
 
     private void StartFileWatcher()
@@ -3593,36 +3629,12 @@ internal sealed class ViewerWindow
         }
 
         _windowStateSaved = true;
-        NativeMethods.WINDOWPLACEMENT placement = new()
-        {
-            length = (uint)Marshal.SizeOf<NativeMethods.WINDOWPLACEMENT>()
-        };
-
-        if (!NativeMethods.GetWindowPlacement(_hwnd, ref placement))
-        {
-            return;
-        }
-
-        NativeMethods.RECT rect = placement.rcNormalPosition;
-        WindowStateSettings settings = new()
-        {
-            Left = rect.left,
-            Top = rect.top,
-            Width = rect.right - rect.left,
-            Height = rect.bottom - rect.top,
-            WindowState = placement.showCmd == NativeMethods.SW_SHOWMAXIMIZED
-                ? WindowStateStore.MaximizedState
-                : WindowStateStore.NormalState
-        };
-
-        if (!WindowStateStore.IsValidForRestore(settings, _ => true))
-        {
-            return;
-        }
-
+        WindowStateSettings settings = WindowStateStore.CapturePlacement(_hwnd)
+            ?? WindowStateStore.Load()
+            ?? new WindowStateSettings();
         try
         {
-            CaptureCurrentSuccessfulFileState();
+            CaptureCurrentSuccessfulFileState(settings);
             WindowStateStore.SavePreservingLastOpenedFileState(
                 settings,
                 _lastSuccessfullyOpenedFileState);
@@ -4769,26 +4781,27 @@ internal sealed class ViewerWindow
 
         foreach (SearchBranchState branch in _detachedSearchBranches)
         {
-            IntPtr detachedHost = branch.Window?.Hwnd ?? IntPtr.Zero;
-            if (detachedHost == IntPtr.Zero)
-            {
-                continue;
-            }
-
-            foreach (SearchLevelState level in branch.Levels)
-            {
-                ReparentSearchLevel(level, detachedHost);
-            }
-
-            ApplySearchLevelsTabOrder(
-                detachedHost,
-                branch.Levels,
-                NativeMethods.HWND_TOP);
-
-            AppTheme.ApplyChildren(detachedHost);
+            ReparentDetachedSearchLevels(branch);
         }
 
         AppTheme.ApplyChildren(_hwnd);
+    }
+
+    private static void ReparentDetachedSearchLevels(SearchBranchState branch)
+    {
+        IntPtr detachedHost = branch.Window?.Hwnd ?? IntPtr.Zero;
+        if (detachedHost == IntPtr.Zero)
+        {
+            return;
+        }
+
+        foreach (SearchLevelState level in branch.Levels)
+        {
+            ReparentSearchLevel(level, detachedHost);
+        }
+
+        ApplySearchLevelsTabOrder(detachedHost, branch.Levels, NativeMethods.HWND_TOP);
+        AppTheme.ApplyChildren(detachedHost);
     }
 
     private static SearchBranchRuntime CreateStableRuntimeFromPrefix(
@@ -6018,7 +6031,12 @@ internal sealed class ViewerWindow
             }
 
             var nextReader = new FilteredProjectedViewport(nextSource);
-            if (shouldKeepAtEnd)
+            SavedViewportState? savedView = markObservedZero ? null : TakePendingSessionView(_searchLevels[i], result);
+            if (savedView is not null)
+            {
+                nextReader.ReadFromRowOrdinal(savedView.GetResultOrdinal(nextReader), pane.VisibleDataLineCount);
+            }
+            else if (shouldKeepAtEnd)
             {
                 nextReader.ReadFromPercentage(100d, pane.VisibleDataLineCount);
             }
@@ -6039,11 +6057,16 @@ internal sealed class ViewerWindow
 
             pane.SetReader(
                 nextReader,
-                result.PreloadedVisibleLines is not null && i < result.PreloadedVisibleLines.Length
+                savedView is null && result.PreloadedVisibleLines is not null && i < result.PreloadedVisibleLines.Length
                     ? result.PreloadedVisibleLines[i]
                     : pane.VisibleDataLineCount,
                 preserveColumnWidths: true,
                 preserveSelection: true);
+            if (savedView is not null)
+            {
+                pane.RestoreSessionPresentation(savedView);
+            }
+
             if (markObservedZero)
             {
                 pane.MarkReaderObservedZero();
@@ -6947,6 +6970,7 @@ internal sealed class ViewerWindow
                     out SearchBranchState? detachedBranch,
                     out int changedLevelIndex))
             {
+                DiscardPendingSessionViews(detachedBranch ?? _rootSearchBranch, changedLevelIndex);
                 if (detachedBranch is not null)
                 {
                     SearchBranchState[] dependentChildren = GetDirectChildBranchSnapshot(detachedBranch)
@@ -6985,6 +7009,7 @@ internal sealed class ViewerWindow
                     out SearchBranchState? detachedBranch,
                     out int changedLevelIndex))
             {
+                DiscardPendingSessionViews(detachedBranch ?? _rootSearchBranch, changedLevelIndex);
                 if (detachedBranch is not null)
                 {
                     SearchBranchState[] dependentChildren = GetDirectChildBranchSnapshot(detachedBranch)
@@ -9305,7 +9330,12 @@ internal sealed class ViewerWindow
             }
 
             var nextReader = new FilteredProjectedViewport(nextSource);
-            if (shouldKeepAtEnd)
+            SavedViewportState? savedView = TakePendingSessionView(_detachedSearchLevels[localIndex], result);
+            if (savedView is not null)
+            {
+                nextReader.ReadFromRowOrdinal(savedView.GetResultOrdinal(nextReader), pane.VisibleDataLineCount);
+            }
+            else if (shouldKeepAtEnd)
             {
                 nextReader.ReadFromPercentage(100d, pane.VisibleDataLineCount);
             }
@@ -9321,11 +9351,16 @@ internal sealed class ViewerWindow
 
             pane.SetReader(
                 nextReader,
-                result.PreloadedVisibleLines is not null && effectiveIndex < result.PreloadedVisibleLines.Length
+                savedView is null && result.PreloadedVisibleLines is not null && effectiveIndex < result.PreloadedVisibleLines.Length
                     ? result.PreloadedVisibleLines[effectiveIndex]
                     : pane.VisibleDataLineCount,
                 preserveColumnWidths: true,
                 preserveSelection: true);
+            if (savedView is not null)
+            {
+                pane.RestoreSessionPresentation(savedView);
+            }
+
             result.Readers[effectiveIndex] = null;
         }
     }

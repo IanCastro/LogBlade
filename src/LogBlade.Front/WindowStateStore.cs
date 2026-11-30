@@ -1,22 +1,33 @@
 using System;
 using System.IO;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 
-internal sealed class WindowStateSettings
+internal class SavedWindowPlacement
 {
     public int Left { get; set; }
     public int Top { get; set; }
     public int Width { get; set; }
     public int Height { get; set; }
     public string WindowState { get; set; } = WindowStateStore.NormalState;
+}
+
+internal sealed class WindowStateSettings : SavedWindowPlacement
+{
     public string? LastOpenedFilePath { get; set; }
     public string? LastOpenedParserRuleName { get; set; }
+    public JsonElement? LastOpenedSessionId { get; set; }
+    public JsonElement? LastOpenedSession { get; set; }
 }
 
 internal readonly record struct LastOpenedFileState(
     string FilePath,
-    string? ParserRuleName);
+    string? ParserRuleName,
+    string? SessionId = null,
+    JsonElement? Session = null);
 
 internal static class WindowStateStore
 {
@@ -33,14 +44,8 @@ internal static class WindowStateStore
     public static WindowStateSettings? Load()
         => Load(StorePath, RectIntersectsAnyMonitor);
 
-    public static void Save(WindowStateSettings settings)
-        => Save(StorePath, settings);
-
     public static LastOpenedFileState? LoadLastOpenedFileState()
         => LoadLastOpenedFileState(StorePath);
-
-    public static void ClearLastOpenedFileState()
-        => ClearLastOpenedFileState(StorePath);
 
     public static bool ClearLastOpenedFileStateIfMatches(LastOpenedFileState expectedState)
         => ClearLastOpenedFileStateIfMatches(StorePath, expectedState);
@@ -57,84 +62,171 @@ internal static class WindowStateStore
     }
 
     internal static void Save(string path, WindowStateSettings settings)
+        => WithWriteLock(path, () =>
+        {
+            Write(path, settings);
+            return true;
+        });
+
+    private static void Write(string path, WindowStateSettings settings)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path) ?? ".");
         string json = JsonSerializer.Serialize(settings, LogBladeJsonSerializerContext.Default.WindowStateSettings);
-        File.WriteAllText(path, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        string temporaryPath = path + ".tmp-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            File.WriteAllText(temporaryPath, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            File.Move(temporaryPath, path, overwrite: true);
+        }
+        finally
+        {
+            try
+            {
+                File.Delete(temporaryPath);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
     }
 
     internal static LastOpenedFileState? LoadLastOpenedFileState(string path)
+        => GetLastOpenedFileState(LoadUnvalidated(path));
+
+    private static LastOpenedFileState? GetLastOpenedFileState(WindowStateSettings? settings)
     {
-        WindowStateSettings? settings = LoadUnvalidated(path);
         return settings?.LastOpenedFilePath is string filePath
-            ? new LastOpenedFileState(filePath, settings.LastOpenedParserRuleName)
+            ? new LastOpenedFileState(
+                filePath,
+                settings.LastOpenedParserRuleName,
+                GetSessionId(settings.LastOpenedSessionId),
+                settings.LastOpenedSession)
             : null;
     }
 
-    internal static void ClearLastOpenedFileState(string path)
+    private static void SetLastOpenedFileState(
+        WindowStateSettings settings,
+        LastOpenedFileState? state)
     {
-        WindowStateSettings? settings = LoadUnvalidated(path);
-        if (settings is null ||
-            (settings.LastOpenedFilePath is null && settings.LastOpenedParserRuleName is null))
-        {
-            return;
-        }
-
-        settings.LastOpenedFilePath = null;
-        settings.LastOpenedParserRuleName = null;
-        Save(path, settings);
+        settings.LastOpenedFilePath = state?.FilePath;
+        settings.LastOpenedParserRuleName = state?.ParserRuleName;
+        settings.LastOpenedSessionId = state?.SessionId is string id
+            ? JsonSerializer.SerializeToElement(id, LogBladeJsonSerializerContext.Default.String)
+            : null;
+        settings.LastOpenedSession = state?.Session;
     }
 
     internal static bool ClearLastOpenedFileStateIfMatches(
         string path,
-        LastOpenedFileState expectedState)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(expectedState.FilePath);
-        WindowStateSettings? settings = LoadUnvalidated(path);
-        if (settings?.LastOpenedFilePath is not string savedPath ||
-            !string.Equals(
-                Path.GetFullPath(savedPath),
-                Path.GetFullPath(expectedState.FilePath),
-                StringComparison.OrdinalIgnoreCase) ||
-            !string.Equals(
-                settings.LastOpenedParserRuleName,
-                expectedState.ParserRuleName,
-                StringComparison.OrdinalIgnoreCase))
+        LastOpenedFileState expectedState) =>
+        WithWriteLock(path, () =>
         {
-            return false;
+            WindowStateSettings? settings = LoadUnvalidated(path);
+            if (settings?.LastOpenedFilePath is not string savedPath ||
+                !PathsMatch(savedPath, expectedState.FilePath) ||
+                !string.Equals(settings.LastOpenedParserRuleName, expectedState.ParserRuleName, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(GetSessionId(settings.LastOpenedSessionId), expectedState.SessionId, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            SetLastOpenedFileState(settings, null);
+            Write(path, settings);
+            return true;
+        });
+
+    private static bool PathsMatch(string savedPath, string expectedPath)
+    {
+        if (string.Equals(savedPath, expectedPath, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
         }
 
-        settings.LastOpenedFilePath = null;
-        settings.LastOpenedParserRuleName = null;
-        Save(path, settings);
-        return true;
+        return !string.IsNullOrWhiteSpace(savedPath) &&
+            !string.IsNullOrWhiteSpace(expectedPath) &&
+            string.Equals(Path.GetFullPath(savedPath), Path.GetFullPath(expectedPath), StringComparison.OrdinalIgnoreCase);
     }
+
+    private static string? GetSessionId(JsonElement? value) =>
+        value is JsonElement { ValueKind: JsonValueKind.String } id ? id.GetString() : null;
 
     internal static void SavePreservingLastOpenedFileState(
         string path,
         WindowStateSettings settings,
-        LastOpenedFileState? successfullyOpenedFileState)
+        LastOpenedFileState? successfullyOpenedFileState) =>
+        WithWriteLock(path, () =>
+        {
+            LastOpenedFileState? state = successfullyOpenedFileState is LastOpenedFileState openedFileState
+                ? openedFileState with { FilePath = Path.GetFullPath(openedFileState.FilePath) }
+                : LoadLastOpenedFileState(path);
+            SetLastOpenedFileState(settings, state);
+            Write(path, settings);
+            return true;
+        });
+
+    private static T WithWriteLock<T>(string path, Func<T> action)
     {
-        if (successfullyOpenedFileState is LastOpenedFileState openedFileState)
+        // Match and update the candidate under the same lock, including across instances.
+        string canonicalPath = Path.GetFullPath(path).ToUpperInvariant();
+        string name = "Local\\LogBlade.WindowState." + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonicalPath)));
+        using var mutex = new Mutex(initiallyOwned: false, name);
+        try
         {
-            settings.LastOpenedFilePath = Path.GetFullPath(openedFileState.FilePath);
-            settings.LastOpenedParserRuleName = openedFileState.ParserRuleName;
+            if (!mutex.WaitOne(TimeSpan.FromSeconds(2)))
+            {
+                throw new IOException("Timed out waiting to update the window state.");
+            }
         }
-        else
+        catch (AbandonedMutexException)
         {
-            LastOpenedFileState? preservedState = LoadLastOpenedFileState(path);
-            settings.LastOpenedFilePath = preservedState?.FilePath;
-            settings.LastOpenedParserRuleName = preservedState?.ParserRuleName;
         }
 
-        Save(path, settings);
+        try
+        {
+            return action();
+        }
+        finally
+        {
+            mutex.ReleaseMutex();
+        }
     }
 
-    internal static bool IsValidForRestore(WindowStateSettings? settings, Func<NativeMethods.RECT, bool> rectValidator)
+    internal static WindowStateSettings? CapturePlacement(IntPtr hwnd)
+    {
+        NativeMethods.WINDOWPLACEMENT placement = new()
+        {
+            length = (uint)Marshal.SizeOf<NativeMethods.WINDOWPLACEMENT>()
+        };
+        if (hwnd == IntPtr.Zero || !NativeMethods.GetWindowPlacement(hwnd, ref placement))
+        {
+            return null;
+        }
+
+        NativeMethods.RECT rect = placement.rcNormalPosition;
+        return new WindowStateSettings
+        {
+            Left = rect.left,
+            Top = rect.top,
+            Width = rect.right - rect.left,
+            Height = rect.bottom - rect.top,
+            WindowState = placement.showCmd == NativeMethods.SW_SHOWMAXIMIZED
+                ? MaximizedState
+                : NormalState
+        };
+    }
+
+    internal static bool CanRestoreSessionPlacement(SavedWindowPlacement? settings) =>
+        IsValidForRestore(settings, RectIntersectsAnyMonitor, minimumWidth: 1, minimumHeight: 1);
+
+    internal static bool IsValidForRestore(
+        SavedWindowPlacement? settings,
+        Func<NativeMethods.RECT, bool> rectValidator,
+        int minimumWidth = MinRestoredWidth,
+        int minimumHeight = MinRestoredHeight)
     {
         if (settings is null ||
-            settings.Width < MinRestoredWidth ||
-            settings.Height < MinRestoredHeight ||
+            settings.Width < minimumWidth ||
+            settings.Height < minimumHeight ||
             (settings.WindowState != NormalState && settings.WindowState != MaximizedState))
         {
             return false;
@@ -175,7 +267,9 @@ internal static class WindowStateStore
 
         try
         {
-            string json = File.ReadAllText(path, Encoding.UTF8);
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            using var reader = new StreamReader(stream, Encoding.UTF8);
+            string json = reader.ReadToEnd();
             return JsonSerializer.Deserialize(json, LogBladeJsonSerializerContext.Default.WindowStateSettings);
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)

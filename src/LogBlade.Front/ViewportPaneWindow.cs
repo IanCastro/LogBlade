@@ -370,7 +370,12 @@ internal sealed class ViewportPaneWindow : IDisposable
         NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
     }
 
-    public void SetReader(IViewportReader reader, int preloadedVisibleLines, bool preserveColumnWidths = false, bool preserveSelection = false)
+    public void SetReader(
+        IViewportReader reader,
+        int preloadedVisibleLines,
+        bool preserveColumnWidths = false,
+        bool preserveSelection = false,
+        long? resizeSourceOffset = null)
     {
         bool canPreserveColumnState = CanPreserveColumnState(reader, preserveColumnWidths);
         if (!_isColumnResizing || !canPreserveColumnState)
@@ -393,8 +398,9 @@ internal sealed class ViewportPaneWindow : IDisposable
         if (VisibleDataLineCount != Math.Max(1, preloadedVisibleLines))
         {
             QueueViewportRequest(
-                ViewportRequestKind.LoadAtPercentage,
+                resizeSourceOffset.HasValue ? ViewportRequestKind.LoadAtOffset : ViewportRequestKind.LoadAtPercentage,
                 requestedPercentage: _reader.ScrollPercentage,
+                requestedOffset: resizeSourceOffset.GetValueOrDefault(),
                 visibleLines: VisibleDataLineCount);
             viewportRequestQueued = true;
         }
@@ -478,6 +484,43 @@ internal sealed class ViewportPaneWindow : IDisposable
         sourceOffset = 0;
         return _reader is ProjectedViewport projected &&
             projected.TryGetFirstVisibleSourceOffset(out sourceOffset);
+    }
+
+    public SavedViewportState? CaptureSessionView()
+    {
+        if (_reader is not ProjectedViewport projected)
+        {
+            return null;
+        }
+
+        if (_reader is IColumnViewportReader columns)
+        {
+            return new SavedViewportState
+            {
+                TopResult = projected.CurrentRowSelectionKeys.Count > 0 ? projected.CurrentRowSelectionKeys[0] : null,
+                HorizontalOffset = _xOffsetChars,
+                ColumnHeaders = _manualColumnWidths is null ? null : [.. GetGridHeaders(columns)],
+                ColumnWidths = _manualColumnWidths is null ? null : (int[])_manualColumnWidths.Clone()
+            };
+        }
+
+        return new SavedViewportState
+        {
+            SourceOffset = projected.TryGetFirstVisibleSourceOffset(out long offset) ? offset : null,
+            HorizontalOffset = _xOffsetChars
+        };
+    }
+
+    public void RestoreSessionPresentation(SavedViewportState view)
+    {
+        if (_reader is IColumnViewportReader columns &&
+            view.GetMatchingColumnWidths(GetGridHeaders(columns), (int.MaxValue / Math.Max(1, _charWidth)) / 2) is int[] widths)
+        {
+            _manualColumnWidths = widths;
+            UpdateScrollBar();
+        }
+
+        SetHorizontalOffset(view.HorizontalOffset);
     }
 
     public void SelectRowByOffset(long offset)

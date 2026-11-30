@@ -19,10 +19,12 @@ Navegacao entre registros consulta o source do backend. Navegacao entre segmento
 
 ## Inicializacao sem argumentos
 
-- Ao fechar uma janela que abriu um arquivo com sucesso, seu caminho e o parser selecionado passam a ser o candidato global de restauracao. A ultima janela com arquivo fechada vence; janelas somente em memoria preservam o candidato existente.
+- Ao fechar uma janela que abriu um arquivo com sucesso, seu caminho, parser e sessao passam a ser o candidato global de restauracao. A ultima janela com arquivo fechada vence; janelas somente em memoria preservam o candidato existente, sem gravar conteudo colado.
 - Uma inicializacao sem argumentos restaura esse arquivo e exatamente a selecao de parser salva, inclusive `Choose a parser...`. Essa restauracao nao aplica `File name Regex`; se a regra salva nao existir mais, o arquivo abre sem parser.
-- O candidato e consumido somente depois que a abertura inicial termina com sucesso. Enquanto a janela restaurada permanece aberta, outra inicializacao sem argumentos abre como `Untitled`. Ao fechar, a janela restaurada grava novamente seu arquivo e a selecao atual de parser.
-- O consumo remove somente o mesmo par de caminho e parser restaurado. Um candidato mais novo gravado por outra instancia durante o carregamento e preservado, e a ultima janela com arquivo fechada continua vencendo.
+- O candidato e consumido somente depois que a abertura inicial termina com sucesso. Enquanto a janela restaurada permanece aberta, outra inicializacao sem argumentos abre como `Untitled`. Ao fechar, a janela restaurada grava novamente a sessao atual.
+- Sao restaurados os Filters manuais e suas opcoes, as Detached e seus pontos de separacao, o layout, as larguras de colunas compativeis e as posicoes de leitura. Os Filters bloqueados vem do parser atual. Os resultados sao recalculados; texto do log, selecao, foco e progresso nao sao gravados. Se um registro salvo sumir do resultado, o pane abre no topo.
+- O consumo verifica caminho, parser e identificador da sessao. Um candidato mais novo gravado por outra instancia durante o carregamento e preservado, mesmo que seja para o mesmo arquivo com o mesmo parser.
+- Aberturas explicitas nao restauram a sessao. Estados antigos ou sem dados de sessao validos ainda restauram arquivo e parser.
 - Falha de abertura mantem o candidato para nova tentativa. Caminho inexistente e removido e a janela abre como `Untitled`.
 
 ## Pipeline do parser

@@ -6,8 +6,9 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
+using System.Threading.Tasks;
 
-internal static class Program
+internal static partial class Program
 {
     private static int Main()
     {
@@ -63,6 +64,8 @@ internal static class Program
             Run("viewport focus restore", RunViewportFocusRestore);
             Run("output export", () => RunOutputExport(tempRoot));
             Run("window state store", () => RunWindowStateStore(tempRoot));
+            Run("saved file session", () => RunSavedFileSession(tempRoot));
+            Run("restored Detached filter controls", () => RunRestoredDetachedFilterControls(tempRoot));
             Run("startup content selection", RunStartupContentSelection);
             Run("application settings store", () => RunApplicationSettingsStore(tempRoot));
             Run("theme settings store", () => RunThemeSettingsStore(tempRoot));
@@ -3800,9 +3803,9 @@ internal static class Program
                 selectedParserRuleName: "Superseding Parser"),
             supersedingState);
 
-        WindowStateStore.ClearLastOpenedFileState(path);
+        AssertEqual("window state clears missing file", WindowStateStore.ClearLastOpenedFileStateIfMatches(path, noParserState), true);
         WindowStateSettings? cleared = WindowStateStore.Load(path, _ => true);
-        AssertEqual("window state clears missing file", WindowStateStore.LoadLastOpenedFileState(path), null);
+        AssertEqual("window state removes the candidate", WindowStateStore.LoadLastOpenedFileState(path), null);
         AssertEqual("window state clears parser with file", cleared!.LastOpenedParserRuleName, null);
 
         const string legacyJson = """
@@ -3823,6 +3826,144 @@ internal static class Program
 
         File.WriteAllText(path, "{not-json", Encoding.UTF8);
         AssertEqual("window state corrupt json", WindowStateStore.Load(path, _ => true) is null, true);
+    }
+
+    private static void RunSavedFileSession(string tempRoot)
+    {
+        string statePath = Path.Combine(tempRoot, "file-session.json");
+        const string initialContent = "match-first\r\nmatch-second\r\nmatch-last\r\n";
+        string logPath = WriteLog(tempRoot, "file-session.log", initialContent);
+        SearchOptions matching = new("match", UseRegex: false, IgnoreCase: false);
+        ViewportRowSelectionKey savedKey;
+        using (var viewport = new FilteredProjectedViewport(LogSearchBuilder.BuildFilteredReader(logPath, Encoding.UTF8, 0, matching)))
+        {
+            viewport.ReadFromRowOrdinal(1, 1);
+            savedKey = viewport.CurrentRowSelectionKeys[0];
+        }
+
+        var filter = new SavedFilterLevel
+        {
+            Query = "match",
+            UseRegex = false,
+            IgnoreCase = true,
+            InvertMatch = true,
+            ShowInputPane = false,
+            ResultRatio = 0.3,
+            View = new SavedViewportState
+            {
+                TopResult = savedKey,
+                HorizontalOffset = 20,
+                ColumnHeaders = ["#", "Text"],
+                ColumnWidths = [8, 125]
+            }
+        };
+        var mainWindow = new WindowStateSettings { Left = 40, Top = 70, Width = 1100, Height = 720 };
+        using JsonDocument invalidBranch = JsonDocument.Parse("""{"Number": 8, "ParentNumber": 0, "ParentManualPrefixCount": 0, "Filters": "invalid"}""");
+        using JsonDocument incompleteBranch = JsonDocument.Parse("""{"Number": 10, "ParentNumber": 0, "Filters": []}""");
+        var snapshot = new SavedFileSession
+        {
+            Version = SavedFileSession.CurrentVersion,
+            MainWindow = mainWindow,
+            MainView = new SavedViewportState { SourceOffset = savedKey.StartOffset, HorizontalOffset = 7 },
+            SearchAreaRatio = 0.6,
+            ParserFilters = [new SavedFilterLevel { Query = "locked" }],
+            ManualFilters = [filter],
+            EmptyFilter = new SavedFilterLevel { Query = string.Empty, UseRegex = false },
+            DetachedBranches =
+            [
+                Branch(1, 6, 1).ToJson(),
+                Branch(2, 0, 2).ToJson(),
+                Branch(3, 2, 0).ToJson(),
+                Branch(4, 0, 0).ToJson(),
+                Branch(5, 7, 0).ToJson(),
+                Branch(6, 0, 1).ToJson(),
+                Branch(7, 5, 0).ToJson(),
+                invalidBranch.RootElement,
+                Branch(9, 8, 0).ToJson(),
+                incompleteBranch.RootElement
+            ]
+        };
+
+        LastOpenedFileState older = ViewerWindow.ResolveLastOpenedFileStateToSave(
+            null, logPath, currentContentLoadedSuccessfully: true, "Parser", snapshot)!.Value;
+        WindowStateStore.SavePreservingLastOpenedFileState(statePath, mainWindow, older);
+        LastOpenedFileState loaded = WindowStateStore.LoadLastOpenedFileState(statePath)!.Value;
+        SavedFileSession restored = SavedFileSession.FromJson(loaded.Session)!;
+        AssertEqual("session main window width", restored.MainWindow!.Width, 1100);
+        AssertEqual("session viewer scroll", restored.MainView!.SourceOffset, savedKey.StartOffset);
+        AssertEqual("session viewer horizontal scroll", restored.MainView.HorizontalOffset, 7);
+        AssertEqual("session divider", restored.SearchAreaRatio, 0.6);
+        AssertEqual("locked filter view is separate from manual filters", restored.ParserFilters![0].Query, "locked");
+        AssertEqual("session filter options", restored.ManualFilters![0].Options, filter.Options);
+        AssertEqual("session pane visibility", restored.ManualFilters[0].ShowInputPane, false);
+        AssertEqual("session result divider", restored.ManualFilters[0].ResultRatio, 0.3);
+        AssertEqual("session empty filter options", restored.EmptyFilter!.UseRegex, false);
+        AssertEqual("valid siblings and nested branches are restored parent first", string.Join(",", restored.GetRestorableBranches(1).Select(branch => branch.Number)), "4,6,1");
+        AssertEqual("nested branch keeps its prefix count", restored.GetRestorableBranches(1)[^1].ParentManualPrefixCount, 1);
+        AssertEqual("Detached placement survives round trip", restored.GetRestorableBranches(1)[0].Window!.Left, 240);
+        AssertEqual("session file does not contain result text", File.ReadAllText(statePath).Contains("match-second", StringComparison.Ordinal), false);
+        AssertEqual("failed open preserves the entire candidate",
+            ViewerWindow.ResolveLastOpenedFileStateToSave(loaded, "unreadable.log", false, null),
+            loaded);
+
+        SavedViewportState restoredView = restored.ManualFilters[0].View!;
+        AssertEqual("matching column widths restored", string.Join(",", restoredView.GetMatchingColumnWidths(["#", "Text"], 1000)!), "8,125");
+        AssertEqual("different column names discard widths", restoredView.GetMatchingColumnWidths(["#", "Changed"], 1000), null);
+        AssertEqual("out of range widths are ignored", restoredView.GetMatchingColumnWidths(["#", "Text"], 100), null);
+
+        File.AppendAllText(logPath, "match-append\r\n", Encoding.UTF8);
+        using (var viewport = new FilteredProjectedViewport(LogSearchBuilder.BuildFilteredReader(logPath, Encoding.UTF8, 0, matching)))
+        {
+            AssertEqual("saved result resolves after append", restoredView.GetResultOrdinal(viewport), 1L);
+        }
+
+        File.WriteAllText(logPath, "x\r\n", Encoding.UTF8);
+        using (var viewport = new FilteredProjectedViewport(LogSearchBuilder.BuildFilteredReader(logPath, Encoding.UTF8, 0, matching)))
+        {
+            AssertEqual("missing result starts at the top", restoredView.GetResultOrdinal(viewport), 0L);
+        }
+        AssertEqual("out of range file offset is ignored", restored.MainView.GetMainOffset(new FileInfo(logPath).Length), null);
+
+        WindowStateStore.SavePreservingLastOpenedFileState(
+            statePath,
+            new WindowStateSettings { Width = 440, Height = 420 },
+            successfullyOpenedFileState: null);
+        AssertEqual("closing a memory window preserves the candidate id", WindowStateStore.LoadLastOpenedFileState(statePath)!.Value.SessionId, older.SessionId);
+        AssertEqual("memory window geometry does not replace the saved file geometry",
+            SavedFileSession.FromJson(WindowStateStore.LoadLastOpenedFileState(statePath)!.Value.Session)!.MainWindow!.Width, 1100);
+
+        LastOpenedFileState newer = ViewerWindow.ResolveLastOpenedFileStateToSave(
+            null, logPath, currentContentLoadedSuccessfully: true, "Parser", snapshot)!.Value;
+        Task.WaitAll(
+            Task.Run(() => WindowStateStore.ClearLastOpenedFileStateIfMatches(statePath, older)),
+            Task.Run(() => WindowStateStore.SavePreservingLastOpenedFileState(statePath, mainWindow, newer)));
+        AssertEqual("same path and parser with a newer snapshot cannot be consumed", WindowStateStore.ClearLastOpenedFileStateIfMatches(statePath, older), false);
+        AssertEqual("the newer snapshot is preserved", WindowStateStore.LoadLastOpenedFileState(statePath)!.Value.SessionId, newer.SessionId);
+        AssertEqual("explicit file argument never consumes the saved session",
+            StartupContentSelector.Select([logPath], newer, _ => true).ConsumeSavedFileState, false);
+        AssertEqual("the reopened snapshot is consumed", WindowStateStore.ClearLastOpenedFileStateIfMatches(statePath, newer), true);
+        AssertEqual("consume clears the saved payload as well", WindowStateStore.Load(statePath, _ => true)!.LastOpenedSession, null);
+
+        using JsonDocument malformed = JsonDocument.Parse("""{"Version": 1, "ManualFilters": false}""");
+        using JsonDocument malformedId = JsonDocument.Parse("1234");
+        mainWindow.LastOpenedFilePath = logPath;
+        mainWindow.LastOpenedParserRuleName = "Parser";
+        mainWindow.LastOpenedSessionId = malformedId.RootElement;
+        mainWindow.LastOpenedSession = malformed.RootElement;
+        WindowStateStore.Save(statePath, mainWindow);
+        LastOpenedFileState malformedState = WindowStateStore.LoadLastOpenedFileState(statePath)!.Value;
+        AssertEqual("malformed session does not hide the file path", malformedState.FilePath, logPath);
+        AssertEqual("malformed session falls back to file and parser", SavedFileSession.FromJson(malformedState.Session), null);
+        AssertEqual("unknown session version is ignored", SavedFileSession.FromJson(new SavedFileSession { Version = -1 }.ToJson()), null);
+
+        SavedDetachedBranch Branch(int number, int parent, int prefix) => new()
+        {
+            Number = number,
+            ParentNumber = parent,
+            ParentManualPrefixCount = prefix,
+            Window = new SavedWindowPlacement { Left = 240, Top = 160, Width = 800, Height = 540 },
+            Filters = [filter]
+        };
     }
 
     private static void RunStartupContentSelection()

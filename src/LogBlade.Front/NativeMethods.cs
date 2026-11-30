@@ -46,6 +46,7 @@ internal static class NativeMethods
     public const int SW_SHOWNORMAL = 1;
     public const int SW_SHOWMINIMIZED = 2;
     public const int SW_SHOWMAXIMIZED = 3;
+    public const int SW_SHOWNOACTIVATE = 4;
     public const int SW_SHOW = 5;
     public const int SW_SHOWDEFAULT = 10;
     public const uint MONITOR_DEFAULTTONULL = 0;

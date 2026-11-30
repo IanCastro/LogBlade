@@ -161,17 +161,15 @@ internal static class Program
                     "maxAutomataSize",
                     settings.RegexNonBacktrackingMaxAutomataSize.ToString()));
 
-            StartupContentSelection contentSelection = StartupContentSelector.Select(
-                args,
-                WindowStateStore.LoadLastOpenedFileState(),
-                File.Exists);
-            if (contentSelection.ClearSavedFileState)
+            LastOpenedFileState? savedFileState = args.Length == 0 ? WindowStateStore.LoadLastOpenedFileState() : null;
+            StartupContentSelection contentSelection = StartupContentSelector.Select(args, savedFileState, File.Exists);
+            if (contentSelection.ClearSavedFileState && savedFileState is LastOpenedFileState missingState)
             {
                 try
                 {
-                    WindowStateStore.ClearLastOpenedFileState();
+                    WindowStateStore.ClearLastOpenedFileStateIfMatches(missingState);
                 }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
                 {
                     AppLog.Instance.Error(
                         "window.state.file_clear_failed",
@@ -191,11 +189,7 @@ internal static class Program
             var viewer = new ViewerWindow(
                 contentSource,
                 themeName,
-                contentSelection.ConsumeSavedFileState
-                    ? new LastOpenedFileState(
-                        contentSelection.FilePath!,
-                        contentSelection.RestoredParserRuleName)
-                    : null);
+                contentSelection.ConsumeSavedFileState ? savedFileState : null);
             viewer.Run();
             return 0;
         }
