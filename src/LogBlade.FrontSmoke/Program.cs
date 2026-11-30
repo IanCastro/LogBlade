@@ -60,6 +60,7 @@ internal static partial class Program
             Run("detached filter branches", RunDetachedFilterBranches);
             Run("window handle target resolution", RunWindowHandleTargetResolution);
             Run("shift page selection", RunShiftPageSelection);
+            Run("viewport arrow navigation", RunViewportArrowNavigation);
             Run("panel divider resize", RunPanelDividerResize);
             Run("viewport minimum height", RunViewportMinimumHeight);
             Run("undersized virtual layout", RunUndersizedVirtualLayout);
@@ -163,6 +164,8 @@ internal static partial class Program
         AssertContentContains("LogBlade guide features", featureText, "Up and Down focus the same control");
         AssertContentContains("LogBlade guide features", featureText, "Left and Right move across a Filter row");
         AssertContentContains("LogBlade guide features", featureText, "Enter or Space to activate");
+        AssertContentContains("LogBlade guide features", featureText, "Hold Alt with an arrow key");
+        AssertContentContains("LogBlade guide features", featureText, "Alt+Ctrl with an arrow key");
         AssertContentContains("LogBlade guide features", featureText, "Ctrl+Down");
         AssertContentContains("LogBlade guide features", featureText, "Ctrl+Up");
         AssertContentContains("LogBlade guide features", featureText, "Ctrl+Shift+C");
@@ -192,6 +195,8 @@ internal static partial class Program
         AssertContentContains("LogBlade full guide", guide, "Up and Down focus the same control");
         AssertContentContains("LogBlade full guide", guide, "Left and Right move across a Filter row");
         AssertContentContains("LogBlade full guide", guide, "Enter or Space to activate");
+        AssertContentContains("LogBlade full guide", guide, "Hold Alt with an arrow key");
+        AssertContentContains("LogBlade full guide", guide, "Alt+Ctrl with an arrow key");
         AssertContentContains("LogBlade full guide", guide, "Ctrl+Down");
         AssertContentContains("LogBlade full guide", guide, "Ctrl+Up");
         AssertEqual(

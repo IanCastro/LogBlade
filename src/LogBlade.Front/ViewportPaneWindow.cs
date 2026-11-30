@@ -740,14 +740,14 @@ internal sealed class ViewportPaneWindow : IDisposable
         }
     }
 
-    private long QueueViewportRequest(ViewportRequestKind kind, int deltaLines = 0, double requestedPercentage = 0d, long requestedOffset = 0L, long requestedRowOrdinal = 0L, int? visibleLines = null, bool selectRowAfterLoad = false)
+    private long QueueViewportRequest(ViewportRequestKind kind, int deltaLines = 0, double requestedPercentage = 0d, long requestedOffset = 0L, long requestedRowOrdinal = 0L, int? visibleLines = null, bool selectRowAfterLoad = false, bool preserveTextSelection = false)
     {
         if (_reader is null || _hwnd == IntPtr.Zero)
         {
             return 0L;
         }
 
-        if (kind != ViewportRequestKind.RefreshHighlighting)
+        if (kind != ViewportRequestKind.RefreshHighlighting && !preserveTextSelection)
         {
             ClearTextSelection(invalidate: false);
         }
@@ -3638,6 +3638,12 @@ internal sealed class ViewportPaneWindow : IDisposable
 
     private void OnKeyDown(int key)
     {
+        if (IsArrowKey(key) && IsAltKeyDown())
+        {
+            TryHandleAltScrollArrow(key);
+            return;
+        }
+
         bool control = IsControlKeyDown();
         bool shift = IsShiftKeyDown();
         if (key == NativeMethods.VK_A && control)
@@ -3697,24 +3703,16 @@ internal sealed class ViewportPaneWindow : IDisposable
             }
         }
 
-        if (TryHandleSearchResultKeyboardNavigation(key))
+        if (TryHandleSearchResultKeyboardNavigation(key) ||
+            (!IsSearchCellSelectionMode && TryHandleRowVerticalArrowKey(key, extendSelection: false)))
         {
             return;
         }
 
         switch (key)
         {
-            case NativeMethods.VK_LEFT:
-                SetHorizontalOffset(_xOffsetChars - 1);
-                break;
-            case NativeMethods.VK_RIGHT:
-                SetHorizontalOffset(_xOffsetChars + 1);
-                break;
-            case NativeMethods.VK_UP:
-                ScrollByLines(-1);
-                break;
-            case NativeMethods.VK_DOWN:
-                ScrollByLines(1);
+            case NativeMethods.VK_LEFT or NativeMethods.VK_RIGHT when _onRowActivated is null && !control && !shift:
+                ScrollHorizontallyWithArrow(key, jumpToEdge: false);
                 break;
             case NativeMethods.VK_PRIOR:
                 ScrollByLines(-VisibleDataLineCount);
@@ -3743,13 +3741,50 @@ internal sealed class ViewportPaneWindow : IDisposable
         }
     }
 
+    private bool TryHandleAltScrollArrow(int key)
+    {
+        if (IsShiftKeyDown())
+        {
+            return false;
+        }
+
+        bool jumpToEdge = IsControlKeyDown();
+        switch (key)
+        {
+            case NativeMethods.VK_LEFT:
+            case NativeMethods.VK_RIGHT:
+                ScrollHorizontallyWithArrow(key, jumpToEdge);
+                return true;
+            case NativeMethods.VK_UP:
+            case NativeMethods.VK_DOWN:
+                bool up = key == NativeMethods.VK_UP;
+                if (jumpToEdge)
+                {
+                    Scroll(up ? NativeMethods.SB_TOP : NativeMethods.SB_BOTTOM, 0d, preserveTextSelection: true);
+                }
+                else
+                {
+                    ScrollByLines(up ? -1 : 1, preserveTextSelection: true);
+                }
+
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private void ScrollHorizontallyWithArrow(int key, bool jumpToEdge)
+    {
+        bool left = key == NativeMethods.VK_LEFT;
+        int offset = jumpToEdge
+            ? (left ? 0 : int.MaxValue)
+            : _xOffsetChars + (left ? -1 : 1);
+        SetHorizontalOffset(offset, preserveTextSelection: true);
+    }
+
     private bool TryHandleControlArrowKey(int key, bool extendSelection)
     {
-        if (_reader is null ||
-            (key != NativeMethods.VK_LEFT &&
-            key != NativeMethods.VK_RIGHT &&
-            key != NativeMethods.VK_UP &&
-            key != NativeMethods.VK_DOWN))
+        if (_reader is null || !IsArrowKey(key))
         {
             return false;
         }
@@ -3764,7 +3799,11 @@ internal sealed class ViewportPaneWindow : IDisposable
             return TryHandleControlVerticalArrowKey(key, extendSelection, selectedColumn: -1);
         }
 
-        SetHorizontalOffset(key == NativeMethods.VK_LEFT ? 0 : int.MaxValue);
+        if (_onRowActivated is null && !extendSelection)
+        {
+            ScrollHorizontallyWithArrow(key, jumpToEdge: true);
+        }
+
         return true;
     }
 
@@ -3781,13 +3820,6 @@ internal sealed class ViewportPaneWindow : IDisposable
         PendingSearchKeyboardSelection pendingSelection = key == NativeMethods.VK_UP
             ? PendingSearchKeyboardSelection.FirstVisibleRow
             : PendingSearchKeyboardSelection.LastVisibleRow;
-
-        bool shouldSelectAfterLoad = extendSelection || _onRowActivated is not null || selectedColumn > 0;
-        if (!shouldSelectAfterLoad)
-        {
-            Scroll(key == NativeMethods.VK_UP ? NativeMethods.SB_TOP : NativeMethods.SB_BOTTOM, 0d);
-            return true;
-        }
 
         if (extendSelection)
         {
@@ -3913,30 +3945,49 @@ internal sealed class ViewportPaneWindow : IDisposable
                 deltaLines: VisibleDataLineCount);
         }
 
-        if (key != NativeMethods.VK_UP && key != NativeMethods.VK_DOWN)
+        return false;
+    }
+
+    private bool TryHandleRowVerticalArrowKey(int key, bool extendSelection)
+    {
+        if (key is not (NativeMethods.VK_UP or NativeMethods.VK_DOWN) ||
+            _reader is not ISelectableViewportReader ||
+            !_reader.HasContent ||
+            _reader.CurrentRows.Count == 0)
         {
             return false;
         }
 
         ClearPendingSearchKeyboardSelection();
-        if (!HasSelection || _selectionFocusKey is null)
+        bool activate = !extendSelection && _onRowActivated is not null;
+        if (!extendSelection && (!HasSelection || _selectionFocusKey is null))
         {
-            return SelectSingleCurrentRow(0, activate: true);
+            return SelectSingleCurrentRow(0, activate);
         }
 
-        if (!TryFindCurrentRowIndex(_selectionFocusKey, out int current))
+        int current = ResolveKeyboardSelectionFocusIndex();
+        if (_selectionFocusKey is not null && !TryFindCurrentRowIndex(_selectionFocusKey, out _))
         {
-            return SelectSingleCurrentRow(ResolveKeyboardSelectionFocusIndex(), activate: true);
+            return SelectRow(current);
         }
 
         int direction = key == NativeMethods.VK_UP ? -1 : 1;
         int target = FindAdjacentSelectionRowIndex(current, direction);
         if (target != current)
         {
-            return SelectSingleCurrentRow(target, activate: true);
+            return SelectRow(target);
         }
 
-        return QueueSearchKeyboardSelectionScroll(direction);
+        if (extendSelection && !EnsureRowSelectionAnchorFromCurrentFocus())
+        {
+            return false;
+        }
+
+        return QueueSearchKeyboardSelectionScroll(direction, extendSelection: extendSelection, activate: activate);
+
+        bool SelectRow(int index) => extendSelection
+            ? ExtendRowSelectionTo(index, activate)
+            : SelectSingleCurrentRow(index, activate);
     }
 
     private bool TryHandleSearchCellKeyboardNavigation(int key)
@@ -4027,6 +4078,11 @@ internal sealed class ViewportPaneWindow : IDisposable
         if (key != NativeMethods.VK_UP && key != NativeMethods.VK_DOWN)
         {
             return false;
+        }
+
+        if (_cellSelectionFocusKey is null)
+        {
+            return SelectSingleGridCell(0, currentColumn, activate: true);
         }
 
         if (TryGetOffscreenGridCellFocusOrdinal(out long currentRowOrdinal))
@@ -4260,16 +4316,23 @@ internal sealed class ViewportPaneWindow : IDisposable
         return ordinalReader.TryGetRowOrdinal(focusKey.RowKey, out rowOrdinal);
     }
 
-    private bool QueueSearchKeyboardSelectionScroll(int direction, int selectedColumn = -1)
+    private bool QueueSearchKeyboardSelectionScroll(int direction, int selectedColumn = -1, bool extendSelection = false, bool activate = true)
     {
         PendingSearchKeyboardSelection pendingSelection = direction < 0
             ? PendingSearchKeyboardSelection.FirstVisibleRow
             : PendingSearchKeyboardSelection.LastVisibleRow;
+        if (direction < 0)
+        {
+            SuspendTailFollow();
+        }
+
         return QueueSearchKeyboardSelectionRequest(
             ViewportRequestKind.ScrollByLines,
             pendingSelection,
             deltaLines: direction,
-            selectedColumn: selectedColumn);
+            selectedColumn: selectedColumn,
+            extendSelection: extendSelection,
+            activate: activate);
     }
 
     private bool QueueSearchKeyboardSelectionAtRowOrdinal(
@@ -4494,12 +4557,14 @@ internal sealed class ViewportPaneWindow : IDisposable
                 activate: false);
         }
 
+        if (key is NativeMethods.VK_UP or NativeMethods.VK_DOWN)
+        {
+            return TryHandleRowVerticalArrowKey(key, extendSelection: true);
+        }
+
         int rowCount = _reader.CurrentRows.Count;
-        int current = ResolveKeyboardSelectionFocusIndex();
         int target = key switch
         {
-            NativeMethods.VK_UP => FindAdjacentSelectionRowIndex(current, -1),
-            NativeMethods.VK_DOWN => FindAdjacentSelectionRowIndex(current, 1),
             NativeMethods.VK_HOME => 0,
             NativeMethods.VK_END => rowCount - 1,
             _ => -1
@@ -4623,6 +4688,14 @@ internal sealed class ViewportPaneWindow : IDisposable
         else
         {
             TryFindCurrentRowIndex(_cellSelectionAnchorKey.Value.RowKey, out _cellSelectionAnchorDataIndex);
+        }
+
+        if (targetRow == currentRow && key is (NativeMethods.VK_UP or NativeMethods.VK_DOWN))
+        {
+            return QueueSearchKeyboardSelectionScroll(
+                key == NativeMethods.VK_UP ? -1 : 1,
+                currentColumn,
+                extendSelection: true);
         }
 
         return ExtendGridCellSelectionTo(targetRow, targetColumn, activate: targetRow != currentRow);
@@ -5235,6 +5308,12 @@ internal sealed class ViewportPaneWindow : IDisposable
 
     private static bool IsShiftKeyDown() =>
         (NativeMethods.GetKeyState(NativeMethods.VK_SHIFT) & unchecked((short)0x8000)) != 0;
+
+    private static bool IsAltKeyDown() =>
+        (NativeMethods.GetKeyState(NativeMethods.VK_MENU) & unchecked((short)0x8000)) != 0;
+
+    private static bool IsArrowKey(int key) =>
+        key is NativeMethods.VK_LEFT or NativeMethods.VK_RIGHT or NativeMethods.VK_UP or NativeMethods.VK_DOWN;
 
     private void OnPaint()
     {
@@ -5867,7 +5946,7 @@ internal sealed class ViewportPaneWindow : IDisposable
         return Math.Max(1, reader.ColumnHeaders.Count);
     }
 
-    private void ScrollByLines(int deltaLines)
+    private void ScrollByLines(int deltaLines, bool preserveTextSelection = false)
     {
         if (_reader is null)
         {
@@ -5880,10 +5959,14 @@ internal sealed class ViewportPaneWindow : IDisposable
             SuspendTailFollow();
         }
 
-        QueueViewportRequest(ViewportRequestKind.ScrollByLines, deltaLines, visibleLines: VisibleDataLineCount);
+        QueueViewportRequest(
+            ViewportRequestKind.ScrollByLines,
+            deltaLines,
+            visibleLines: VisibleDataLineCount,
+            preserveTextSelection: preserveTextSelection);
     }
 
-    private void Scroll(int command, double trackPercentage)
+    private void Scroll(int command, double trackPercentage, bool preserveTextSelection = false)
     {
         if (_reader is null)
         {
@@ -5896,25 +5979,25 @@ internal sealed class ViewportPaneWindow : IDisposable
         {
             case NativeMethods.SB_LINEUP:
                 SuspendTailFollow();
-                QueueViewportRequest(ViewportRequestKind.ScrollByLines, -1, visibleLines: visible);
+                QueueViewportRequest(ViewportRequestKind.ScrollByLines, -1, visibleLines: visible, preserveTextSelection: preserveTextSelection);
                 break;
             case NativeMethods.SB_LINEDOWN:
-                QueueViewportRequest(ViewportRequestKind.ScrollByLines, 1, visibleLines: visible);
+                QueueViewportRequest(ViewportRequestKind.ScrollByLines, 1, visibleLines: visible, preserveTextSelection: preserveTextSelection);
                 break;
             case NativeMethods.SB_PAGEUP:
                 SuspendTailFollow();
-                QueueViewportRequest(ViewportRequestKind.ScrollByLines, -visible, visibleLines: visible);
+                QueueViewportRequest(ViewportRequestKind.ScrollByLines, -visible, visibleLines: visible, preserveTextSelection: preserveTextSelection);
                 break;
             case NativeMethods.SB_PAGEDOWN:
-                QueueViewportRequest(ViewportRequestKind.ScrollByLines, visible, visibleLines: visible);
+                QueueViewportRequest(ViewportRequestKind.ScrollByLines, visible, visibleLines: visible, preserveTextSelection: preserveTextSelection);
                 break;
             case NativeMethods.SB_TOP:
                 SuspendTailFollow();
-                QueueViewportRequest(ViewportRequestKind.JumpHome, visibleLines: visible);
+                QueueViewportRequest(ViewportRequestKind.JumpHome, visibleLines: visible, preserveTextSelection: preserveTextSelection);
                 break;
             case NativeMethods.SB_BOTTOM:
                 _tailFollowSuspended = false;
-                QueueViewportRequest(ViewportRequestKind.JumpEnd, visibleLines: visible);
+                QueueViewportRequest(ViewportRequestKind.JumpEnd, visibleLines: visible, preserveTextSelection: preserveTextSelection);
                 break;
             case NativeMethods.SB_THUMBPOSITION:
             case NativeMethods.SB_THUMBTRACK:
@@ -5927,12 +6010,16 @@ internal sealed class ViewportPaneWindow : IDisposable
                     _tailFollowSuspended = false;
                 }
 
-                QueueViewportRequest(ViewportRequestKind.LoadAtPercentage, requestedPercentage: trackPercentage, visibleLines: visible);
+                QueueViewportRequest(
+                    ViewportRequestKind.LoadAtPercentage,
+                    requestedPercentage: trackPercentage,
+                    visibleLines: visible,
+                    preserveTextSelection: preserveTextSelection);
                 break;
         }
     }
 
-    private void SetHorizontalOffset(int requestedOffset)
+    private void SetHorizontalOffset(int requestedOffset, bool preserveTextSelection = false)
     {
         ClearPendingSearchKeyboardSelection();
         int maxOffset = Math.Max(0, GetContentWidthChars() - GetHorizontalVisibleColumnCount());
@@ -5942,7 +6029,10 @@ internal sealed class ViewportPaneWindow : IDisposable
             return;
         }
 
-        ClearTextSelection(invalidate: false);
+        if (!preserveTextSelection)
+        {
+            ClearTextSelection(invalidate: false);
+        }
         _xOffsetChars = nextOffset;
         UpdateScrollBar();
         NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
@@ -6590,6 +6680,11 @@ internal sealed class ViewportPaneWindow : IDisposable
             case NativeMethods.WM_KEYDOWN:
                 self.OnKeyDown((int)wParam);
                 return IntPtr.Zero;
+            case NativeMethods.WM_SYSKEYDOWN:
+                return ((lParam.ToInt64() & NativeMethods.KEYDOWN_ALT_CONTEXT) != 0 || IsAltKeyDown()) &&
+                    self.TryHandleAltScrollArrow(wParam.ToInt32())
+                    ? IntPtr.Zero
+                    : NativeMethods.DefWindowProcW(hwnd, msg, wParam, lParam);
             case NativeMethods.WM_LBUTTONDOWN:
                 self.OnLButtonDown(lParam);
                 return IntPtr.Zero;

@@ -129,6 +129,9 @@ Alterar um nivel inferior, continuar uma busca, processar append ou retomar um c
 
 ## Selecao e copia
 
+- No viewer e nos resultados, `Up/Down` movem a selecao entre linhas. `Left/Right` rolam o viewer um caractere por vez ou movem a selecao entre colunas nos resultados.
+- `Alt` com uma seta rola apenas o pane focado. `Alt+Ctrl+Up/Down` vao ao comeco ou ao fim do conteudo e `Alt+Ctrl+Left/Right` vao as extremidades laterais. Esses atalhos nao modificam a selecao nem sincronizam outros panes.
+- No viewer principal, `Ctrl+Left/Right` vao as extremidades laterais sem modificar a selecao. Nos resultados, selecionam a primeira ou a ultima coluna de dados.
 - Quebras de linha geradas pelo parser sao preservadas ao copiar o texto exibido.
 - Segmentos visuais de 4096 caracteres sao reunidos sem inserir quebras de linha.
 - Ao copiar varias linhas ou resultados, cada item selecionado continua separado por uma quebra de linha do clipboard.
