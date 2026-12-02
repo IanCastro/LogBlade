@@ -1904,23 +1904,47 @@ internal sealed partial class ViewerWindow
             return false;
         }
 
+        int activeLevelCount = Math.Min(branch.ActiveLevelCount, branch.Levels.Count);
+        int levelIndex = focusedHwnd == IntPtr.Zero
+            ? -1
+            : branch.Levels.FindIndex(level => level.RowControls.IndexOf(focusedHwnd) >= 0);
+        if (levelIndex >= 0)
+        {
+            int startIndex = moveBackward ? Math.Min(levelIndex, activeLevelCount) - 1 : levelIndex;
+            int step = moveBackward ? -1 : 1;
+            for (int i = startIndex; i >= 0 && i < activeLevelCount; i += step)
+            {
+                if (TryGetFocusablePane(branch.Levels[i].ResultsPane, out IntPtr resultHwnd))
+                {
+                    NativeMethods.SetFocus(resultHwnd);
+                    return true;
+                }
+            }
+
+            if (moveBackward && branch.IsRoot && TryGetFocusablePane(_mainPane, out IntPtr logHwnd))
+            {
+                NativeMethods.SetFocus(logHwnd);
+                return true;
+            }
+        }
+
         List<IntPtr> visiblePanes = new();
         if (branch.IsRoot)
         {
             AddVisiblePane(_mainPane);
         }
 
-        for (int i = 0; i < branch.ActiveLevelCount && i < branch.Levels.Count; i++)
+        for (int i = 0; i < activeLevelCount; i++)
         {
             AddVisiblePane(branch.Levels[i].ResultsPane);
         }
 
-        int focusedIndex = visiblePanes.FindIndex(pane =>
+        int focusedIndex = levelIndex >= 0 ? -1 : visiblePanes.FindIndex(pane =>
             pane == focusedHwnd || NativeMethods.IsChild(pane, focusedHwnd));
         int nextIndex = GetNextPaneFocusIndex(visiblePanes.Count, focusedIndex, moveBackward);
         if (nextIndex < 0)
         {
-            return false;
+            return levelIndex >= 0;
         }
 
         if (nextIndex != focusedIndex)
@@ -1932,13 +1956,16 @@ internal sealed partial class ViewerWindow
 
         void AddVisiblePane(ViewportPaneWindow? pane)
         {
-            if (pane is not null &&
-                pane.Hwnd != IntPtr.Zero &&
-                NativeMethods.IsWindowVisible(pane.Hwnd) &&
-                NativeMethods.IsWindowEnabled(pane.Hwnd))
+            if (TryGetFocusablePane(pane, out IntPtr hwnd))
             {
-                visiblePanes.Add(pane.Hwnd);
+                visiblePanes.Add(hwnd);
             }
+        }
+
+        static bool TryGetFocusablePane(ViewportPaneWindow? pane, out IntPtr hwnd)
+        {
+            hwnd = pane?.Hwnd ?? IntPtr.Zero;
+            return hwnd != IntPtr.Zero && NativeMethods.IsWindowVisible(hwnd) && NativeMethods.IsWindowEnabled(hwnd);
         }
     }
 

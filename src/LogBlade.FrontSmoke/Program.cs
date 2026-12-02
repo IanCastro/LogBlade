@@ -160,7 +160,8 @@ internal static partial class Program
         AssertContentContains("LogBlade guide features", featureText, "Later parser stages receive only the lines kept");
         AssertContentContains("LogBlade guide features", featureText, "Highlight important records");
         AssertContentContains("LogBlade guide features", featureText, "Ctrl+Tab");
-        AssertContentContains("LogBlade guide features", featureText, "Ctrl+Shift+Tab");
+        AssertContentContains("LogBlade guide features", featureText, "Ctrl+Tab focuses that row's results");
+        AssertContentContains("LogBlade guide features", featureText, "Ctrl+Shift+Tab focuses the nearest available pane above the row");
         AssertContentContains("LogBlade guide features", featureText, "Up and Down focus the same control");
         AssertContentContains("LogBlade guide features", featureText, "Left and Right move across a Filter row");
         AssertContentContains("LogBlade guide features", featureText, "Enter or Space to activate");
@@ -191,7 +192,8 @@ internal static partial class Program
         AssertContentContains("LogBlade full guide", guide, "LARGE AND CHANGING LOGS");
         AssertContentContains("LogBlade full guide", guide, "HIGHLIGHTING");
         AssertContentContains("LogBlade full guide", guide, "Ctrl+Tab");
-        AssertContentContains("LogBlade full guide", guide, "Ctrl+Shift+Tab");
+        AssertContentContains("LogBlade full guide", guide, "Ctrl+Tab focuses that row's results");
+        AssertContentContains("LogBlade full guide", guide, "Ctrl+Shift+Tab focuses the nearest available pane above the row");
         AssertContentContains("LogBlade full guide", guide, "Up and Down focus the same control");
         AssertContentContains("LogBlade full guide", guide, "Left and Right move across a Filter row");
         AssertContentContains("LogBlade full guide", guide, "Enter or Space to activate");

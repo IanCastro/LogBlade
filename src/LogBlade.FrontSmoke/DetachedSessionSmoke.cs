@@ -20,14 +20,14 @@ internal static partial class Program
         SavedFilterLevel info = new() { Query = "^event info" };
         SavedDetachedBranch[] branches =
         [
-            Branch(1, 0, warning),
+            Branch(1, 0, warning, root),
             Branch(2, 1, excludeVerbose),
             Branch(3, 0, info)
         ];
         var session = new SavedFileSession
         {
             Version = SavedFileSession.CurrentVersion,
-            ManualFilters = [root],
+            ManualFilters = [root, warning],
             DetachedBranches = branches.Select(branch => branch.ToJson()).ToArray()
         };
         Save(session);
@@ -38,7 +38,7 @@ internal static partial class Program
             SavedFileSession captured = RestoreAndReadControls(loaded);
             Save(captured);
 
-            var capturedBranches = captured.GetRestorableBranches(1).ToDictionary(branch => branch.Number);
+            var capturedBranches = captured.GetRestorableBranches(2).ToDictionary(branch => branch.Number);
             using FilteredLogRecordSource matches = LogSearchBuilder.BuildFilteredReader(logPath, Encoding.UTF8, 0,
                 [root.Options, capturedBranches[1].Filters![0].Options, capturedBranches[2].Filters![0].Options]);
             AssertEqual("restored nested filters recalculate the expected result", matches.MatchedLineCount, 1L);
@@ -79,6 +79,9 @@ internal static partial class Program
                 // Exercise the production controls without running the app's global startup and shutdown.
                 NativeMethods.SetWindowLongPtrW(host, NativeMethods.GWLP_USERDATA, GCHandle.ToIntPtr(handle));
                 type.GetField("_hwnd", Instance)!.SetValue(viewer, host);
+                var mainPane = new ViewportPaneWindow(NativeMethods.GetStockObject(NativeMethods.SYSTEM_FIXED_FONT), 16, 8);
+                mainPane.Create(host, NativeMethods.GetModuleHandleW(null));
+                type.GetField("_mainPane", Instance)!.SetValue(viewer, mainPane);
                 type.GetMethod("RestoreFileSessionLayout", Instance)!.Invoke(viewer, [snapshot]);
                 AssertEqual("fixture observes native button clicks", NativeMethods.SetWindowSubclass(host, recordClicks, 1, 0), true);
 
@@ -90,6 +93,8 @@ internal static partial class Program
                 AssertHorizontalFocus(GetFirstLevel(activeBranches[0]!), "Detached Filter");
                 AssertEnterActivation(GetFirstLevel(rootBranch), "main Filter");
                 AssertEnterActivation(GetFirstLevel(activeBranches[0]!), "Detached Filter");
+                AssertCtrlTabFocus(rootBranch, "main Filter", mainPane.Hwnd);
+                AssertCtrlTabFocus(activeBranches[0]!, "Detached Filter", IntPtr.Zero);
 
                 for (int i = 0; i < branches.Length; i++)
                 {
@@ -172,6 +177,119 @@ internal static partial class Program
                 AssertEqual(label + " sends its native click", clicks.Count(hwnd => hwnd == branchButton), 1);
             }
 
+            void AssertCtrlTabFocus(object branch, string label, IntPtr logPane)
+            {
+                var levels = (IList)branch.GetType().GetProperty("Levels")!.GetValue(branch)!;
+                IntPtr first = GetResultsPane(levels[0]!);
+                IntPtr second = GetResultsPane(levels[1]!);
+                IntPtr firstEdit = GetControl(levels[0]!, "SearchEdit");
+                IntPtr secondEdit = GetControl(levels[1]!, "SearchEdit");
+                IntPtr secondCheckbox = GetControl(levels[1]!, "RegexCheckbox");
+                IntPtr secondButton = GetControl(levels[1]!, "DetachButton");
+                IntPtr emptyEdit = GetControl(levels[2]!, "SearchEdit");
+                bool hasLogPane = logPane != IntPtr.Zero;
+                IntPtr firstPane = hasLogPane ? logPane : first;
+
+                var keyboardState = new byte[256];
+                AssertEqual("read thread keyboard state", GetKeyboardState(keyboardState), true);
+                byte previousControl = keyboardState[NativeMethods.VK_CONTROL];
+                byte previousShift = keyboardState[NativeMethods.VK_SHIFT];
+                try
+                {
+                    keyboardState[NativeMethods.VK_CONTROL] |= 0x80;
+                    keyboardState[NativeMethods.VK_SHIFT] &= 0x7F;
+                    AssertEqual("set thread Ctrl state", SetKeyboardState(keyboardState), true);
+
+                    AssertTab(secondEdit, second, "second edit opens its results");
+                    AssertTab(secondCheckbox, second, "checkbox opens its results");
+                    AssertTab(secondButton, second, "button opens its results");
+                    AssertTab(emptyEdit, firstPane, "empty row wraps to the first pane");
+
+                    NativeMethods.ShowWindow(first, NativeMethods.SW_HIDE);
+                    AssertTab(firstEdit, second, "first row skips hidden results to focus the next results");
+                    NativeMethods.ShowWindow(first, NativeMethods.SW_SHOWNOACTIVATE);
+                    NativeMethods.EnableWindow(first, false);
+                    AssertTab(firstEdit, second, "first row skips disabled results to focus the next results");
+                    NativeMethods.EnableWindow(first, true);
+                    NativeMethods.ShowWindow(second, NativeMethods.SW_HIDE);
+                    AssertTab(secondEdit, firstPane, "last row wraps when its results are hidden");
+                    AssertTab(first, firstPane, "result cycle skips the hidden next pane");
+                    NativeMethods.ShowWindow(second, NativeMethods.SW_SHOWNOACTIVATE);
+
+                    if (hasLogPane)
+                    {
+                        AssertTab(logPane, first, "log cycles to first results");
+                        NativeMethods.ShowWindow(logPane, NativeMethods.SW_HIDE);
+                        AssertTab(emptyEdit, first, "empty row wraps past the hidden log");
+                        NativeMethods.ShowWindow(logPane, NativeMethods.SW_SHOWNOACTIVATE);
+                    }
+
+                    AssertTab(first, second, "first results cycle to second results");
+                    AssertTab(second, firstPane, "cycle wraps within the window");
+
+                    keyboardState[NativeMethods.VK_SHIFT] |= 0x80;
+                    AssertEqual("set thread Ctrl+Shift state", SetKeyboardState(keyboardState), true);
+                    AssertTab(firstEdit, hasLogPane ? logPane : second, "first row goes to the log or wraps to the last results");
+                    AssertTab(secondEdit, first, "second edit goes to the previous results");
+                    AssertTab(secondCheckbox, first, "checkbox goes to the previous results");
+                    AssertTab(secondButton, first, "button goes to the previous results");
+                    AssertTab(emptyEdit, second, "empty row goes to the last results");
+
+                    NativeMethods.ShowWindow(second, NativeMethods.SW_HIDE);
+                    AssertTab(emptyEdit, first, "empty row skips hidden results");
+                    NativeMethods.ShowWindow(second, NativeMethods.SW_SHOWNOACTIVATE);
+                    NativeMethods.EnableWindow(first, false);
+                    AssertTab(secondEdit, hasLogPane ? logPane : second, "second row skips disabled results");
+                    NativeMethods.EnableWindow(first, true);
+
+                    if (hasLogPane)
+                    {
+                        NativeMethods.ShowWindow(logPane, NativeMethods.SW_HIDE);
+                        AssertTab(firstEdit, second, "first row wraps to the last results with the log hidden");
+                        NativeMethods.ShowWindow(logPane, NativeMethods.SW_SHOWNOACTIVATE);
+                        AssertTab(first, logPane, "first results cycle back to the log");
+                    }
+
+                    AssertTab(second, first, "results still cycle backwards");
+                    AssertTab(firstPane, second, "reverse cycle wraps within the window");
+
+                    if (hasLogPane)
+                    {
+                        NativeMethods.ShowWindow(logPane, NativeMethods.SW_HIDE);
+                    }
+
+                    NativeMethods.ShowWindow(first, NativeMethods.SW_HIDE);
+                    NativeMethods.ShowWindow(second, NativeMethods.SW_HIDE);
+                    AssertTab(firstEdit, firstEdit, "reverse navigation keeps focus when no pane is available");
+                    keyboardState[NativeMethods.VK_SHIFT] &= 0x7F;
+                    AssertEqual("restore thread Ctrl state", SetKeyboardState(keyboardState), true);
+                    AssertTab(emptyEdit, emptyEdit, "forward navigation keeps focus when no pane is available");
+                    NativeMethods.ShowWindow(first, NativeMethods.SW_SHOWNOACTIVATE);
+                    NativeMethods.ShowWindow(second, NativeMethods.SW_SHOWNOACTIVATE);
+                    if (hasLogPane)
+                    {
+                        NativeMethods.ShowWindow(logPane, NativeMethods.SW_SHOWNOACTIVATE);
+                    }
+                }
+                finally
+                {
+                    keyboardState[NativeMethods.VK_CONTROL] = previousControl;
+                    keyboardState[NativeMethods.VK_SHIFT] = previousShift;
+                    SetKeyboardState(keyboardState);
+                }
+
+                void AssertTab(IntPtr from, IntPtr to, string message)
+                {
+                    NativeMethods.SetFocus(from);
+                    AssertEqual($"{label} {message}: initial focus", NativeMethods.GetFocus(), from);
+                    AssertEqual($"{label} {message}: handle Ctrl+Tab", PressKey(from, NativeMethods.VK_TAB), true);
+                    AssertEqual($"{label} {message}", NativeMethods.GetFocus(), to);
+                }
+
+                static IntPtr GetResultsPane(object level) =>
+                    ((ViewportPaneWindow)level.GetType().GetField("ResultsPane")!.GetValue(level)!).Hwnd;
+            }
+
             bool PressKey(IntPtr control, int key, bool repeated = false) =>
                 (bool)shortcut.Invoke(viewer,
                 [
@@ -195,12 +313,12 @@ internal static partial class Program
             NativeMethods.SendMessageW(GetControl(level, name), NativeMethods.BM_GETCHECK, IntPtr.Zero, IntPtr.Zero).ToInt32()
                 == NativeMethods.BST_CHECKED;
 
-        static SavedDetachedBranch Branch(int number, int parent, SavedFilterLevel filter) => new()
+        static SavedDetachedBranch Branch(int number, int parent, params SavedFilterLevel[] filters) => new()
         {
             Number = number,
             ParentNumber = parent,
             ParentManualPrefixCount = 1,
-            Filters = [filter]
+            Filters = filters
         };
     }
 }

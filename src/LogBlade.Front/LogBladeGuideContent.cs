@@ -89,6 +89,10 @@ matches, copied text or exported data.
 NAVIGATION AND COPY
 
 Ctrl+Tab focuses the next visible pane in this window. Ctrl+Shift+Tab goes back.
+From a Filter row, Ctrl+Tab focuses that row's results or the next available
+results below.
+Ctrl+Shift+Tab focuses the nearest available pane above the row.
+Both skip hidden or disabled panes and wrap within the same window.
 On a Filter row, Up and Down focus the same control on the previous or next
 available row. Ctrl+Up and Ctrl+Down also work.
 Left and Right move across a Filter row. In the text field, press Left at the
@@ -200,6 +204,10 @@ Highlighting does not change parser or Filter results.
 NAVIGATION AND COPY
 
 Ctrl+Tab focuses the next visible pane in this window. Ctrl+Shift+Tab goes back.
+From a Filter row, Ctrl+Tab focuses that row's results or the next available
+results below.
+Ctrl+Shift+Tab focuses the nearest available pane above the row.
+Both skip hidden or disabled panes and wrap within the same window.
 On a Filter row, Up and Down focus the same control on the previous or next
 available row. Ctrl+Up and Ctrl+Down also work.
 Left and Right move across a Filter row. In the text field, press Left at the
