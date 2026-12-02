@@ -79,7 +79,10 @@ internal static partial class Program
                 int rightOffset = pane.CaptureSessionView()!.HorizontalOffset;
                 if (grid)
                 {
-                    AssertEqual($"{label} Right reveals the capture cell", rightOffset > 1, true);
+                    AssertEqual("Right reveals the end of Text without leaving it", SelectedColumn(), 1);
+                    AssertEqual("Right scrolls to the end of the wide Text column", rightOffset > 1, true);
+                    Press(NativeMethods.VK_RIGHT);
+                    AssertEqual("the next Right selects the capture cell", SelectedColumn(), 2);
                 }
                 else
                 {
@@ -130,6 +133,62 @@ internal static partial class Program
                 Press(NativeMethods.VK_DOWN);
                 WaitForTop(third);
                 AssertEqual($"{label} selects the newly revealed row", SelectedKey().CompareTo(previousLast) > 0, true);
+
+                if (grid)
+                {
+                    AssertWideColumnTraversal();
+                }
+
+                void AssertWideColumnTraversal()
+                {
+                    var results = new FilteredProjectedViewport(LogSearchBuilder.BuildFilteredReader(source, Encoding.UTF8, 0,
+                        new SearchOptions(@"match (?<wide>tag) (?<tail>\d+)", UseRegex: true, IgnoreCase: false)));
+                    results.ReadFromRowOrdinal(0, pane.VisibleDataLineCount);
+                    pane.SetReader(results, pane.VisibleDataLineCount);
+                    const int WideStart = 20;
+                    const int WideWidth = 100;
+                    pane.RestoreSessionPresentation(new SavedViewportState
+                    {
+                        ColumnHeaders = [.. results.ColumnHeaders],
+                        ColumnWidths = [4, WideStart, WideWidth, 16]
+                    });
+
+                    NativeMethods.SCROLLINFO horizontal = new()
+                    {
+                        cbSize = (uint)Marshal.SizeOf<NativeMethods.SCROLLINFO>(),
+                        fMask = NativeMethods.SIF_PAGE
+                    };
+                    AssertEqual("read results horizontal viewport width", NativeMethods.GetScrollInfo(pane.Hwnd, NativeMethods.SB_HORZ, ref horizontal), true);
+                    int endOffset = WideStart + WideWidth - (int)horizontal.nPage;
+                    Press(NativeMethods.VK_DOWN);
+                    ViewportRowSelectionKey row = SelectedKey();
+                    int beforeTraversal = activations;
+
+                    Press(NativeMethods.VK_RIGHT);
+                    AssertCell(2, WideStart, "entering from the left shows the start");
+                    Press(NativeMethods.VK_RIGHT, alt: true);
+                    AssertCell(2, WideStart + 1, "manual right scroll keeps the selected cell");
+                    Press(NativeMethods.VK_RIGHT);
+                    AssertCell(2, endOffset, "Right shows the hidden end without leaving the cell");
+                    Press(NativeMethods.VK_RIGHT);
+                    AssertEqual("the next Right selects the neighboring column", SelectedColumn(), 3);
+                    Press(NativeMethods.VK_LEFT);
+                    AssertCell(2, endOffset, "entering from the right still shows the end");
+                    Press(NativeMethods.VK_LEFT, alt: true);
+                    AssertCell(2, endOffset - 1, "manual left scroll keeps the selected cell");
+                    Press(NativeMethods.VK_LEFT);
+                    AssertCell(2, WideStart, "Left shows the hidden start without leaving the cell");
+                    Press(NativeMethods.VK_LEFT);
+                    AssertCell(1, 0, "the next Left selects the neighboring column");
+                    AssertEqual("horizontal navigation does not activate results", activations, beforeTraversal);
+
+                    void AssertCell(int column, int offset, string scenario)
+                    {
+                        AssertEqual(scenario + ": column", SelectedColumn(), column);
+                        AssertEqual(scenario + ": row", SelectedKey(), row);
+                        AssertEqual(scenario + ": scroll offset", pane.CaptureSessionView()!.HorizontalOffset, offset);
+                    }
+                }
 
                 void AssertFirstSelection()
                 {

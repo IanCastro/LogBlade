@@ -4086,7 +4086,13 @@ internal sealed class ViewportPaneWindow : IDisposable
 
         if (key == NativeMethods.VK_LEFT || key == NativeMethods.VK_RIGHT)
         {
-            int nextColumn = key == NativeMethods.VK_LEFT
+            bool moveLeft = key == NativeMethods.VK_LEFT;
+            if (_cellSelectionFocusKey is not null && TryRevealWideGridColumnEdge(columnReader, currentColumn, moveLeft))
+            {
+                return true;
+            }
+
+            int nextColumn = moveLeft
                 ? Math.Max(1, currentColumn - 1)
                 : Math.Min(columnCount - 1, currentColumn + 1);
             if (TryGetOffscreenGridCellFocusOrdinal(out long rowOrdinal))
@@ -4284,24 +4290,12 @@ internal sealed class ViewportPaneWindow : IDisposable
 
     private void EnsureGridColumnVisible(int columnIndex)
     {
-        if (_reader is not IColumnViewportReader columnReader || columnIndex <= 0)
+        if (_reader is not IColumnViewportReader columnReader ||
+            !TryGetGridColumnBounds(columnReader, columnIndex, out int columnStart, out int columnEnd))
         {
             return;
         }
 
-        int[] widths = CalculateColumnWidths(columnReader);
-        if (columnIndex >= widths.Length)
-        {
-            return;
-        }
-
-        int columnStart = 0;
-        for (int i = 1; i < columnIndex; i++)
-        {
-            columnStart += Math.Max(1, widths[i]);
-        }
-
-        int columnEnd = columnStart + Math.Max(1, widths[columnIndex]);
         int visibleColumns = GetHorizontalVisibleColumnCount();
         int visibleStart = _xOffsetChars;
         int visibleEnd = visibleStart + visibleColumns;
@@ -4328,6 +4322,43 @@ internal sealed class ViewportPaneWindow : IDisposable
         {
             SetHorizontalOffset(columnEnd - visibleColumns);
         }
+    }
+
+    private bool TryRevealWideGridColumnEdge(IColumnViewportReader reader, int columnIndex, bool moveLeft)
+    {
+        if (!TryGetGridColumnBounds(reader, columnIndex, out int columnStart, out int columnEnd))
+        {
+            return false;
+        }
+
+        int visibleColumns = GetHorizontalVisibleColumnCount();
+        int edge = moveLeft ? columnStart : columnEnd - 1;
+        if (columnEnd - columnStart <= visibleColumns ||
+            (edge >= _xOffsetChars && edge < _xOffsetChars + visibleColumns))
+        {
+            return false;
+        }
+
+        SetHorizontalOffset(moveLeft ? columnStart : columnEnd - visibleColumns, preserveTextSelection: true);
+        return true;
+    }
+
+    private bool TryGetGridColumnBounds(IColumnViewportReader reader, int columnIndex, out int start, out int end)
+    {
+        start = end = 0;
+        int[] widths = CalculateColumnWidths(reader);
+        if (columnIndex <= 0 || columnIndex >= widths.Length)
+        {
+            return false;
+        }
+
+        for (int i = 1; i < columnIndex; i++)
+        {
+            start += Math.Max(1, widths[i]);
+        }
+
+        end = start + Math.Max(1, widths[columnIndex]);
+        return true;
     }
 
     private bool TryGetOffscreenGridCellFocusOrdinal(out long rowOrdinal)
