@@ -1,11 +1,13 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 
 internal static partial class Program
 {
@@ -129,6 +131,8 @@ internal static partial class Program
                 }
 
                 var captured = (SavedFileSession)type.GetMethod("CaptureFileSession", Instance)!.Invoke(viewer, [null])!;
+                AssertSearchSynchronization(rootBranch, "main");
+                AssertSearchSynchronization(activeBranches[0]!, "Detached");
                 AssertKeyboardPaneSelection(rootBranch, "main", mainPane);
                 AssertKeyboardPaneSelection(activeBranches[0]!, "Detached");
                 AssertWindowFocusRestore(mainPane, activeBranches[0]!, activeBranches[1]!);
@@ -306,6 +310,95 @@ internal static partial class Program
 
                 static IntPtr GetResultsPane(object level) =>
                     ((ViewportPaneWindow)level.GetType().GetField("ResultsPane")!.GetValue(level)!).Hwnd;
+            }
+
+            void AssertSearchSynchronization(object branch, string label)
+            {
+                const BindingFlags PrivatePane = BindingFlags.Instance | BindingFlags.NonPublic;
+                var levels = (IList)branch.GetType().GetProperty("Levels")!.GetValue(branch)!;
+                ViewportPaneWindow upper = GetPane(levels[0]!);
+                ViewportPaneWindow lower = GetPane(levels[1]!);
+                LoadResults(upper);
+                LoadResults(lower);
+                var sourceKeys = ((ISelectableViewportReader)lower.Reader!).CurrentRowSelectionKeys;
+                ViewportRowSelectionKey synchronizedRow = sourceKeys[1];
+                ViewportRowSelectionKey nextRow = sourceKeys[2];
+                const int HorizontalOffset = 5;
+                try
+                {
+                    AssertEqual(label + " upper result starts without a selection", upper.HasSelection, false);
+                    ClickBelowAndReturn(expectedColumns: [1, 2, 3]);
+                    typeof(ViewportPaneWindow).GetMethod("SelectSingleGridCell", PrivatePane)!.Invoke(upper, [0, 2, false]);
+                    ClickBelowAndReturn(expectedColumns: [2]);
+                }
+                finally
+                {
+                    upper.SetStatus(string.Empty);
+                    upper.RestoreSessionPresentation(new SavedViewportState());
+                    lower.SetStatus(string.Empty);
+                }
+
+                void ClickBelowAndReturn(int[] expectedColumns)
+                {
+                    upper.RestoreSessionPresentation(new SavedViewportState { HorizontalOffset = HorizontalOffset });
+                    var point = new IntPtr(65 | (36 << 16));
+                    NativeMethods.SendMessageW(lower.Hwnd, NativeMethods.WM_LBUTTONDOWN, IntPtr.Zero, point);
+                    NativeMethods.SendMessageW(lower.Hwnd, NativeMethods.WM_LBUTTONUP, IntPtr.Zero, point);
+
+                    var wait = Stopwatch.StartNew();
+                    while (!IsSelected(upper, synchronizedRow) && wait.Elapsed < TimeSpan.FromSeconds(5))
+                    {
+                        const int Complete = NativeMethods.WM_APP_VIEWPORT_COMPLETE;
+                        if (PeekMessageW(out var message, upper.Hwnd, Complete, Complete, 1))
+                        {
+                            NativeMethods.DispatchMessageW(ref message);
+                        }
+                        else
+                        {
+                            Thread.Sleep(1);
+                        }
+                    }
+
+                    AssertEqual(label + " click synchronizes the selected row above", IsSelected(upper, synchronizedRow), true);
+                    AssertEqual(label + " synchronization keeps focus below", NativeMethods.GetFocus(), lower.Hwnd);
+                    AssertEqual(label + " synchronization preserves horizontal scroll", upper.CaptureSessionView()!.HorizontalOffset, HorizontalOffset);
+
+                    var keyboardState = new byte[256];
+                    AssertEqual("read state for reverse pane Tab", GetKeyboardState(keyboardState), true);
+                    var keys = (byte[])keyboardState.Clone();
+                    keys[NativeMethods.VK_CONTROL] = keys[NativeMethods.VK_SHIFT] = 0x80;
+                    try
+                    {
+                        AssertEqual("set state for reverse pane Tab", SetKeyboardState(keys), true);
+                        AssertEqual(label + " handles Ctrl+Shift+Tab from the lower pane", PressKey(lower.Hwnd, NativeMethods.VK_TAB), true);
+                    }
+                    finally
+                    {
+                        SetKeyboardState(keyboardState);
+                    }
+
+                    AssertEqual(label + " Ctrl+Shift+Tab returns to the upper pane", NativeMethods.GetFocus(), upper.Hwnd);
+                    AssertEqual(label + " Ctrl+Shift+Tab keeps the synchronized row", IsSelected(upper, synchronizedRow), true);
+                    var columns = (HashSet<int>)typeof(ViewportPaneWindow).GetField("_cellSelectionColumns", PrivatePane)!.GetValue(upper)!;
+                    AssertEqual(label + " synchronized row selects the expected data columns", columns.SetEquals(expectedColumns), true);
+                    NativeMethods.SendMessageW(upper.Hwnd, NativeMethods.WM_KEYDOWN, new IntPtr(NativeMethods.VK_DOWN), IntPtr.Zero);
+                    AssertEqual(label + " Down moves from the synchronized row", IsSelected(upper, nextRow), true);
+                }
+
+                void LoadResults(ViewportPaneWindow pane)
+                {
+                    var results = new FilteredProjectedViewport(LogSearchBuilder.BuildFilteredReader(logPath, Encoding.UTF8, 0,
+                        new SearchOptions(@"event (?<kind>\w+) (?<message>\w+)", UseRegex: true, IgnoreCase: false)));
+                    int visibleLines = Math.Max(1, pane.VisibleDataLineCount - 1);
+                    results.ReadFromRowOrdinal(0, visibleLines);
+                    pane.SetReader(results, visibleLines);
+                }
+
+                static bool IsSelected(ViewportPaneWindow pane, ViewportRowSelectionKey expected) =>
+                    pane.TryGetSelectedRowKeys(out var selected) && selected.Count == 1 && selected[0] == expected;
+
+                static ViewportPaneWindow GetPane(object level) =>
+                    (ViewportPaneWindow)level.GetType().GetField("ResultsPane")!.GetValue(level)!;
             }
 
             void AssertKeyboardPaneSelection(object branch, string label, ViewportPaneWindow? logPane = null)

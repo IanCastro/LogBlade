@@ -1250,7 +1250,7 @@ internal sealed class ViewportPaneWindow : IDisposable
 
         if (IsSearchCellSelectionMode)
         {
-            ToggleGridRowSelection(0, key, preserveExisting: false);
+            SelectSingleGridRow(0, key);
         }
         else
         {
@@ -2738,39 +2738,31 @@ internal sealed class ViewportPaneWindow : IDisposable
         }
     }
 
-    private void ToggleGridRowSelection(int rowIndex, ViewportRowSelectionKey rowKey, bool preserveExisting)
+    private void SelectSingleGridRow(int rowIndex, ViewportRowSelectionKey rowKey, bool preserveColumns = false)
     {
-        bool nextSelectAllRows = preserveExisting && _selectionSelectAllRows;
-        List<ViewportRowSelectionRange> nextRanges = preserveExisting
-            ? new List<ViewportRowSelectionRange>(_selectionRanges)
-            : new List<ViewportRowSelectionRange>();
-        HashSet<ViewportRowSelectionKey> nextExcluded = preserveExisting
-            ? new HashSet<ViewportRowSelectionKey>(_selectionExcludedRows)
-            : new HashSet<ViewportRowSelectionKey>();
-        HashSet<int> nextColumns = preserveExisting
+        if (_reader is not IColumnViewportReader columnReader)
+        {
+            return;
+        }
+
+        HashSet<int> columns = preserveColumns
             ? new HashSet<int>(_cellSelectionColumns)
             : new HashSet<int>();
-
-        if (preserveExisting && IsSelectionKeySelected(nextSelectAllRows, nextRanges, nextExcluded, rowKey))
+        int columnCount = GetGridColumnCount(columnReader);
+        columns.RemoveWhere(column => column >= columnCount);
+        if (columns.Count == 0)
         {
-            nextExcluded.Add(rowKey);
-        }
-        else
-        {
-            nextExcluded.Remove(rowKey);
-            nextRanges.Add(new ViewportRowSelectionRange(rowKey, rowKey));
-            if (nextColumns.Count == 0 && _reader is IColumnViewportReader columnReader)
-            {
-                AddAllCopyableColumns(nextColumns, columnReader);
-            }
+            AddAllCopyableColumns(columns, columnReader);
         }
 
-        int focusColumn = nextColumns.Count > 0 ? GetFirstSelectedColumn(nextColumns) : 1;
+        int focusColumn = preserveColumns && _cellSelectionFocusKey is GridCellKey focus && columns.Contains(focus.ColumnIndex)
+            ? focus.ColumnIndex
+            : GetFirstSelectedColumn(columns);
         _cellSelectionAnchorDataIndex = rowIndex;
         _cellSelectionFocusDataIndex = rowIndex;
         _cellSelectionAnchorKey = new GridCellKey(rowKey, focusColumn);
         _cellSelectionFocusKey = new GridCellKey(rowKey, focusColumn);
-        ReplaceCellSelection(nextSelectAllRows, nextRanges, nextExcluded, nextColumns);
+        ReplaceCellSelection(false, [new(rowKey, rowKey)], [], columns);
     }
 
     private void ToggleGridColumnSelection(int columnIndex, bool preserveExisting)
@@ -4499,7 +4491,15 @@ internal sealed class ViewportPaneWindow : IDisposable
 
         if (pendingSelection == PendingSearchKeyboardSelection.SynchronizedRowOrdinal)
         {
-            SelectSingleCurrentRow(rowIndex, activate: false);
+            if (IsSearchCellSelectionMode && TryGetCurrentRowSelection(rowIndex, out ViewportRowSelectionKey rowKey, out _))
+            {
+                SelectSingleGridRow(rowIndex, rowKey, preserveColumns: true);
+            }
+            else
+            {
+                SelectSingleCurrentRow(rowIndex, activate: false);
+            }
+
             return;
         }
 
