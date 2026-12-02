@@ -1816,22 +1816,27 @@ internal sealed partial class ViewerWindow
                 TryFocusAdjacentSearchControl(message.hwnd, moveBackward: key == NativeMethods.VK_UP);
         }
 
-        if (key is (NativeMethods.VK_LEFT or NativeMethods.VK_RIGHT))
+        if (key is (NativeMethods.VK_LEFT or NativeMethods.VK_RIGHT or NativeMethods.VK_RETURN))
         {
-            return !IsShiftKeyDown() && !IsControlKeyDown() &&
-                TryFocusAdjacentSearchControl(
+            if (IsShiftKeyDown() || IsControlKeyDown())
+            {
+                return false;
+            }
+
+            bool repeated = (message.lParam.ToInt64() & NativeMethods.KEYDOWN_PREVIOUS_STATE) != 0;
+            if ((NativeMethods.GetKeyState(NativeMethods.VK_MENU) & 0x8000) == 0 &&
+                TryHandleToolbarKey(message.hwnd, key, repeated))
+            {
+                return true;
+            }
+
+            return key == NativeMethods.VK_RETURN
+                ? TryActivateFocusedSearchButton(message.hwnd, repeated)
+                : TryFocusAdjacentSearchControl(
                     message.hwnd,
                     moveBackward: key == NativeMethods.VK_LEFT,
                     horizontally: true,
-                    repeated: (message.lParam.ToInt64() & NativeMethods.KEYDOWN_PREVIOUS_STATE) != 0);
-        }
-
-        if (key == NativeMethods.VK_RETURN)
-        {
-            return !IsShiftKeyDown() && !IsControlKeyDown() &&
-                TryActivateFocusedSearchButton(
-                    message.hwnd,
-                    repeated: (message.lParam.ToInt64() & NativeMethods.KEYDOWN_PREVIOUS_STATE) != 0);
+                    repeated: repeated);
         }
 
         if (!IsControlKeyDown())
@@ -1869,6 +1874,64 @@ internal sealed partial class ViewerWindow
         }
 
         return true;
+    }
+
+    private bool TryHandleToolbarKey(IntPtr hwnd, int key, bool repeated)
+    {
+        if (hwnd == IntPtr.Zero || hwnd != NativeMethods.GetFocus())
+        {
+            return false;
+        }
+
+        ReadOnlySpan<IntPtr> controls =
+            [_openButton, _pasteButton, _parserCombo, _highlightingButton, _themeButton, _regexReferenceButton, _guideButton];
+        int index = controls.IndexOf(hwnd);
+        if (index < 0 || !CanFocus(hwnd))
+        {
+            return false;
+        }
+
+        bool isParserCombo = hwnd == _parserCombo;
+        if (key == NativeMethods.VK_RETURN && repeated)
+        {
+            return true;
+        }
+
+        if (isParserCombo && NativeMethods.SendMessageW(
+                hwnd, NativeMethods.CB_GETDROPPEDSTATE, IntPtr.Zero, IntPtr.Zero) != IntPtr.Zero)
+        {
+            return false;
+        }
+
+        if (key == NativeMethods.VK_RETURN)
+        {
+            if (isParserCombo)
+            {
+                NativeMethods.SendMessageW(hwnd, NativeMethods.CB_SHOWDROPDOWN, new IntPtr(1), IntPtr.Zero);
+            }
+            else
+            {
+                NativeMethods.SendMessageW(hwnd, NativeMethods.BM_CLICK, IntPtr.Zero, IntPtr.Zero);
+            }
+
+            return true;
+        }
+
+        int step = key == NativeMethods.VK_LEFT ? -1 : 1;
+        for (int i = index + step; i >= 0 && i < controls.Length; i += step)
+        {
+            if (CanFocus(controls[i]))
+            {
+                AppTheme.ShowKeyboardFocusCues(_hwnd);
+                NativeMethods.SetFocus(controls[i]);
+                break;
+            }
+        }
+
+        return true;
+
+        static bool CanFocus(IntPtr control) =>
+            control != IntPtr.Zero && NativeMethods.IsWindowVisible(control) && NativeMethods.IsWindowEnabled(control);
     }
 
     private SearchBranchState? FindShortcutBranch(IntPtr hwnd) =>

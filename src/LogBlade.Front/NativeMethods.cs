@@ -165,6 +165,7 @@ internal static class NativeMethods
     public const int CB_RESETCONTENT = 0x014B;
     public const int CB_GETCURSEL = 0x0147;
     public const int CB_SETCURSEL = 0x014E;
+    public const int CB_SHOWDROPDOWN = 0x014F;
     public const int CB_GETDROPPEDSTATE = 0x0157;
     public const int CB_ERR = -1;
     public const int LB_ADDSTRING = 0x0180;

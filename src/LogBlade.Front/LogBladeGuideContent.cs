@@ -88,6 +88,8 @@ matches, copied text or exported data.
             """
 NAVIGATION AND COPY
 
+On the top toolbar, Left and Right move focus. Enter activates the focused
+button or opens the parser list.
 Ctrl+Tab focuses the next visible pane in this window. Ctrl+Shift+Tab goes back.
 From a Filter row, Ctrl+Tab focuses that row's results or the next available
 results below.
@@ -203,6 +205,8 @@ Highlighting does not change parser or Filter results.
 
 NAVIGATION AND COPY
 
+On the top toolbar, Left and Right move focus. Enter activates the focused
+button or opens the parser list.
 Ctrl+Tab focuses the next visible pane in this window. Ctrl+Shift+Tab goes back.
 From a Filter row, Ctrl+Tab focuses that row's results or the next available
 results below.

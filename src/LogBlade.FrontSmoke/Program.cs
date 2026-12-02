@@ -45,6 +45,7 @@ internal static partial class Program
             Run("live theme switching", RunLiveThemeSwitching);
             Run("repeated native high contrast switching", RunRepeatedNativeHighContrastSwitching);
             Run("theme toolbar", RunThemeToolbar);
+            Run("toolbar keyboard navigation", RunToolbarKeyboardNavigation);
             Run("multiline edit normalization", RunMultilineEditNormalization);
             Run("clipboard headers", RunClipboardHeaders);
             Run("cascaded filter stage preview", RunCascadedFilterStagePreview);
