@@ -1225,9 +1225,36 @@ internal sealed class ViewportPaneWindow : IDisposable
         }
 
         _hasFocus = hasFocus;
-        if (HasSelection)
+        NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
+    }
+
+    public void SelectFirstVisibleRowIfUnselected()
+    {
+        if (HasSelection || !TryGetCurrentRowSelection(0, out ViewportRowSelectionKey key, out _))
         {
-            NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
+            return;
+        }
+
+        int dataTop = GetHeaderLineCount(_reader) * _lineHeight;
+        NativeMethods.POINT firstRow = new() { y = dataTop };
+        IntPtr parent = NativeMethods.GetParent(_hwnd);
+        if (!NativeMethods.GetClientRect(_hwnd, out NativeMethods.RECT client) ||
+            client.right <= 0 || dataTop >= client.bottom ||
+            !NativeMethods.ClientToScreen(_hwnd, ref firstRow) ||
+            !NativeMethods.ScreenToClient(parent, ref firstRow) ||
+            !NativeMethods.GetClientRect(parent, out NativeMethods.RECT parentClient) ||
+            firstRow.x >= parentClient.right || firstRow.y >= parentClient.bottom)
+        {
+            return;
+        }
+
+        if (IsSearchCellSelectionMode)
+        {
+            ToggleGridRowSelection(0, key, preserveExisting: false);
+        }
+        else
+        {
+            SelectSingleCurrentRow(0, activate: false);
         }
     }
 
@@ -5389,7 +5416,13 @@ internal sealed class ViewportPaneWindow : IDisposable
             NativeMethods.SetBkMode(hdc, NativeMethods.TRANSPARENT);
             NativeMethods.SetTextColor(hdc, AppTheme.TextColor);
             NativeMethods.FillRect(hdc, ref clientRect, AppTheme.BackgroundBrush);
-            return PaintContent(hdc);
+            int visibleNonEmptyLines = PaintContent(hdc);
+            if (_hasFocus && AppTheme.IsKeyboardFocusVisible(_hwnd))
+            {
+                NativeMethods.FrameRect(hdc, ref clientRect, AppTheme.FocusBrush);
+            }
+
+            return visibleNonEmptyLines;
         }
         finally
         {
@@ -6662,6 +6695,13 @@ internal sealed class ViewportPaneWindow : IDisposable
             case NativeMethods.WM_KILLFOCUS:
                 self.OnFocusChanged(hasFocus: false);
                 return IntPtr.Zero;
+            case NativeMethods.WM_UPDATEUISTATE:
+                if (self._hasFocus)
+                {
+                    NativeMethods.InvalidateRect(hwnd, IntPtr.Zero, false);
+                }
+
+                return NativeMethods.DefWindowProcW(hwnd, msg, wParam, lParam);
             case NativeMethods.WM_SIZE:
                 self.OnSize();
                 return IntPtr.Zero;

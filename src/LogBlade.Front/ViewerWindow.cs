@@ -1979,14 +1979,14 @@ internal sealed partial class ViewerWindow
             {
                 if (TryGetFocusablePane(branch.Levels[i].ResultsPane, out IntPtr resultHwnd))
                 {
-                    NativeMethods.SetFocus(resultHwnd);
+                    FocusKeyboardTabTarget(branch.Window?.Hwnd ?? _hwnd, resultHwnd);
                     return true;
                 }
             }
 
             if (moveBackward && branch.IsRoot && TryGetFocusablePane(_mainPane, out IntPtr logHwnd))
             {
-                NativeMethods.SetFocus(logHwnd);
+                FocusKeyboardTabTarget(_hwnd, logHwnd);
                 return true;
             }
         }
@@ -2012,7 +2012,7 @@ internal sealed partial class ViewerWindow
 
         if (nextIndex != focusedIndex)
         {
-            NativeMethods.SetFocus(visiblePanes[nextIndex]);
+            FocusKeyboardTabTarget(branch.Window?.Hwnd ?? _hwnd, visiblePanes[nextIndex]);
         }
 
         return true;
@@ -2081,10 +2081,25 @@ internal sealed partial class ViewerWindow
         IntPtr nextControl = NativeMethods.GetNextDlgTabItem(_hwnd, currentControl, moveBackward);
         if (nextControl != IntPtr.Zero && nextControl != currentControl)
         {
-            NativeMethods.SetFocus(nextControl);
+            FocusKeyboardTabTarget(_hwnd, nextControl);
         }
 
         return true;
+    }
+
+    internal void FocusKeyboardTabTarget(IntPtr host, IntPtr target)
+    {
+        AppTheme.ShowKeyboardFocusCues(host);
+        NativeMethods.SetFocus(target);
+        if (NativeMethods.GetFocus() != target)
+        {
+            return;
+        }
+
+        ViewportPaneWindow? pane = _mainPane?.Hwnd == target
+            ? _mainPane
+            : FindShortcutBranch(target)?.Levels.Find(level => level.ResultsPane?.Hwnd == target)?.ResultsPane;
+        pane?.SelectFirstVisibleRowIfUnselected();
     }
 
     private bool TryGetMainWindowTabChild(IntPtr hwnd, out IntPtr child)

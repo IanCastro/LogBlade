@@ -115,7 +115,10 @@ internal static partial class Program
                     AssertEqual("native Invert match checkbox", IsChecked(level, "InvertMatchCheckbox"), expected.InvertMatch);
                 }
 
-                return (SavedFileSession)type.GetMethod("CaptureFileSession", Instance)!.Invoke(viewer, [null])!;
+                var captured = (SavedFileSession)type.GetMethod("CaptureFileSession", Instance)!.Invoke(viewer, [null])!;
+                AssertKeyboardPaneSelection(rootBranch, "main", mainPane);
+                AssertKeyboardPaneSelection(activeBranches[0]!, "Detached");
+                return captured;
             }
             finally
             {
@@ -290,6 +293,95 @@ internal static partial class Program
                     ((ViewportPaneWindow)level.GetType().GetField("ResultsPane")!.GetValue(level)!).Hwnd;
             }
 
+            void AssertKeyboardPaneSelection(object branch, string label, ViewportPaneWindow? logPane = null)
+            {
+                object level = GetFirstLevel(branch);
+                var pane = (ViewportPaneWindow)level.GetType().GetField("ResultsPane")!.GetValue(level)!;
+                var window = (DetachedFilterWindow?)branch.GetType().GetProperty("Window")!.GetValue(branch);
+                IntPtr searchEdit = GetControl(level, "SearchEdit");
+                const long SecondRow = 1;
+
+                if (logPane is not null)
+                {
+                    var logReader = new ProjectedViewport(new LogRecordSource(logPath, Encoding.UTF8, 0), wrapLongLines: true);
+                    long secondLineOffset = Encoding.UTF8.GetByteCount("event WARN normal\r\n");
+                    logReader.ReadFromOffset(secondLineOffset, logPane.VisibleDataLineCount);
+                    logPane.SetReader(logReader, logPane.VisibleDataLineCount);
+                    TabTo(searchEdit, logPane, control: true, shift: true);
+                    AssertSelectedRow(logPane, logReader.CurrentRowSelectionKeys[0]);
+                    AssertEqual("log stays on its current top row", logReader.CurrentRowSelectionKeys[0].StartOffset, secondLineOffset);
+                }
+
+                LogContentSource gridSource = LogContentSource.FromMemory("grid", Encoding.UTF8.GetBytes(
+                    string.Join("\r\n", Enumerable.Range(0, 100).Select(i => $"event WARN message{i}"))));
+                var reader = new FilteredProjectedViewport(LogSearchBuilder.BuildFilteredReader(gridSource, Encoding.UTF8, 0,
+                    new SearchOptions(@"event (?<kind>\w+) (?<message>\w+)", UseRegex: true, IgnoreCase: false)));
+                int visibleLines = Math.Max(1, pane.VisibleDataLineCount - 1);
+                reader.ReadFromRowOrdinal(SecondRow, visibleLines);
+                pane.SetReader(reader, visibleLines);
+                NativeMethods.SetFocus(pane.Hwnd);
+                AssertEqual(label + " programmatic focus does not select rows", pane.HasSelection, false);
+
+                bool backwards = window is not null;
+                IntPtr previous = NativeMethods.GetNextDlgTabItem(window?.Hwnd ?? host, pane.Hwnd, !backwards);
+                TabTo(previous, pane, control: false, shift: backwards);
+                AssertSelectedRow(pane, reader.CurrentRowSelectionKeys[0]);
+                AssertEqual(label + " initial focus selects every data column", SelectedColumns().SequenceEqual(new[] { 1, 2, 3 }), true);
+                AssertEqual(label + " initial focus does not scroll vertically", reader.TopRowOrdinal, SecondRow);
+                AssertEqual(label + " initial focus does not scroll horizontally", pane.CaptureSessionView()!.HorizontalOffset, 0);
+
+                const BindingFlags PrivatePane = BindingFlags.Instance | BindingFlags.NonPublic;
+                typeof(ViewportPaneWindow).GetMethod("SelectSingleGridCell", PrivatePane)!.Invoke(pane, [1, 2, false]);
+                int savedHorizontalOffset = pane.CaptureSessionView()!.HorizontalOffset;
+                TabTo(searchEdit, pane, control: true, shift: false);
+                AssertSelectedRow(pane, reader.CurrentRowSelectionKeys[1]);
+                AssertEqual(label + " returning preserves the selected cell", SelectedColumns().SequenceEqual(new[] { 2 }), true);
+                AssertEqual(label + " returning preserves the horizontal offset", pane.CaptureSessionView()!.HorizontalOffset, savedHorizontalOffset);
+
+                var emptyReader = new FilteredProjectedViewport(LogSearchBuilder.BuildFilteredReader(logPath, Encoding.UTF8, 0, "no-match"));
+                emptyReader.ReadFromRowOrdinal(0, pane.VisibleDataLineCount);
+                pane.SetReader(emptyReader, pane.VisibleDataLineCount);
+                TabTo(searchEdit, pane, control: true, shift: false);
+                AssertEqual(label + " empty result has no selection", pane.HasSelection, false);
+                AssertEqual(label + " empty result paints a focus outline", ReadPaneEdgePixel(pane), (uint)AppTheme.FocusColor);
+                NativeMethods.SetFocus(searchEdit);
+                AssertEqual(label + " empty result clears the focus outline", ReadPaneEdgePixel(pane), (uint)AppTheme.TrailingAreaColor);
+
+                IEnumerable<int> SelectedColumns() => ((HashSet<int>)typeof(ViewportPaneWindow)
+                    .GetField("_cellSelectionColumns", PrivatePane)!.GetValue(pane)!).OrderBy(column => column);
+
+                void TabTo(IntPtr from, ViewportPaneWindow to, bool control, bool shift)
+                {
+                    var keyboardState = new byte[256];
+                    AssertEqual("read keyboard state before panel Tab", GetKeyboardState(keyboardState), true);
+                    var keys = (byte[])keyboardState.Clone();
+                    keys[NativeMethods.VK_CONTROL] = control ? (byte)0x80 : (byte)0;
+                    keys[NativeMethods.VK_SHIFT] = shift ? (byte)0x80 : (byte)0;
+                    try
+                    {
+                        AssertEqual("set keyboard state for panel Tab", SetKeyboardState(keys), true);
+                        NativeMethods.SetFocus(from);
+                        AssertEqual(label + " starts Tab on the expected control", NativeMethods.GetFocus(), from);
+                        var message = new NativeMethods.MSG { hwnd = from, message = NativeMethods.WM_KEYDOWN, wParam = new IntPtr(NativeMethods.VK_TAB) };
+                        bool handled = control ? PressKey(from, NativeMethods.VK_TAB) : window is not null
+                            ? window.TryHandleTabNavigation(message)
+                            : (bool)type.GetMethod("TryHandleTabNavigation", Instance)!.Invoke(viewer, [message])!;
+                        AssertEqual(label + " handles panel Tab", handled, true);
+                        AssertEqual(label + " Tab focuses the expected panel", NativeMethods.GetFocus(), to.Hwnd);
+                    }
+                    finally
+                    {
+                        SetKeyboardState(keyboardState);
+                    }
+                }
+
+                void AssertSelectedRow(ViewportPaneWindow target, ViewportRowSelectionKey expected)
+                {
+                    AssertEqual(label + " selects exactly one row", target.TryGetSelectedRowKeys(out var keys) && keys.Count == 1, true);
+                    AssertEqual(label + " selects the expected source row", keys[0], expected);
+                }
+            }
+
             bool PressKey(IntPtr control, int key, bool repeated = false) =>
                 (bool)shortcut.Invoke(viewer,
                 [
@@ -321,4 +413,29 @@ internal static partial class Program
             Filters = filters
         };
     }
+
+    private static uint ReadPaneEdgePixel(ViewportPaneWindow pane)
+    {
+        NativeMethods.GetClientRect(pane.Hwnd, out NativeMethods.RECT rect);
+        IntPtr screenDc = NativeMethods.GetDC(IntPtr.Zero);
+        IntPtr dc = NativeMethods.CreateCompatibleDC(screenDc);
+        IntPtr bitmap = NativeMethods.CreateCompatibleBitmap(screenDc, rect.right, rect.bottom);
+        IntPtr previous = NativeMethods.SelectObject(dc, bitmap);
+        try
+        {
+            typeof(ViewportPaneWindow).GetMethod("PaintViewportToDc", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(pane, [dc, rect]);
+            return GetPixel(dc, 4, rect.bottom - 1);
+        }
+        finally
+        {
+            NativeMethods.SelectObject(dc, previous);
+            NativeMethods.DeleteObject(bitmap);
+            NativeMethods.DeleteDC(dc);
+            NativeMethods.ReleaseDC(IntPtr.Zero, screenDc);
+        }
+    }
+
+    [DllImport("gdi32.dll")]
+    private static extern uint GetPixel(IntPtr hdc, int x, int y);
 }

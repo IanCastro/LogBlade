@@ -117,8 +117,7 @@ internal sealed class DetachedFilterWindow : IDisposable
         IntPtr next = NativeMethods.GetNextDlgTabItem(_hwnd, current, backwards);
         if (next != IntPtr.Zero && next != current)
         {
-            AppTheme.ShowKeyboardFocusCues(_hwnd);
-            NativeMethods.SetFocus(next);
+            _owner.FocusKeyboardTabTarget(_hwnd, next);
         }
 
         return true;
