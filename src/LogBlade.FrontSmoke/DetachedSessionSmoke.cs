@@ -56,15 +56,24 @@ internal static partial class Program
             const BindingFlags Instance = BindingFlags.Instance | BindingFlags.NonPublic;
             Type type = typeof(ViewerWindow);
             MethodInfo shortcut = type.GetMethod("TryHandleGlobalShortcut", Instance)!;
+            var mainWindowProc = type.GetMethod("WindowProc", BindingFlags.Static | BindingFlags.NonPublic)!
+                .CreateDelegate<NativeMethods.WindowProc>();
             var viewer = new ViewerWindow(LogContentSource.FromFile(logPath));
             IntPtr host = NativeMethods.CreateWindowExW(
                 0, "STATIC", string.Empty, NativeMethods.WS_OVERLAPPEDWINDOW, -10000, -10000, 1000, 720,
                 IntPtr.Zero, IntPtr.Zero, NativeMethods.GetModuleHandleW(null), IntPtr.Zero);
             AssertEqual("detached session fixture creates a host HWND", host != IntPtr.Zero, true);
             GCHandle handle = GCHandle.Alloc(viewer);
+            var originalKeyboardState = new byte[256];
+            AssertEqual("fixture reads the thread keyboard state", GetKeyboardState(originalKeyboardState), true);
             var clicks = new List<IntPtr>();
-            NativeMethods.SubclassProc recordClicks = (hwnd, message, wParam, lParam, _, _) =>
+            NativeMethods.SubclassProc hostSubclass = (hwnd, message, wParam, lParam, _, _) =>
             {
+                if (message is NativeMethods.WM_ACTIVATE or NativeMethods.WM_ACTIVATEAPP or NativeMethods.WM_APP_RESTORE_WINDOW_FOCUS)
+                {
+                    return mainWindowProc(hwnd, message, wParam, lParam);
+                }
+
                 if (message == NativeMethods.WM_COMMAND &&
                     ((wParam.ToInt64() >> 16) & 0xFFFF) == NativeMethods.BN_CLICKED &&
                     lParam != IntPtr.Zero)
@@ -76,6 +85,10 @@ internal static partial class Program
             };
             try
             {
+                var keyboardState = (byte[])originalKeyboardState.Clone();
+                keyboardState[NativeMethods.VK_CONTROL] = 0;
+                keyboardState[NativeMethods.VK_SHIFT] = 0;
+                AssertEqual("fixture starts with unmodified keys", SetKeyboardState(keyboardState), true);
                 // Exercise the production controls without running the app's global startup and shutdown.
                 NativeMethods.SetWindowLongPtrW(host, NativeMethods.GWLP_USERDATA, GCHandle.ToIntPtr(handle));
                 type.GetField("_hwnd", Instance)!.SetValue(viewer, host);
@@ -83,7 +96,7 @@ internal static partial class Program
                 mainPane.Create(host, NativeMethods.GetModuleHandleW(null));
                 type.GetField("_mainPane", Instance)!.SetValue(viewer, mainPane);
                 type.GetMethod("RestoreFileSessionLayout", Instance)!.Invoke(viewer, [snapshot]);
-                AssertEqual("fixture observes native button clicks", NativeMethods.SetWindowSubclass(host, recordClicks, 1, 0), true);
+                AssertEqual("fixture subclasses the main host", NativeMethods.SetWindowSubclass(host, hostSubclass, 1, 0), true);
 
                 var activeBranches = (IList)type.GetField("_detachedSearchBranches", Instance)!.GetValue(viewer)!;
                 AssertEqual("all Detached windows restored", activeBranches.Count, branches.Length);
@@ -118,14 +131,16 @@ internal static partial class Program
                 var captured = (SavedFileSession)type.GetMethod("CaptureFileSession", Instance)!.Invoke(viewer, [null])!;
                 AssertKeyboardPaneSelection(rootBranch, "main", mainPane);
                 AssertKeyboardPaneSelection(activeBranches[0]!, "Detached");
+                AssertWindowFocusRestore(mainPane, activeBranches[0]!, activeBranches[1]!);
                 return captured;
             }
             finally
             {
-                NativeMethods.RemoveWindowSubclass(host, recordClicks, 1);
+                NativeMethods.RemoveWindowSubclass(host, hostSubclass, 1);
                 type.GetMethod("DisposeResources", Instance)!.Invoke(viewer, null);
                 NativeMethods.DestroyWindow(host);
                 handle.Free();
+                SetKeyboardState(originalKeyboardState);
             }
 
             void AssertHorizontalFocus(object level, string label)
@@ -379,6 +394,121 @@ internal static partial class Program
                 {
                     AssertEqual(label + " selects exactly one row", target.TryGetSelectedRowKeys(out var keys) && keys.Count == 1, true);
                     AssertEqual(label + " selects the expected source row", keys[0], expected);
+                }
+            }
+
+            void AssertWindowFocusRestore(ViewportPaneWindow mainPane, object firstBranch, object secondBranch)
+            {
+                IntPtr first = ((DetachedFilterWindow)firstBranch.GetType().GetProperty("Window")!.GetValue(firstBranch)!).Hwnd;
+                IntPtr second = ((DetachedFilterWindow)secondBranch.GetType().GetProperty("Window")!.GetValue(secondBranch)!).Hwnd;
+                object firstLevel = GetFirstLevel(firstBranch);
+                var results = (ViewportPaneWindow)firstLevel.GetType().GetField("ResultsPane")!.GetValue(firstLevel)!;
+                IntPtr search = GetControl(GetFirstLevel(secondBranch), "SearchEdit");
+                var reader = new FilteredProjectedViewport(LogSearchBuilder.BuildFilteredReader(logPath, Encoding.UTF8, 0, "event"));
+                reader.ReadFromRowOrdinal(0, results.VisibleDataLineCount);
+                results.SetReader(reader, results.VisibleDataLineCount);
+                AssertEqual("log starts with a selection", mainPane.TryGetSelectedRowKeys(out var selected), true);
+                SavedViewportState view = mainPane.CaptureSessionView()!;
+
+                NativeMethods.SetFocus(mainPane.Hwnd);
+                NativeMethods.SetFocus(results.Hwnd);
+                NativeMethods.SetFocus(search);
+                NativeMethods.SendMessageW(search, NativeMethods.EM_SETSEL, new IntPtr(1), new IntPtr(3));
+                Activate(host, mainPane.Hwnd, "main restores its log after visiting Detached");
+                AssertEqual("reactivation preserves log selection", mainPane.TryGetSelectedRowKeys(out var restored) && restored.SequenceEqual(selected), true);
+                AssertEqual("reactivation preserves log position", mainPane.CaptureSessionView()!.SourceOffset, view.SourceOffset);
+                Activate(first, results.Hwnd, "first Detached restores its unselected results");
+                AssertEqual("reactivation does not create a selection", results.HasSelection, false);
+                Activate(second, search, "second Detached restores its search edit");
+                NativeMethods.SendMessageW(search, NativeMethods.EM_GETSEL, out int selectionStart, out int selectionEnd);
+                AssertEqual("search keeps the selected text range", (selectionStart, selectionEnd), (1, 3));
+
+                IntPtr instance = NativeMethods.GetModuleHandleW(null);
+                type.GetMethod("CreateParserControls", Instance)!.Invoke(viewer, [instance]);
+                IntPtr combo = (IntPtr)type.GetField("_parserCombo", Instance)!.GetValue(viewer)!;
+                IntPtr paste = (IntPtr)type.GetField("_pasteButton", Instance)!.GetValue(viewer)!;
+                IntPtr auxiliary = NativeMethods.CreateWindowExW(
+                    0, "STATIC", string.Empty, NativeMethods.WS_OVERLAPPEDWINDOW, -10000, -10000, 400, 240,
+                    host, IntPtr.Zero, instance, IntPtr.Zero);
+                AssertEqual("focus fixture creates an auxiliary window", auxiliary != IntPtr.Zero, true);
+                try
+                {
+                    NativeMethods.ShowWindow(auxiliary, NativeMethods.SW_SHOWNOACTIVATE);
+                    NativeMethods.SetFocus(combo);
+                    NativeMethods.SendMessageW(host, NativeMethods.WM_ACTIVATEAPP, IntPtr.Zero, IntPtr.Zero);
+                    NativeMethods.SetFocus(host);
+                    NativeMethods.SetActiveWindow(auxiliary);
+                    NativeMethods.SendMessageW(host, NativeMethods.WM_ACTIVATEAPP, new IntPtr(1), IntPtr.Zero);
+                    Activate(host, combo, "app deactivation captures the parser combo before focus is cleared");
+                    AssertEqual("restoring the parser combo does not reopen its list",
+                        NativeMethods.SendMessageW(combo, NativeMethods.CB_GETDROPPEDSTATE, IntPtr.Zero, IntPtr.Zero), IntPtr.Zero);
+
+                    NativeMethods.SetFocus(paste);
+                    NativeMethods.SetActiveWindow(auxiliary);
+                    NativeMethods.DestroyWindow(auxiliary);
+                    auxiliary = IntPtr.Zero;
+                    Activate(host, paste, "closing an auxiliary window restores the toolbar button");
+                }
+                finally
+                {
+                    if (auxiliary != IntPtr.Zero)
+                    {
+                        NativeMethods.DestroyWindow(auxiliary);
+                    }
+                }
+
+                NativeMethods.SetActiveWindow(first);
+                NativeMethods.SetActiveWindow(host);
+                NativeMethods.SetFocus(paste);
+                DrainRestoreMessages(host);
+                AssertEqual("a control already given focus wins over the pending restore", NativeMethods.GetFocus(), paste);
+
+                NativeMethods.SetActiveWindow(first);
+                NativeMethods.SetActiveWindow(host);
+                NativeMethods.SetFocus(search);
+                DrainRestoreMessages(host);
+                AssertEqual("a stale restore cannot take focus from another window", NativeMethods.GetFocus(), search);
+
+                AssertInvalidTarget(() => NativeMethods.ShowWindow(results.Hwnd, NativeMethods.SW_HIDE),
+                    () => NativeMethods.ShowWindow(results.Hwnd, NativeMethods.SW_SHOWNOACTIVATE), "hidden");
+                AssertInvalidTarget(() => NativeMethods.EnableWindow(results.Hwnd, false),
+                    () => NativeMethods.EnableWindow(results.Hwnd, true), "disabled");
+                AssertInvalidTarget(() => results.Reparent(host), () => results.Reparent(first), "reparented");
+
+                NativeMethods.SetFocus(combo);
+                NativeMethods.SetActiveWindow(first);
+                NativeMethods.DestroyWindow(combo);
+                Activate(host, host, "destroyed control is not restored");
+
+                void AssertInvalidTarget(Action invalidate, Action reset, string scenario)
+                {
+                    NativeMethods.SetFocus(results.Hwnd);
+                    NativeMethods.SetActiveWindow(second);
+                    invalidate();
+                    try
+                    {
+                        Activate(first, first, scenario + " result is not restored");
+                    }
+                    finally
+                    {
+                        reset();
+                    }
+                }
+
+                static void Activate(IntPtr window, IntPtr expected, string message)
+                {
+                    NativeMethods.SetActiveWindow(window);
+                    DrainRestoreMessages(window);
+                    AssertEqual(message, NativeMethods.GetFocus(), expected);
+                }
+
+                static void DrainRestoreMessages(IntPtr window)
+                {
+                    const uint Restore = NativeMethods.WM_APP_RESTORE_WINDOW_FOCUS;
+                    while (PeekMessageW(out var message, window, Restore, Restore, 1))
+                    {
+                        NativeMethods.DispatchMessageW(ref message);
+                    }
                 }
             }
 

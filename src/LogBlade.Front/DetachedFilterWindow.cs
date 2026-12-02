@@ -14,6 +14,7 @@ internal sealed class DetachedFilterWindow : IDisposable
     private readonly IntPtr _ownerHwnd;
     private readonly long _branchId;
     private readonly int _branchNumber;
+    private readonly WindowFocusRestore _focusRestore = new();
     private IntPtr _hwnd;
     private GCHandle _selfHandle;
     private bool _registeredAuxiliary;
@@ -214,6 +215,19 @@ internal sealed class DetachedFilterWindow : IDisposable
                     return AppTheme.HandleControlColor(msg, wParam, lParam, AppTheme.BackgroundBrush);
                 case NativeMethods.WM_SIZE:
                     self.RequestLayout();
+                    return IntPtr.Zero;
+                case NativeMethods.WM_ACTIVATE:
+                    self._focusRestore.OnActivate(hwnd, wParam);
+                    break;
+                case NativeMethods.WM_ACTIVATEAPP when wParam == IntPtr.Zero:
+                    self._focusRestore.OnDeactivate(hwnd);
+                    break;
+                case NativeMethods.WM_APP_RESTORE_WINDOW_FOCUS:
+                    if (!self._suppressCloseRequest)
+                    {
+                        self._focusRestore.Restore(hwnd, wParam);
+                    }
+
                     return IntPtr.Zero;
                 case NativeMethods.WM_COMMAND:
                     NativeMethods.SendMessageW(self._ownerHwnd, msg, wParam, lParam);

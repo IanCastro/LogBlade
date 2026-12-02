@@ -207,7 +207,7 @@ internal sealed partial class ViewerWindow
     private bool _exportWindowOpen;
     private bool _resourcesDisposed;
     private bool _windowStateSaved;
-    private ViewportPaneWindow? _viewportPanePendingFocusRestore;
+    private readonly WindowFocusRestore _focusRestore = new();
     private bool _updatingParserCombo;
     private bool _updatingSearchControls;
     private bool _systemThemeRefreshPending;
@@ -813,8 +813,11 @@ internal sealed partial class ViewerWindow
                 case NativeMethods.WM_SIZE:
                     self.OnSize(wParam.ToInt32());
                     return IntPtr.Zero;
-                case NativeMethods.WM_ACTIVATEAPP:
-                    self.OnAppActivationChanged(wParam != IntPtr.Zero);
+                case NativeMethods.WM_ACTIVATE:
+                    self._focusRestore.OnActivate(hwnd, wParam);
+                    return NativeMethods.DefWindowProcW(hwnd, msg, wParam, lParam);
+                case NativeMethods.WM_ACTIVATEAPP when wParam == IntPtr.Zero:
+                    self._focusRestore.OnDeactivate(hwnd);
                     return NativeMethods.DefWindowProcW(hwnd, msg, wParam, lParam);
                 case NativeMethods.WM_SYSCOLORCHANGE:
                 case NativeMethods.WM_SETTINGCHANGE when wParam == new IntPtr(NativeMethods.SPI_SETHIGHCONTRAST):
@@ -881,8 +884,12 @@ internal sealed partial class ViewerWindow
                 case NativeMethods.WM_APP_PASTE_COMPLETE:
                     self.OnPastedTextLaunchComplete(lParam);
                     return IntPtr.Zero;
-                case NativeMethods.WM_APP_RESTORE_VIEWPORT_FOCUS:
-                    self.RestoreViewportPaneFocus();
+                case NativeMethods.WM_APP_RESTORE_WINDOW_FOCUS:
+                    if (!self._closing)
+                    {
+                        self._focusRestore.Restore(hwnd, wParam);
+                    }
+
                     return IntPtr.Zero;
                 case NativeMethods.WM_APP_REFRESH_SYSTEM_THEME:
                     self.RefreshSystemTheme();
@@ -3802,97 +3809,6 @@ internal sealed partial class ViewerWindow
 
         UpdateLayout();
     }
-
-    private void OnAppActivationChanged(bool active)
-    {
-        if (!active)
-        {
-            _viewportPanePendingFocusRestore = FindFocusedSelectedViewportPane();
-            return;
-        }
-
-        if (_viewportPanePendingFocusRestore is not null &&
-            !NativeMethods.PostMessageW(_hwnd, NativeMethods.WM_APP_RESTORE_VIEWPORT_FOCUS, IntPtr.Zero, IntPtr.Zero))
-        {
-            _viewportPanePendingFocusRestore = null;
-        }
-    }
-
-    private ViewportPaneWindow? FindFocusedSelectedViewportPane()
-    {
-        IntPtr focusedWindow = NativeMethods.GetFocus();
-        if (_mainPane is ViewportPaneWindow mainPane &&
-            mainPane.Hwnd == focusedWindow &&
-            mainPane.IsVisible &&
-            mainPane.HasSelection)
-        {
-            return mainPane;
-        }
-
-        for (int i = 0; i < _activeSearchLevelCount && i < _searchLevels.Count; i++)
-        {
-            if (_searchLevels[i].ResultsPane is ViewportPaneWindow pane &&
-                pane.Hwnd == focusedWindow &&
-                pane.IsVisible &&
-                pane.HasSelection)
-            {
-                return pane;
-            }
-        }
-
-        foreach (SearchBranchState branch in _detachedSearchBranches)
-        {
-            for (int i = 0; i < branch.ActiveLevelCount && i < branch.Levels.Count; i++)
-            {
-                if (branch.Levels[i].ResultsPane is ViewportPaneWindow pane &&
-                    pane.Hwnd == focusedWindow &&
-                    pane.IsVisible &&
-                    pane.HasSelection)
-                {
-                    return pane;
-                }
-            }
-        }
-
-        return null;
-    }
-
-    private void RestoreViewportPaneFocus()
-    {
-        ViewportPaneWindow? pane = _viewportPanePendingFocusRestore;
-        _viewportPanePendingFocusRestore = null;
-        if (pane is null)
-        {
-            return;
-        }
-
-        if (ShouldRestoreViewportFocus(
-            _closing,
-            _configurationWindowOpen,
-            pane.IsVisible,
-            pane.HasSelection,
-            pane.Hwnd,
-            NativeMethods.GetFocus(),
-            _hwnd))
-        {
-            pane.Focus();
-        }
-    }
-
-    internal static bool ShouldRestoreViewportFocus(
-        bool closing,
-        bool configurationWindowOpen,
-        bool paneVisible,
-        bool paneHasSelection,
-        IntPtr paneHwnd,
-        IntPtr currentFocusHwnd,
-        IntPtr mainHwnd) =>
-        !closing &&
-        !configurationWindowOpen &&
-        paneVisible &&
-        paneHasSelection &&
-        paneHwnd != IntPtr.Zero &&
-        (currentFocusHwnd == IntPtr.Zero || currentFocusHwnd == mainHwnd);
 
     private void SaveWindowState()
     {
