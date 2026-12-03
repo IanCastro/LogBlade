@@ -253,6 +253,7 @@ internal static class NativeMethods
     public const int DT_END_ELLIPSIS = 0x8000;
     public const int DT_NOPREFIX = 0x0800;
     public const int WHEEL_DELTA = 120;
+    public const int MK_CONTROL = 0x0008;
     public const int MB_OK = 0x00000000;
     public const int MB_YESNO = 0x00000004;
     public const int MB_YESNOCANCEL = 0x00000003;

@@ -74,6 +74,7 @@ internal static partial class Program
                 AssertEqual($"{label} Alt scroll does not activate results", activations, beforeScroll);
                 AssertEdgeScroll(AssertFirstSelection);
                 AssertEdgeScroll(AssertFirstSelection, altAsKeyDown: true);
+                AssertHorizontalWheel();
 
                 Press(NativeMethods.VK_RIGHT);
                 int rightOffset = pane.CaptureSessionView()!.HorizontalOffset;
@@ -137,6 +138,58 @@ internal static partial class Program
                 if (grid)
                 {
                     AssertWideColumnTraversal();
+                    AssertHiddenCaptureCopy();
+                }
+
+                void AssertHiddenCaptureCopy()
+                {
+                    var results = new FilteredProjectedViewport(LogSearchBuilder.BuildFilteredReader(source, Encoding.UTF8, 0,
+                        new SearchOptions(@"match (?<group>tag \d+)", UseRegex: true, IgnoreCase: false)));
+                    results.ReadFromRowOrdinal(0, pane.VisibleDataLineCount);
+                    pane.SetReader(results, pane.VisibleDataLineCount);
+                    const int TextWidth = 80;
+                    pane.RestoreSessionPresentation(new SavedViewportState
+                    {
+                        ColumnHeaders = [.. results.ColumnHeaders],
+                        ColumnWidths = [4, TextWidth, 64],
+                        HorizontalOffset = TextWidth
+                    });
+
+                    var capturePoint = new IntPtr(40 | (20 << 16));
+                    NativeMethods.SendMessageW(pane.Hwnd, NativeMethods.WM_LBUTTONDBLCLK, IntPtr.Zero, capturePoint);
+                    NativeMethods.SendMessageW(pane.Hwnd, NativeMethods.WM_LBUTTONUP, IntPtr.Zero, capturePoint);
+                    AssertTextSelected();
+                    AssertEqual("copy reads the visible selected word", pane.TryGetTextSelectionForClipboard(false, out string visible), true);
+                    AssertEqual("copy includes only part of the capture", visible, "tag");
+
+                    ViewportRowSelectionKey top = FirstKey();
+                    for (int step = 0; step < TextWidth; step++)
+                    {
+                        Press(NativeMethods.VK_LEFT, alt: true);
+                    }
+
+                    AssertHiddenCapturePayload("Alt+Left");
+                    int wheelDelta = ((TextWidth + 2) / 3) * NativeMethods.WHEEL_DELTA;
+                    Wheel(-wheelDelta, control: true);
+                    AssertEqual("Ctrl+wheel down reveals the capture again", pane.CaptureSessionView()!.HorizontalOffset >= TextWidth, true);
+                    Wheel(wheelDelta, control: true);
+                    AssertHiddenCapturePayload("Ctrl+wheel up");
+
+                    void AssertHiddenCapturePayload(string action)
+                    {
+                        AssertTextSelected();
+                        NativeMethods.GetClientRect(pane.Hwnd, out NativeMethods.RECT bounds);
+                        AssertEqual("the capture is entirely to the right of the viewport", TextWidth * 8 >= bounds.right, true);
+                        AssertEqual(action + " hides the capture at the left edge", pane.CaptureSessionView()!.HorizontalOffset, 0);
+                        AssertEqual("Ctrl+C can build text for the hidden capture", pane.TryGetTextSelectionForClipboard(false, out string hidden), true);
+                        AssertEqual("the hidden capture has the same selected text", hidden, visible);
+                        AssertEqual("Ctrl+Shift+C can build text with the hidden capture header",
+                            pane.TryGetTextSelectionForClipboard(true, out string withHeader), true);
+                        AssertEqual("the copied header belongs to the capture", withHeader, "group\r\ntag");
+                        AssertEqual("copy leaves the horizontal position alone", pane.CaptureSessionView()!.HorizontalOffset, 0);
+                        AssertEqual("copy leaves the row position alone", FirstKey(), top);
+                        AssertTextSelected();
+                    }
                 }
 
                 void AssertWideColumnTraversal()
@@ -197,6 +250,49 @@ internal static partial class Program
                     {
                         AssertEqual("Alt+Ctrl preserves the selected grid column", SelectedColumn(), 1);
                     }
+                }
+
+                void AssertHorizontalWheel()
+                {
+                    const int Notch = NativeMethods.WHEEL_DELTA;
+                    const int HalfNotch = Notch / 2;
+                    IntPtr originalFocus = NativeMethods.GetFocus();
+                    int beforeWheel = activations;
+
+                    Wheel(-HalfNotch, control: true);
+                    AssertOffset(0, "partial Ctrl+wheel does not scroll yet");
+                    Wheel(-HalfNotch, control: true);
+                    AssertOffset(3, "partial Ctrl+wheel deltas accumulate to one notch right");
+                    Wheel(-Notch, control: true);
+                    AssertOffset(6, "Ctrl+wheel down scrolls right");
+                    Wheel(Notch, control: true);
+                    AssertOffset(3, "Ctrl+wheel up scrolls left");
+                    Wheel(Notch * 2, control: true);
+                    AssertOffset(0, "Ctrl+wheel stops at the left edge");
+                    AssertEqual($"{label} Ctrl+wheel does not scroll vertically", FirstKey(), first);
+
+                    Wheel(-HalfNotch, control: true);
+                    ViewportRowSelectionKey threeRowsDown = ((ISelectableViewportReader)pane.Reader!).CurrentRowSelectionKeys[3];
+                    Wheel(-Notch, control: false);
+                    WaitForTop(threeRowsDown);
+                    AssertOffset(0, "ordinary wheel still scrolls vertically");
+                    Wheel(Notch, control: false);
+                    WaitForTop(first);
+                    Wheel(-HalfNotch, control: true);
+                    AssertOffset(0, "ordinary wheel interrupts horizontal accumulation");
+                    Wheel(HalfNotch, control: true);
+
+                    Press(NativeMethods.VK_RIGHT, alt: true, control: true);
+                    Press(NativeMethods.VK_LEFT, alt: true);
+                    Wheel(-Notch, control: true);
+                    AssertOffset(rightEdge, "Ctrl+wheel stops at the right edge");
+                    AssertEqual($"{label} wheel navigation does not change focus", NativeMethods.GetFocus(), originalFocus);
+                    AssertEqual($"{label} wheel navigation does not activate results", activations, beforeWheel);
+                    AssertFirstSelection();
+                    Press(NativeMethods.VK_LEFT, alt: true, control: true);
+
+                    void AssertOffset(int expected, string message) =>
+                        AssertEqual($"{label} {message}", pane.CaptureSessionView()!.HorizontalOffset, expected);
                 }
 
                 void AssertEdgeScroll(Action assertSelection, bool altAsKeyDown = false)
@@ -262,6 +358,9 @@ internal static partial class Program
                 int SelectedColumn() => ((IEnumerable<int>)typeof(ViewportPaneWindow)
                     .GetField("_cellSelectionColumns", BindingFlags.Instance | BindingFlags.NonPublic)!
                     .GetValue(pane)!).Single();
+
+                void Wheel(int delta, bool control) => NativeMethods.SendMessageW(pane.Hwnd, NativeMethods.WM_MOUSEWHEEL,
+                    new IntPtr((delta << 16) | (control ? NativeMethods.MK_CONTROL : 0)), IntPtr.Zero);
 
                 void Press(int key, bool alt = false, bool control = false, bool altAsKeyDown = false)
                 {

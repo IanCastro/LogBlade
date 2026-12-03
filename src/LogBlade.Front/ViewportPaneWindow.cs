@@ -59,6 +59,7 @@ internal sealed class ViewportPaneWindow : IDisposable
     private readonly record struct GridCellKey(ViewportRowSelectionKey RowKey, int ColumnIndex);
 
     private const int WheelLinesPerNotch = 3;
+    private const int WheelCharsPerNotch = 3;
     private const int ScrollRange = 1_000_000;
     private const int VerticalScrollVirtualRows = 4000;
     private const int ColumnResizeHitSlopPx = 4;
@@ -103,6 +104,7 @@ internal sealed class ViewportPaneWindow : IDisposable
     private int _visibleColumnCount = 1;
     private int _visibleLineCount = 1;
     private int _xOffsetChars;
+    private int _horizontalWheelRemainder;
     private bool _isVisible = true;
     private bool _hasAppliedBounds;
     private NativeMethods.RECT _appliedBounds;
@@ -1054,7 +1056,21 @@ internal sealed class ViewportPaneWindow : IDisposable
 
     private void OnMouseWheel(IntPtr wParam)
     {
-        short delta = (short)NativeMethods.HighWord(wParam);
+        int delta = NativeMethods.HighWord(wParam);
+        if ((NativeMethods.LowWord(wParam) & NativeMethods.MK_CONTROL) != 0)
+        {
+            int accumulated = _horizontalWheelRemainder + delta;
+            int notches = accumulated / NativeMethods.WHEEL_DELTA;
+            _horizontalWheelRemainder = accumulated % NativeMethods.WHEEL_DELTA;
+            if (notches != 0)
+            {
+                SetHorizontalOffset(_xOffsetChars - notches * WheelCharsPerNotch, preserveTextSelection: true);
+            }
+
+            return;
+        }
+
+        _horizontalWheelRemainder = 0;
         int steps = (delta / NativeMethods.WHEEL_DELTA) * WheelLinesPerNotch;
         if (steps != 0)
         {
@@ -2318,38 +2334,12 @@ internal sealed class ViewportPaneWindow : IDisposable
         visibleRect = default;
         widthChars = 0;
         if (_reader is not IColumnViewportReader columnReader ||
-            rowIndex < 0 ||
-            columnIndex <= 0)
+            !TryReadGridCellText(columnReader, rowIndex, columnIndex, out text))
         {
             return false;
         }
 
         int[] widths = CalculateColumnWidths(columnReader);
-        if (widths.Length <= 1 || columnIndex >= widths.Length)
-        {
-            return false;
-        }
-
-        if (columnReader.ColumnHeaders.Count > 0)
-        {
-            if (rowIndex >= columnReader.CurrentCells.Count)
-            {
-                return false;
-            }
-
-            IReadOnlyList<string> cells = columnReader.CurrentCells[rowIndex];
-            text = columnIndex < cells.Count ? cells[columnIndex] : string.Empty;
-        }
-        else
-        {
-            if (columnIndex != 0 || rowIndex >= columnReader.CurrentRows.Count)
-            {
-                return false;
-            }
-
-            text = columnReader.CurrentRows[rowIndex];
-        }
-
         NativeMethods.GetClientRect(_hwnd, out NativeMethods.RECT clientRect);
         int firstWidthPx = Math.Max(1, widths[0]) * _charWidth;
         int startChars = 0;
@@ -2377,6 +2367,20 @@ internal sealed class ViewportPaneWindow : IDisposable
         }
 
         return false;
+    }
+
+    private static bool TryReadGridCellText(IColumnViewportReader reader, int rowIndex, int columnIndex, out string text)
+    {
+        text = string.Empty;
+        if (rowIndex < 0 || rowIndex >= reader.CurrentCells.Count ||
+            columnIndex <= 0 || columnIndex >= reader.ColumnHeaders.Count)
+        {
+            return false;
+        }
+
+        IReadOnlyList<string> cells = reader.CurrentCells[rowIndex];
+        text = columnIndex < cells.Count ? cells[columnIndex] : string.Empty;
+        return true;
     }
 
     private bool TryHitTestGridColumn(int x, out int columnIndex)
@@ -5077,61 +5081,56 @@ internal sealed class ViewportPaneWindow : IDisposable
         SetClipboardText(clipboard.ToString());
     }
 
-    private bool TryCopyTextSelectionToClipboard(bool includeHeaders)
+    private bool TryCopyTextSelectionToClipboard(bool includeHeaders) =>
+        TryGetTextSelectionForClipboard(includeHeaders, out string text) && SetClipboardText(text);
+
+    internal bool TryGetTextSelectionForClipboard(bool includeHeaders, out string text)
     {
+        text = string.Empty;
         if (!HasTextSelectionRange)
         {
             return false;
         }
 
+        string sourceText;
         if (_textSelectionContext is ViewportTextSelectionContext context)
         {
-            int globalStart = Math.Clamp(Math.Min(_textSelectionAnchorChar, _textSelectionFocusChar), 0, context.Text.Length);
-            int globalEnd = Math.Clamp(Math.Max(_textSelectionAnchorChar, _textSelectionFocusChar), 0, context.Text.Length);
-            return globalEnd > globalStart &&
-                SetClipboardText(AddTextSelectionHeader(
-                    NormalizeClipboardCell(context.Text.Substring(globalStart, globalEnd - globalStart)),
-                    includeHeaders));
-        }
-
-        if (_textSelectionRowKey is null ||
-            !TryFindCurrentRowIndex(_textSelectionRowKey, out int rowIndex) ||
-            _reader is null ||
-            rowIndex < 0 ||
-            rowIndex >= _reader.CurrentRows.Count)
-        {
-            return false;
-        }
-
-        string text;
-        if (_textSelectionColumnIndex > 0)
-        {
-            if (!TryGetGridCellTextAndRect(
-                    rowIndex,
-                    _textSelectionColumnIndex,
-                    out text,
-                    out _,
-                    out _,
-                    out _))
-            {
-                return false;
-            }
+            sourceText = context.Text;
         }
         else
         {
-            text = _reader.CurrentRows[rowIndex];
+            if (_textSelectionRowKey is null ||
+                !TryFindCurrentRowIndex(_textSelectionRowKey, out int rowIndex) ||
+                _reader is null ||
+                rowIndex < 0 ||
+                rowIndex >= _reader.CurrentRows.Count)
+            {
+                return false;
+            }
+
+            if (_textSelectionColumnIndex > 0)
+            {
+                if (_reader is not IColumnViewportReader columnReader ||
+                    !TryReadGridCellText(columnReader, rowIndex, _textSelectionColumnIndex, out sourceText))
+                {
+                    return false;
+                }
+            }
+            else
+            {
+                sourceText = _reader.CurrentRows[rowIndex];
+            }
         }
 
-        int start = Math.Clamp(Math.Min(_textSelectionAnchorChar, _textSelectionFocusChar), 0, text.Length);
-        int end = Math.Clamp(Math.Max(_textSelectionAnchorChar, _textSelectionFocusChar), 0, text.Length);
+        int start = Math.Clamp(Math.Min(_textSelectionAnchorChar, _textSelectionFocusChar), 0, sourceText.Length);
+        int end = Math.Clamp(Math.Max(_textSelectionAnchorChar, _textSelectionFocusChar), 0, sourceText.Length);
         if (end <= start)
         {
             return false;
         }
 
-        return SetClipboardText(AddTextSelectionHeader(
-            NormalizeClipboardCell(text.Substring(start, end - start)),
-            includeHeaders));
+        text = AddTextSelectionHeader(NormalizeClipboardCell(sourceText.Substring(start, end - start)), includeHeaders);
+        return true;
     }
 
     private void CopyCellSelectionToClipboard(bool includeHeaders)
