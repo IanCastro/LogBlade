@@ -128,6 +128,7 @@ internal static class NativeMethods
     public const int WM_SETICON = 0x0080;
     public const int WM_KEYDOWN = 0x0100;
     public const int WM_KEYUP = 0x0101;
+    public const int WM_CHAR = 0x0102;
     public const int WM_SYSKEYDOWN = 0x0104;
     public const long KEYDOWN_ALT_CONTEXT = 1L << 29;
     public const long KEYDOWN_PREVIOUS_STATE = 1L << 30;
@@ -180,10 +181,18 @@ internal static class NativeMethods
     public const int LB_ITEMFROMPOINT = 0x01A9;
     public const int LB_ERR = -1;
     public const int EM_GETSEL = 0x00B0;
+    public const int EM_GETRECT = 0x00B2;
+    public const int EM_SCROLL = 0x00B5;
+    public const int EM_GETLINECOUNT = 0x00BA;
+    public const int EM_LINEINDEX = 0x00BB;
+    public const int EM_GETFIRSTVISIBLELINE = 0x00CE;
     public const int EM_SETSEL = 0x00B1;
     public const int EM_SETBKGNDCOLOR = WM_USER + 67;
     public const int EM_SETCHARFORMAT = WM_USER + 68;
+    public const int EM_SETTARGETDEVICE = WM_USER + 72;
     public const int EM_FINDTEXTEXW = WM_USER + 124;
+    public const int EM_GETSCROLLPOS = WM_USER + 221;
+    public const int EM_SETSCROLLPOS = WM_USER + 222;
     public const int SCF_SELECTION = 0x0001;
     public const int SCF_ALL = 0x0004;
     public const int FR_DOWN = 0x00000001;
@@ -219,6 +228,7 @@ internal static class NativeMethods
     public const int SB_VERT = 1;
     public const int SIF_RANGE = 0x0001;
     public const int SIF_PAGE = 0x0002;
+    public const int SIF_DISABLENOSCROLL = 0x0008;
     public const int SIF_POS = 0x0004;
     public const int SIF_TRACKPOS = 0x0010;
     public const int TRANSPARENT = 1;
@@ -232,11 +242,14 @@ internal static class NativeMethods
     public const int FW_NORMAL = 400;
     public const int FW_BOLD = 700;
     public const int SYSTEM_FIXED_FONT = 16;
+    public const int LOGPIXELSX = 88;
     public const int DT_LEFT = 0x0000;
     public const int DT_CENTER = 0x0001;
     public const int DT_RIGHT = 0x0002;
     public const int DT_VCENTER = 0x0004;
+    public const int DT_WORDBREAK = 0x0010;
     public const int DT_SINGLELINE = 0x0020;
+    public const int DT_CALCRECT = 0x0400;
     public const int DT_END_ELLIPSIS = 0x8000;
     public const int DT_NOPREFIX = 0x0800;
     public const int WHEEL_DELTA = 120;
@@ -311,6 +324,7 @@ internal static class NativeMethods
     public const int VK_CONTROL = 0x11;
     public const int VK_SHIFT = 0x10;
     public const int VK_MENU = 0x12;
+    public const int VK_BACK = 0x08;
     public const int VK_TAB = 0x09;
     public const int VK_RETURN = 0x0D;
     public const int VK_ESCAPE = 0x1B;
@@ -899,6 +913,9 @@ internal static class NativeMethods
     public static extern IntPtr CreateCompatibleDC(IntPtr hdc);
 
     [DllImport("gdi32.dll")]
+    public static extern int GetDeviceCaps(IntPtr hdc, int index);
+
+    [DllImport("gdi32.dll")]
     public static extern IntPtr CreateCompatibleBitmap(IntPtr hdc, int cx, int cy);
 
     [DllImport("gdi32.dll")]
@@ -947,6 +964,10 @@ internal static class NativeMethods
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern bool GetScrollInfo(IntPtr hwnd, int nBar, ref SCROLLINFO lpsi);
 
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool ShowScrollBar(IntPtr hWnd, int bar, [MarshalAs(UnmanagedType.Bool)] bool show);
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern int MessageBoxW(IntPtr hWnd, string lpText, string lpCaption, int uType);
 
@@ -977,6 +998,9 @@ internal static class NativeMethods
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern IntPtr SendMessageW(IntPtr hWnd, uint Msg, IntPtr wParam, ref RECT lParam);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr SendMessageW(IntPtr hWnd, uint Msg, IntPtr wParam, ref POINT lParam);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern IntPtr SendMessageW(IntPtr hWnd, uint Msg, out int wParam, out int lParam);

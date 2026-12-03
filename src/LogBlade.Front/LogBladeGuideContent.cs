@@ -13,12 +13,10 @@ internal static class LogBladeGuideContent
             """
 PARSERS
 
-Choose a saved parser from the top bar. Use Configure parsers... to create, edit,
-reorder, import or export parser rules.
+Choose a saved parser from the top bar. Use Configure parsers... to create, edit, reorder, import or export parser rules.
 
 Set File name Regex to select a parser automatically when a matching file opens.
-The Regex matches the complete file name, including its extension, without regard
-to letter case. When several parsers match, the first one in the list is selected.
+The Regex matches the complete file name, including its extension, without regard to letter case. When several parsers match, the first one in the list is selected.
 
 A parser runs its stages in order:
   Regex           Extracts and formats the first Regex match.
@@ -28,9 +26,7 @@ A parser runs its stages in order:
 
 The Before and Preview fields show the input and output of the stage being edited.
 
-Regex Display, Regex Replace and JSON share LogBlade output templates such as
-$0, ${name} and ${upper:name}. Use the .* button for the supported Regex and
-template syntax.
+Regex Display, Regex Replace and JSON share LogBlade output templates such as $0, ${name} and ${upper:name}. Use the .* button for the supported Regex and template syntax.
 """),
         new(
             "Filter in stages",
@@ -43,18 +39,13 @@ Each Filter keeps matching lines and passes them to the next stage.
 Filters saved in a parser run automatically and appear locked in the viewer.
 Later parser stages receive only the lines kept by the previous Filter.
 
-Filters added while viewing a log are temporary and editable. They refine the
-result immediately above them without changing the saved parser.
+Filters added while viewing a log are temporary and editable. They refine the result immediately above them without changing the saved parser.
 
-The view button at the start of an active Filter row shows or hides that Filter's
-input view. Hiding an input view does not discard its results.
+The view button at the start of an active Filter row shows or hides that Filter's input view. Hiding an input view does not discard its results.
 
-The detach button moves a temporary Filter and every Filter below it to another
-window. In a detached window, the first branch button returns or swaps the branch;
-later Filter buttons can create nested branches from different earlier results.
+The detach button moves a temporary Filter and every Filter below it to another window. In a detached window, the first branch button returns or swaps the branch; later Filter buttons can create nested branches from different earlier results.
 
-The first branch button uses Reattach when the parent has no continuation. When
-both sides contain Filters, it changes to Swap with main or Swap with parent.
+The first branch button uses Reattach when the parent has no continuation. When both sides contain Filters, it changes to Swap with main or Swap with parent.
 Closing a branch also closes its branches below it after confirmation.
 """),
         new(
@@ -63,12 +54,9 @@ Closing a branch also closes its branches below it after confirmation.
             """
 LARGE AND CHANGING LOGS
 
-Large files start displaying quickly. The view updates when a file grows, is
-cleared, reduced or replaced.
+Large files start displaying quickly. The view updates when a file grows, is cleared, reduced or replaced.
 
-Very long lines stay intact when filtered, selected, copied or exported, even when
-they wrap across several rows on screen. Line breaks created by a parser are
-preserved in displayed, copied and exported output.
+Very long lines stay intact when filtered, selected, copied or exported, even when they wrap across several rows on screen. Line breaks created by a parser are preserved in displayed, copied and exported output.
 """),
         new(
             "Highlight important records",
@@ -76,11 +64,9 @@ preserved in displayed, copied and exported output.
             """
 HIGHLIGHTING
 
-Highlighting applies visual rules to matching lines. Rules are evaluated in order;
-the first matching rule controls background, text color, bold and italic.
+Highlighting applies visual rules to matching lines. Rules are evaluated in order; the first matching rule controls background, text color, bold and italic.
 
-Highlighting changes only presentation. It does not alter parser output, Filter
-matches, copied text or exported data.
+Highlighting changes only presentation. It does not alter parser output, Filter matches, copied text or exported data.
 """),
         new(
             "Select, synchronize and copy",
@@ -88,30 +74,21 @@ matches, copied text or exported data.
             """
 NAVIGATION AND COPY
 
-On the top toolbar, Left and Right move focus. Enter activates the focused
-button or opens the parser list.
+On the top toolbar, Left and Right move focus. Enter activates the focused button or opens the parser list.
 Ctrl+Tab focuses the next visible pane in this window. Ctrl+Shift+Tab goes back.
-From a Filter row, Ctrl+Tab focuses that row's results or the next available
-results below.
+From a Filter row, Ctrl+Tab focuses that row's results or the next available results below.
 Ctrl+Shift+Tab focuses the nearest available pane above the row.
 Both skip hidden or disabled panes and wrap within the same window.
-On a Filter row, Up and Down focus the same control on the previous or next
-available row. Ctrl+Up and Ctrl+Down also work.
-Left and Right move across a Filter row. In the text field, press Left at the
-start or Right at the end to focus the neighboring control.
+On a Filter row, Up and Down focus the same control on the previous or next available row. Ctrl+Up and Ctrl+Down also work.
+Left and Right move across a Filter row. In the text field, press Left at the start or Right at the end to focus the neighboring control.
 Press Enter or Space to activate the focused Filter button or checkbox.
-Up and Down move between rows. Left and Right scroll the log or move between
-cells in the results. Hold Alt with an arrow key to scroll without changing
-selection, or Alt+Ctrl with an arrow key to jump to that edge.
-Ctrl+Left and Ctrl+Right jump to the log's horizontal edges or select the first
-and last data columns in the results.
+Up and Down move between rows. Left and Right scroll the log or move between cells in the results. Hold Alt with an arrow key to scroll without changing selection, or Alt+Ctrl with an arrow key to jump to that edge.
+Ctrl+Left and Ctrl+Right jump to the log's horizontal edges or select the first and last data columns in the results.
 
 Clicking a Filter result synchronizes the main viewer and the results above it.
-A single click selects a row or cell. Double-click starts text selection, which can
-be dragged across wrapped or parser-generated lines.
+A single click selects a row or cell. Double-click starts text selection, which can be dragged across wrapped or parser-generated lines.
 
-Ctrl+C copies the selection. Ctrl+Shift+C includes column headers when copying
-Filter results. For content kept in memory, Delete removes selected source lines.
+Ctrl+C copies the selection. Ctrl+Shift+C includes column headers when copying Filter results. For content kept in memory, Delete removes selected source lines.
 """),
         new(
             "Save and export output",
@@ -121,8 +98,7 @@ SAVING AND EXPORT
 
 Ctrl+S saves the final filtered result, or the parsed viewer when no Filter is active.
 
-Ctrl+Shift+S opens Export so you can choose the source, Text, TSV or CSV format,
-and the available columns.
+Ctrl+Shift+S opens Export so you can choose the source, Text, TSV or CSV format, and the available columns.
 """)
     ];
 
@@ -146,17 +122,13 @@ OPENING DATA
 
 Open... loads a log file in the current window.
 Paste loads clipboard text into memory without creating a temporary file.
-For content kept in memory, Ctrl+Shift+V appends clipboard lines. Files remain
-read-only.
+For content kept in memory, Ctrl+Shift+V appends clipboard lines. Files remain read-only.
 
 PARSERS
 
-Choose a saved parser from the top bar. Use Configure parsers... to create,
-edit, reorder, import or export parser rules.
+Choose a saved parser from the top bar. Use Configure parsers... to create, edit, reorder, import or export parser rules.
 
-File name Regex can select a parser automatically when a matching file opens. It
-matches the complete file name, including the extension, without regard to letter
-case. The first matching parser in the configured order is selected.
+File name Regex can select a parser automatically when a matching file opens. It matches the complete file name, including the extension, without regard to letter case. The first matching parser in the configured order is selected.
 
 A parser runs its stages in order:
   Regex           Extracts and formats the first Regex match.
@@ -164,8 +136,7 @@ A parser runs its stages in order:
   JSON            Formats JSON properties using an output template.
   Filter          Keeps only matching lines.
 
-Regex Display, Regex Replace and JSON share LogBlade output templates such as
-$0, ${name} and ${upper:name}.
+Regex Display, Regex Replace and JSON share LogBlade output templates such as $0, ${name} and ${upper:name}.
 
 FILTERING IN STAGES
 
@@ -174,62 +145,43 @@ Each Filter keeps matching lines and passes them to the next stage.
 Filters saved in a parser run automatically and appear locked in the viewer.
 Later parser stages receive only the lines kept by the previous Filter.
 
-Filters added while viewing a log are temporary and editable. They refine the
-result immediately above them without changing the saved parser.
+Filters added while viewing a log are temporary and editable. They refine the result immediately above them without changing the saved parser.
 
-The view button at the start of an active Filter row shows or hides that Filter's
-input view. Hiding an input view does not discard its results.
+The view button at the start of an active Filter row shows or hides that Filter's input view. Hiding an input view does not discard its results.
 
-The detach button moves a temporary Filter and every Filter below it to another
-window. In a detached window, the first branch button returns or swaps the branch;
-later Filter buttons can create nested branches from different earlier results.
+The detach button moves a temporary Filter and every Filter below it to another window. In a detached window, the first branch button returns or swaps the branch; later Filter buttons can create nested branches from different earlier results.
 
-The first branch button uses Reattach when the parent has no continuation. When
-both sides contain Filters, it changes to Swap with main or Swap with parent.
+The first branch button uses Reattach when the parent has no continuation. When both sides contain Filters, it changes to Swap with main or Swap with parent.
 Closing a branch also closes its branches below it after confirmation.
 
 LARGE AND CHANGING LOGS
 
-Large files start displaying quickly. The view updates when a file grows, is
-cleared, reduced or replaced.
+Large files start displaying quickly. The view updates when a file grows, is cleared, reduced or replaced.
 
-Very long lines stay intact when filtered, selected, copied or exported, even when
-they wrap across several rows on screen. Line breaks created by a parser are
-preserved in displayed, copied and exported output.
+Very long lines stay intact when filtered, selected, copied or exported, even when they wrap across several rows on screen. Line breaks created by a parser are preserved in displayed, copied and exported output.
 
 HIGHLIGHTING
 
-Highlighting applies visual rules to matching lines. Rules are evaluated in order;
-the first matching rule controls background, text color, bold and italic.
+Highlighting applies visual rules to matching lines. Rules are evaluated in order; the first matching rule controls background, text color, bold and italic.
 Highlighting does not change parser or Filter results.
 
 NAVIGATION AND COPY
 
-On the top toolbar, Left and Right move focus. Enter activates the focused
-button or opens the parser list.
+On the top toolbar, Left and Right move focus. Enter activates the focused button or opens the parser list.
 Ctrl+Tab focuses the next visible pane in this window. Ctrl+Shift+Tab goes back.
-From a Filter row, Ctrl+Tab focuses that row's results or the next available
-results below.
+From a Filter row, Ctrl+Tab focuses that row's results or the next available results below.
 Ctrl+Shift+Tab focuses the nearest available pane above the row.
 Both skip hidden or disabled panes and wrap within the same window.
-On a Filter row, Up and Down focus the same control on the previous or next
-available row. Ctrl+Up and Ctrl+Down also work.
-Left and Right move across a Filter row. In the text field, press Left at the
-start or Right at the end to focus the neighboring control.
+On a Filter row, Up and Down focus the same control on the previous or next available row. Ctrl+Up and Ctrl+Down also work.
+Left and Right move across a Filter row. In the text field, press Left at the start or Right at the end to focus the neighboring control.
 Press Enter or Space to activate the focused Filter button or checkbox.
-Up and Down move between rows. Left and Right scroll the log or move between
-cells in the results. Hold Alt with an arrow key to scroll without changing
-selection, or Alt+Ctrl with an arrow key to jump to that edge.
-Ctrl+Left and Ctrl+Right jump to the log's horizontal edges or select the first
-and last data columns in the results.
+Up and Down move between rows. Left and Right scroll the log or move between cells in the results. Hold Alt with an arrow key to scroll without changing selection, or Alt+Ctrl with an arrow key to jump to that edge.
+Ctrl+Left and Ctrl+Right jump to the log's horizontal edges or select the first and last data columns in the results.
 
 Clicking a Filter result synchronizes the main viewer and the results above it.
-A single click selects a row or cell. Double-click starts text selection, which can
-be dragged across wrapped or parser-generated lines.
+A single click selects a row or cell. Double-click starts text selection, which can be dragged across wrapped or parser-generated lines.
 
-Ctrl+C copies the selection. Ctrl+Shift+C includes column headers when copying
-Filter results. For content kept in memory, Delete removes selected source lines
-from the viewer or any Filter result. Text selections are not deleted.
+Ctrl+C copies the selection. Ctrl+Shift+C includes column headers when copying Filter results. For content kept in memory, Delete removes selected source lines from the viewer or any Filter result. Text selections are not deleted.
 
 SAVING AND EXPORT
 

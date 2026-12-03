@@ -82,6 +82,7 @@ internal static partial class Program
             Run("portable configuration paths", () => RunPortableConfigurationPaths(tempRoot));
             Run("regex reference content", RunRegexReferenceContent);
             Run("LogBlade guide content", RunLogBladeGuideContent);
+            Run("LogBlade guide keyboard navigation", RunLogBladeGuideKeyboardNavigation);
             Console.WriteLine("Front smoke tests passed.");
             return 0;
         }
