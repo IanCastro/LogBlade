@@ -35,7 +35,7 @@ internal sealed class LogBladeGuideWindow : IDisposable
     private IntPtr _formatDevice;
     private GCHandle _selfHandle;
     private bool _registeredAuxiliary;
-    private bool _selectingFullGuideText;
+    private bool _selectingGuideText;
     private int _featureScroll;
     private int _featureScrollX;
     private int _featureContentHeight;
@@ -569,7 +569,7 @@ internal sealed class LogBladeGuideWindow : IDisposable
     private void ShowPage(GuidePage page)
     {
         _page = page;
-        _selectingFullGuideText = false;
+        _selectingGuideText = false;
         bool showFeatures = page == GuidePage.KeyFeatures;
         if (showFeatures)
         {
@@ -917,14 +917,14 @@ internal sealed class LogBladeGuideWindow : IDisposable
         FocusFromKeyboard(controls[nextIndex]);
     }
 
-    private bool TryHandleFullGuideTextKey(int key, bool repeated)
+    private bool TryHandleGuideTextKey(int key, bool repeated)
     {
         if (key == NativeMethods.VK_RETURN && !HasNavigationModifier())
         {
             if (!repeated)
             {
-                _selectingFullGuideText = !_selectingFullGuideText;
-                if (_selectingFullGuideText)
+                _selectingGuideText = !_selectingGuideText;
+                if (_selectingGuideText)
                 {
                     IntPtr firstLine = NativeMethods.SendMessageW(_contentEdit, NativeMethods.EM_GETFIRSTVISIBLELINE,
                         IntPtr.Zero, IntPtr.Zero);
@@ -939,13 +939,13 @@ internal sealed class LogBladeGuideWindow : IDisposable
             return true;
         }
 
-        if (key == NativeMethods.VK_ESCAPE && (_selectingFullGuideText || repeated))
+        if (key == NativeMethods.VK_ESCAPE && (_selectingGuideText || repeated))
         {
-            _selectingFullGuideText = false;
+            _selectingGuideText = false;
             return true;
         }
 
-        if (_selectingFullGuideText)
+        if (_selectingGuideText)
         {
             return false;
         }
@@ -1160,7 +1160,7 @@ internal sealed class LogBladeGuideWindow : IDisposable
         _featureDescriptions.Clear();
         _featureRows.Clear();
         _featureScrollX = _featureScroll = _featureContentHeight = _featureWheelRemainder = 0;
-        _selectingFullGuideText = false;
+        _selectingGuideText = false;
         if (_headingFont != IntPtr.Zero)
         {
             NativeMethods.DeleteObject(_headingFont);
@@ -1218,7 +1218,7 @@ internal sealed class LogBladeGuideWindow : IDisposable
         }
         else if (msg == NativeMethods.WM_KILLFOCUS && window is not null && hwnd == window._contentEdit)
         {
-            window._selectingFullGuideText = false;
+            window._selectingGuideText = false;
         }
 
         if (msg is (NativeMethods.WM_SETFOCUS or NativeMethods.WM_KILLFOCUS or NativeMethods.WM_UPDATEUISTATE) &&
@@ -1237,8 +1237,8 @@ internal sealed class LogBladeGuideWindow : IDisposable
         {
             int key = wParam.ToInt32();
             bool repeated = (lParam.ToInt64() & NativeMethods.KEYDOWN_PREVIOUS_STATE) != 0;
-            if (window?._page == GuidePage.FullGuide && hwnd == window._contentEdit &&
-                window.TryHandleFullGuideTextKey(key, repeated))
+            if (window is not null && hwnd == window._contentEdit &&
+                window.TryHandleGuideTextKey(key, repeated))
             {
                 return IntPtr.Zero;
             }
@@ -1250,7 +1250,7 @@ internal sealed class LogBladeGuideWindow : IDisposable
 
             if (key == NativeMethods.VK_TAB && window is not null)
             {
-                window._selectingFullGuideText = false;
+                window._selectingGuideText = false;
                 window.FocusNext(hwnd, IsKeyDown(NativeMethods.VK_SHIFT));
                 return IntPtr.Zero;
             }
@@ -1285,9 +1285,7 @@ internal sealed class LogBladeGuideWindow : IDisposable
         }
 
         if (msg == NativeMethods.WM_CHAR && window is not null && !HasNavigationModifier() &&
-            (wParam == new IntPtr(NativeMethods.VK_BACK) ||
-                (wParam == new IntPtr(NativeMethods.VK_RETURN) &&
-                    (hwnd != window._contentEdit || window._page == GuidePage.FullGuide))))
+            (wParam == new IntPtr(NativeMethods.VK_BACK) || wParam == new IntPtr(NativeMethods.VK_RETURN)))
         {
             return IntPtr.Zero;
         }

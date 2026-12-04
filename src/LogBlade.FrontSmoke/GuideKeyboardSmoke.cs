@@ -99,43 +99,32 @@ internal static partial class Program
 
             Press(NativeMethods.VK_RETURN, repeated: true);
             AssertEqual("repeated Enter does not open a guide page", PageTitle(), LogBladeGuideContent.PageTitle);
+            FocusWith(NativeMethods.VK_UP, links[^2]);
             FocusWith(NativeMethods.VK_RETURN, content);
-            AssertEqual("Enter opens the focused feature", PageTitle(), LogBladeGuideContent.Features[^1].Title);
+            AssertEqual("Enter opens the focused feature", PageTitle(), LogBladeGuideContent.Features[^2].Title);
             AssertEqual("narrow feature details have a horizontal scrollbar", HasHorizontalBar(content), true);
-            ScrollHorizontally(content, NativeMethods.SB_RIGHT);
-            AssertEqual("the details scrollbar reveals the clipped text", TextScroll().x > 0, true);
-            ScrollHorizontally(content, NativeMethods.SB_LEFT);
-            FocusWith(NativeMethods.VK_RIGHT, content);
-            NativeMethods.SendMessageW(content, NativeMethods.EM_GETSEL, out int caret, out _);
-            AssertEqual("Right still moves the rich edit caret", caret > 0, true);
-            FocusWith(NativeMethods.VK_DOWN, content);
-            FocusWith(NativeMethods.VK_UP, content);
-            Press(NativeMethods.VK_A, control: true);
-            NativeMethods.SendMessageW(content, NativeMethods.EM_GETSEL, out int start, out int end);
-            AssertEqual("Ctrl+A still selects guide text", start == 0 && end > 0, true);
+            AssertHorizontalReading();
+            AssertTextReadingNavigation();
 
             FocusWith(NativeMethods.VK_TAB, back);
             FocusWith(NativeMethods.VK_RIGHT, close);
             FocusWith(NativeMethods.VK_LEFT, back);
             FocusWith(NativeMethods.VK_UP, content);
-            FocusWith(NativeMethods.VK_BACK, links[^1]);
+            FocusWith(NativeMethods.VK_BACK, links[^2]);
             AssertEqual("Backspace returns to the feature list", PageTitle(), LogBladeGuideContent.PageTitle);
-            FocusWith(NativeMethods.VK_BACK, links[^1]);
+            FocusWith(NativeMethods.VK_BACK, links[^2]);
 
+            FocusWith(NativeMethods.VK_DOWN, links[^1]);
             FocusWith(NativeMethods.VK_DOWN, fullGuide);
             FocusWith(NativeMethods.VK_RETURN, content);
             AssertEqual("Enter opens the full guide", PageTitle(), "Full guide");
             int narrowLineCount = EditValue(NativeMethods.EM_GETLINECOUNT);
-            var readingCaret = Selection();
             AssertHorizontalThreshold(content, MinimumContentWidth - 1);
             AssertEqual("narrow Full guide widths keep the same line breaks", EditValue(NativeMethods.EM_GETLINECOUNT), narrowLineCount);
             AssertHorizontalThreshold(content, MinimumContentWidth);
             AssertHorizontalThreshold(content, MinimumContentWidth + 1);
             Resize(280, 260);
-            FocusWith(NativeMethods.VK_RIGHT, content);
-            AssertEqual("Right scrolls the Full guide without moving the caret", TextScroll().x > 0 && Selection() == readingCaret, true);
-            FocusWith(NativeMethods.VK_LEFT, content);
-            AssertEqual("Left scrolls the Full guide back", TextScroll().x, 0);
+            AssertHorizontalReading();
             FocusWith(NativeMethods.VK_NEXT, content);
             FocusWith(NativeMethods.VK_RIGHT, content);
             int readingY = TextScroll().y;
@@ -145,52 +134,7 @@ internal static partial class Program
             AssertEqual("widening does not reset vertical reading to the top", readingY > 0 && TextScroll().y > 0, true);
             AssertEqual("full guide reflows when widened", EditValue(NativeMethods.EM_GETLINECOUNT) < narrowLineCount, true);
             Resize(280, 260);
-
-            var initialSelection = Selection();
-            int top = ScrollOffset(content);
-            FocusWith(NativeMethods.VK_DOWN, content);
-            AssertEqual("Down scrolls the full guide", ScrollOffset(content) > top, true);
-            AssertEqual("Down does not move the caret", Selection(), initialSelection);
-            int scrolledPosition = ScrollOffset(content);
-            Press(NativeMethods.VK_NEXT);
-            AssertEqual("Page Down scrolls without changing the selection", ScrollOffset(content) > scrolledPosition && Selection() == initialSelection, true);
-            int pageDown = ScrollOffset(content);
-            Press(NativeMethods.VK_PRIOR);
-            AssertEqual("Page Up scrolls back", ScrollOffset(content) < pageDown, true);
-            Press(NativeMethods.VK_RIGHT, shift: true);
-            AssertEqual("Shift+Right cannot select text in reading mode", Selection(), initialSelection);
-
-            StartKeyboardSelection();
-            Press(NativeMethods.VK_RIGHT, shift: true);
-            AssertEqual("Shift+Right selects after Enter", Selection().End > Selection().Start, true);
-            int beforeExit = ScrollOffset(content);
-            FocusWith(NativeMethods.VK_ESCAPE, content);
-            Press(NativeMethods.VK_ESCAPE, repeated: true);
-            AssertEqual("Esc exits selection without closing or scrolling", NativeMethods.IsWindow(window) && ScrollOffset(content) == beforeExit, true);
-            AssertReadingDown();
-
-            StartKeyboardSelection();
-            beforeExit = ScrollOffset(content);
-            FocusWith(NativeMethods.VK_RETURN, content);
-            AssertEqual("Enter exits selection without scrolling", ScrollOffset(content), beforeExit);
-            AssertReadingDown();
-
-            StartKeyboardSelection();
-            FocusWith(NativeMethods.VK_TAB, back);
-            Press(NativeMethods.VK_TAB, shift: true);
-            AssertEqual("Shift+Tab still returns to the content", NativeMethods.GetFocus(), content);
-            AssertReadingDown();
-            StartKeyboardSelection();
-            Press(NativeMethods.VK_TAB, shift: true);
-            AssertEqual("Shift+Tab from selection moves focus to Close", NativeMethods.GetFocus(), close);
-            FocusWith(NativeMethods.VK_UP, content);
-            AssertReadingDown();
-
-            NativeMethods.SendMessageW(content, NativeMethods.WM_VSCROLL, new IntPtr(NativeMethods.SB_TOP), IntPtr.Zero);
-            var mousePoint = new IntPtr(20 | (12 << 16));
-            NativeMethods.SendMessageW(content, NativeMethods.WM_LBUTTONDBLCLK, new IntPtr(1), mousePoint);
-            NativeMethods.SendMessageW(content, NativeMethods.WM_LBUTTONUP, IntPtr.Zero, mousePoint);
-            AssertEqual("the mouse can select without Enter", Selection().End > Selection().Start, true);
+            AssertTextReadingNavigation();
 
             FocusWith(NativeMethods.VK_TAB, back);
             FocusWith(NativeMethods.VK_RETURN, fullGuide);
@@ -276,6 +220,70 @@ internal static partial class Program
             {
                 NativeMethods.SendMessageW(content, NativeMethods.EM_GETSEL, out int first, out int last);
                 return (first, last);
+            }
+
+            void AssertHorizontalReading()
+            {
+                var caret = Selection();
+                FocusWith(NativeMethods.VK_RIGHT, content);
+                AssertEqual("Right scrolls guide text without moving the caret", TextScroll().x > 0 && Selection() == caret, true);
+                FocusWith(NativeMethods.VK_LEFT, content);
+                AssertEqual("Left scrolls back without moving the caret", TextScroll().x == 0 && Selection() == caret, true);
+            }
+
+            void AssertTextReadingNavigation()
+            {
+                var caret = Selection();
+                int top = ScrollOffset(content);
+                FocusWith(NativeMethods.VK_DOWN, content);
+                AssertEqual("Down scrolls without moving the caret", ScrollOffset(content) > top && Selection() == caret, true);
+                FocusWith(NativeMethods.VK_UP, content);
+                AssertEqual("Up scrolls back without moving the caret", ScrollOffset(content) == top && Selection() == caret, true);
+                Press(NativeMethods.VK_NEXT);
+                int pageDown = ScrollOffset(content);
+                AssertEqual("Page Down scrolls without changing the selection", pageDown > top && Selection() == caret, true);
+                Press(NativeMethods.VK_PRIOR);
+                AssertEqual("Page Up scrolls back without changing the selection", ScrollOffset(content) < pageDown && Selection() == caret, true);
+                Press(NativeMethods.VK_RIGHT, shift: true);
+                AssertEqual("Shift+Right cannot select text in reading mode", Selection(), caret);
+
+                FocusWith(NativeMethods.VK_DOWN, content);
+                StartKeyboardSelection();
+                Press(NativeMethods.VK_RETURN, repeated: true);
+                Press(NativeMethods.VK_RIGHT, shift: true);
+                AssertEqual("Shift+Right selects after Enter", Selection().End > Selection().Start, true);
+                int beforeExit = ScrollOffset(content);
+                FocusWith(NativeMethods.VK_ESCAPE, content);
+                Press(NativeMethods.VK_ESCAPE, repeated: true);
+                AssertEqual("Esc exits selection without closing or scrolling", NativeMethods.IsWindow(window) && ScrollOffset(content) == beforeExit, true);
+                AssertReadingDown();
+
+                StartKeyboardSelection();
+                beforeExit = ScrollOffset(content);
+                FocusWith(NativeMethods.VK_RETURN, content);
+                AssertEqual("Enter exits selection without scrolling", ScrollOffset(content), beforeExit);
+                AssertReadingDown();
+
+                StartKeyboardSelection();
+                FocusWith(NativeMethods.VK_TAB, back);
+                Press(NativeMethods.VK_TAB, shift: true);
+                AssertEqual("Shift+Tab still returns to the content", NativeMethods.GetFocus(), content);
+                AssertReadingDown();
+                StartKeyboardSelection();
+                Press(NativeMethods.VK_TAB, shift: true);
+                AssertEqual("Shift+Tab from selection moves focus to Close", NativeMethods.GetFocus(), close);
+                FocusWith(NativeMethods.VK_UP, content);
+                AssertReadingDown();
+
+                Press(NativeMethods.VK_A, control: true);
+                var all = Selection();
+                AssertEqual("Ctrl+A still selects guide text", all.Start == 0 && all.End > 0, true);
+                NativeMethods.SendMessageW(content, NativeMethods.WM_VSCROLL, new IntPtr(NativeMethods.SB_TOP), IntPtr.Zero);
+                var mousePoint = new IntPtr(20 | (12 << 16));
+                NativeMethods.SendMessageW(content, NativeMethods.WM_LBUTTONDBLCLK, new IntPtr(1), mousePoint);
+                NativeMethods.SendMessageW(content, NativeMethods.WM_LBUTTONUP, IntPtr.Zero, mousePoint);
+                var mouseSelection = Selection();
+                AssertEqual("the mouse can select without Enter", mouseSelection.End > mouseSelection.Start && mouseSelection != all, true);
             }
 
             void StartKeyboardSelection()
