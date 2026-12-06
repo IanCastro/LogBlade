@@ -131,6 +131,8 @@ Alterar um nivel inferior, continuar uma busca, processar append ou retomar um c
 
 - No viewer e nos resultados, `Up/Down` movem a selecao entre linhas. `Left/Right` rolam o viewer um caractere por vez ou movem a selecao entre colunas nos resultados.
 - `Alt` com uma seta rola apenas o pane focado. `Alt+Ctrl+Up/Down` vao ao comeco ou ao fim do conteudo e `Alt+Ctrl+Left/Right` vao as extremidades laterais. Esses atalhos nao modificam a selecao nem sincronizam outros panes.
+- `PgUp/PgDown` movem a selecao pela quantidade de linhas de dados de uma pagina, a partir da linha selecionada, mesmo fora da tela. Sem selecao, partem da primeira linha visivel. O cursor mantem a altura na tela quando possivel, para nos extremos e conserva a coluna nos resultados.
+- `Alt+PgUp/PgDown` rolam uma pagina no pane focado sem mudar a selecao nem sincronizar outros panes. `Ctrl+PgUp/PgDown` nao tem acao nesses panes.
 - No viewer principal, `Ctrl+Left/Right` vao as extremidades laterais sem modificar a selecao. Nos resultados, selecionam a primeira ou a ultima coluna de dados.
 - Quebras de linha geradas pelo parser sao preservadas ao copiar o texto exibido.
 - Segmentos visuais de 4096 caracteres sao reunidos sem inserir quebras de linha.

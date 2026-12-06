@@ -83,6 +83,7 @@ On a Filter row, Up and Down focus the same control on the previous or next avai
 Left and Right move across a Filter row. In the text field, press Left at the start or Right at the end to focus the neighboring control.
 Press Enter or Space to activate the focused Filter button or checkbox.
 Up and Down move between rows. Left and Right scroll the log or move between cells in the results. Hold Alt with an arrow key to scroll without changing selection, or Alt+Ctrl with an arrow key to jump to that edge.
+Page Up and Page Down move the selection by one screenful of rows, starting from the selected row. Hold Alt to scroll by a page without changing selection.
 Ctrl+Left and Ctrl+Right jump to the log's horizontal edges or select the first and last data columns in the results.
 
 Clicking a Filter result synchronizes the main viewer and the results above it.
@@ -176,6 +177,7 @@ On a Filter row, Up and Down focus the same control on the previous or next avai
 Left and Right move across a Filter row. In the text field, press Left at the start or Right at the end to focus the neighboring control.
 Press Enter or Space to activate the focused Filter button or checkbox.
 Up and Down move between rows. Left and Right scroll the log or move between cells in the results. Hold Alt with an arrow key to scroll without changing selection, or Alt+Ctrl with an arrow key to jump to that edge.
+Page Up and Page Down move the selection by one screenful of rows, starting from the selected row. Hold Alt to scroll by a page without changing selection.
 Ctrl+Left and Ctrl+Right jump to the log's horizontal edges or select the first and last data columns in the results.
 
 Clicking a Filter result synchronizes the main viewer and the results above it.

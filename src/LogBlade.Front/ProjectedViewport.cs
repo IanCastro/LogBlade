@@ -316,6 +316,97 @@ internal class ProjectedViewport :
         return CurrentRows;
     }
 
+    public int MovePageSelection(ViewportRowSelectionKey? focus, int focusSegment, int delta, int visibleLines)
+    {
+        ThrowIfDisposed();
+        visibleLines = Math.Max(1, visibleLines);
+        if (_source is FilteredLogRecordSource)
+        {
+            long origin = focus is { } row && TryGetRowOrdinal(row, out long ordinal) ? ordinal : TopRowOrdinal;
+            int visibleIndex = focus is { } key ? Math.Clamp(_selectionKeys.IndexOf(key), 0, visibleLines - 1) : 0;
+            long target = Math.Max(0, origin + delta);
+            ReadFromRowOrdinal(Math.Max(0, target - visibleIndex), visibleLines);
+            return _rows.Count == 0 ? -1 : (int)Math.Clamp(target - TopRowOrdinal, 0, _rows.Count - 1);
+        }
+
+        _visibleLines = visibleLines;
+        int originIndex = 0;
+        if (focus is { } mainRow)
+        {
+            var segment = new ViewportTextSegmentKey(new(mainRow.StartOffset, mainRow.EndOffset), focusSegment);
+            int index = _textSegmentKeys.IndexOf(segment);
+            if (index >= 0)
+            {
+                originIndex = index;
+            }
+            else
+            {
+                PositionAtOffscreenSegment(segment);
+            }
+        }
+
+        // Move to the target first so a short page at either end cannot change the distance.
+        int fromTop = originIndex + delta;
+        if (fromTop < 0)
+        {
+            ReadPrevious(-fromTop);
+        }
+        else if (fromTop > 0)
+        {
+            ReadNext(fromTop);
+        }
+        else
+        {
+            BuildProjection();
+        }
+
+        int preferredIndex = Math.Min(originIndex, visibleLines - 1);
+        if (_textSegmentKeys.Count == 0 || preferredIndex == 0)
+        {
+            return _textSegmentKeys.Count == 0 ? -1 : 0;
+        }
+
+        ViewportTextSegmentKey targetSegment = _textSegmentKeys[0];
+        ReadPrevious(preferredIndex);
+        return _textSegmentKeys.IndexOf(targetSegment);
+    }
+
+    private void PositionAtOffscreenSegment(ViewportTextSegmentKey segment)
+    {
+        if (_source is not LogRecordSource main)
+        {
+            return;
+        }
+
+        // Keep the current position as a fallback if this record no longer exists.
+        LogRecordSource? positioned = main.CloneForWorker();
+        try
+        {
+            positioned.ReadFromOffset(segment.GroupKey.StartOffset, GetSourceWindowCount());
+            if (positioned.CurrentRecords.Count == 0)
+            {
+                return;
+            }
+
+            LogViewportRecord record = positioned.CurrentRecords[0];
+            if (record.Key.StartOffset != segment.GroupKey.StartOffset ||
+                record.Key.EndOffset != segment.GroupKey.EndOffset ||
+                segment.SegmentIndex >= GetVisualRowCount(record.DisplayText))
+            {
+                return;
+            }
+
+            _topVisualIndex = segment.SegmentIndex;
+            _source = positioned;
+            positioned = null;
+            main.Dispose();
+        }
+        finally
+        {
+            positioned?.Dispose();
+        }
+    }
+
     public IReadOnlyList<string> RefreshTail(int count)
     {
         ThrowIfDisposed();
