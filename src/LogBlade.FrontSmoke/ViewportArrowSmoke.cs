@@ -158,6 +158,7 @@ internal static partial class Program
                 {
                     AssertColumnJumpsUseNearestEdge();
                     AssertWideColumnTraversal();
+                    AssertHorizontalSelectionReversal();
                     AssertHiddenCaptureCopy();
                 }
                 else
@@ -570,32 +571,63 @@ internal static partial class Program
                         AssertEqual("Ctrl+Home/End preserve the capture column", SelectedColumn(), 2);
                     }
 
-                    Press(NativeMethods.VK_DOWN);
-                    Press(NativeMethods.VK_END, control: true, shift: true);
-                    WaitForTop(endTop);
-                    AssertSelectionRange(second, last, "Ctrl+Shift+End");
-                    Press(NativeMethods.VK_HOME, control: true);
-                    WaitForTop(first);
-                    Press(NativeMethods.VK_DOWN);
-                    Press(NativeMethods.VK_HOME, control: true, shift: true);
-                    WaitForTop(first);
-                    AssertSelectionRange(first, second, "Ctrl+Shift+Home");
-
-                    Press(NativeMethods.VK_HOME, control: true);
-                    WaitForTop(first);
+                    AssertVerticalSelectionReversal();
                     Press(NativeMethods.VK_HOME);
                     Press(NativeMethods.VK_HOME, alt: true);
                     AssertFirstSelection();
 
-                    void AssertSelectionRange(ViewportRowSelectionKey start, ViewportRowSelectionKey end, string key)
+                    void AssertVerticalSelectionReversal()
                     {
-                        AssertEqual($"{label} {key} extends the row selection",
-                            pane.TryGetSelectedRowKeys(out var keys) && keys.Count > 1 &&
-                            keys[0] == start && keys[^1] == end, true);
-                        if (grid)
+                        using IViewportReader all = pane.Reader!.CloneForWorker();
+                        all.ReadFromPercentage(0d, rows.Length);
+                        var keys = ((ISelectableViewportReader)all).CurrentRowSelectionKeys;
+                        int middle = keys.Count / 2;
+                        (int Up, int Down, string Name)[] shortcuts =
+                        [
+                            (NativeMethods.VK_UP, NativeMethods.VK_DOWN, "Up/Down"),
+                            (NativeMethods.VK_HOME, NativeMethods.VK_END, "Home/End")
+                        ];
+
+                        foreach (var (up, down, name) in shortcuts)
                         {
-                            AssertEqual($"{key} does not extend the selection to other columns", SelectedColumn(), 2);
+                            foreach (bool holdModifiers in new[] { true, false })
+                            {
+                                foreach (bool downFirst in new[] { true, false })
+                                {
+                                    Press(NativeMethods.VK_HOME, control: true);
+                                    WaitForTop(first);
+                                    for (int index = 0; index < middle; index++)
+                                    {
+                                        Press(NativeMethods.VK_DOWN);
+                                        WaitForViewportIdle();
+                                    }
+
+                                    AssertEqual($"{label} selects the middle anchor", SelectedKey(), keys[middle]);
+                                    int beforeJump = activations;
+                                    Jump(downFirst);
+                                    Jump(!downFirst);
+                                    AssertEqual($"{label} vertical extensions keep their synchronization behavior",
+                                        activations, beforeJump + (grid ? 2 : 0));
+
+                                    void Jump(bool forward)
+                                    {
+                                        string scenario = $"{label} Ctrl+Shift+{name} ({(forward ? "to end" : "to start")}, modifiers {(holdModifiers ? "held" : "released")})";
+                                        Press(forward ? down : up, control: true, shift: true, waitForViewportWithModifiers: holdModifiers);
+                                        WaitForTop(forward ? endTop : first);
+                                        var expected = forward ? keys.Skip(middle) : keys.Take(middle + 1);
+                                        AssertEqual($"{scenario} selects only the range from the original anchor",
+                                            pane.TryGetSelectedRowKeys(out var selected) && selected.SequenceEqual(expected), true);
+                                        if (grid)
+                                        {
+                                            AssertEqual($"{scenario} preserves the capture column", SelectedColumn(), 2);
+                                        }
+                                    }
+                                }
+                            }
                         }
+
+                        Press(NativeMethods.VK_HOME, control: true);
+                        WaitForTop(first);
                     }
                 }
 
@@ -971,6 +1003,65 @@ internal static partial class Program
                     }
                 }
 
+                void AssertHorizontalSelectionReversal()
+                {
+                    // The wide-column fixture has three data columns: Text, wide, and tail.
+                    int page = pane.VisibleDataLineCount;
+                    using IViewportReader all = pane.Reader!.CloneForWorker();
+                    all.ReadFromPercentage(0d, rows.Length);
+                    var keys = ((ISelectableViewportReader)all).CurrentRowSelectionKeys;
+
+                    foreach (bool control in new[] { true, false })
+                    {
+                        foreach (var (hideRow, holdModifiers) in new[] { (false, false), (true, true), (true, false) })
+                        {
+                            foreach (bool rightFirst in new[] { true, false })
+                            {
+                                Press(NativeMethods.VK_HOME, control: true);
+                                WaitForTop(keys[0]);
+                                Press(NativeMethods.VK_DOWN);
+                                Press(NativeMethods.VK_DOWN);
+                                Press(NativeMethods.VK_HOME);
+                                Press(NativeMethods.VK_RIGHT);
+                                AssertEqual("column reversal starts on the middle column", SelectedColumn(), 2);
+                                AssertEqual("column reversal starts on the third row", SelectedKey(), keys[2]);
+
+                                int beforeJump = activations;
+                                Jump(rightFirst);
+                                Jump(!rightFirst);
+                                AssertEqual("column reversal does not synchronize other panes", activations, beforeJump);
+
+                                void Jump(bool right)
+                                {
+                                    if (hideRow)
+                                    {
+                                        Press(NativeMethods.VK_HOME, control: true, alt: true);
+                                        WaitForTop(keys[0]);
+                                        Press(NativeMethods.VK_NEXT, alt: true);
+                                        WaitForTop(keys[page]);
+                                    }
+
+                                    int key = control
+                                        ? (right ? NativeMethods.VK_RIGHT : NativeMethods.VK_LEFT)
+                                        : (right ? NativeMethods.VK_END : NativeMethods.VK_HOME);
+                                    Press(key, control: control, shift: true, waitForViewportWithModifiers: holdModifiers);
+                                    WaitForTop(keys[hideRow ? 2 : 0]);
+                                    int[] expected = right ? [2, 3] : [1, 2];
+                                    string shortcuts = control ? "Ctrl+Shift+Left/Right" : "Shift+Home/End";
+                                    string scenario = $"{shortcuts} (right={right}, offscreen={hideRow}, held={holdModifiers})";
+                                    AssertEqual($"{scenario} selects only columns from the original anchor",
+                                        SelectedColumns().Order().SequenceEqual(expected), true);
+                                    AssertEqual($"{scenario} keeps the original row", SelectedKey(), keys[2]);
+                                    if (!right)
+                                    {
+                                        AssertEqual($"{scenario} shows the start of the first column", pane.CaptureSessionView()!.HorizontalOffset, 0);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 void AssertOffscreenLongRecordArrows()
                 {
                     int page = pane.VisibleDataLineCount;
@@ -1204,7 +1295,7 @@ internal static partial class Program
                     new IntPtr((delta << 16) | (control ? NativeMethods.MK_CONTROL : 0)), IntPtr.Zero);
 
                 void Press(int key, bool alt = false, bool control = false, bool altAsKeyDown = false, bool shift = false,
-                    bool systemKeyWithoutAlt = false)
+                    bool systemKeyWithoutAlt = false, bool waitForViewportWithModifiers = false)
                 {
                     if (!control && !altAsKeyDown && !shift)
                     {
@@ -1251,6 +1342,10 @@ internal static partial class Program
                         NativeMethods.SendMessageW(
                             pane.Hwnd, (uint)(systemKey ? NativeMethods.WM_SYSKEYDOWN : NativeMethods.WM_KEYDOWN), new IntPtr(key),
                             new IntPtr(systemKey && alt ? NativeMethods.KEYDOWN_ALT_CONTEXT : 0));
+                        if (waitForViewportWithModifiers)
+                        {
+                            WaitForViewportIdle();
+                        }
                     }
                 }
 

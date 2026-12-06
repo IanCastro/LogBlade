@@ -149,6 +149,7 @@ internal sealed class ViewportPaneWindow : IDisposable
     private int _pendingSearchKeyboardSelectionColumn = -1;
     private long _pendingSearchKeyboardSelectionRowOrdinal = -1;
     private bool _pendingSearchKeyboardSelectionExtend;
+    private bool _pendingSearchKeyboardSelectionReplaceRange;
     private bool _pendingSearchKeyboardSelectionActivate = true;
     private bool _pendingSearchKeyboardSelectionAlignFirstColumnStart;
     private int _selectionMouseDownX;
@@ -3952,7 +3953,8 @@ internal sealed class ViewportPaneWindow : IDisposable
             pendingSelection,
             selectedColumn: selectedColumn,
             extendSelection: extendSelection,
-            activate: activatePendingSelection);
+            activate: activatePendingSelection,
+            replaceRange: extendSelection);
     }
 
     private bool TryHandleControlCellArrowKey(int key, bool extendSelection)
@@ -3997,11 +3999,13 @@ internal sealed class ViewportPaneWindow : IDisposable
                 extendSelection: extendSelection,
                 activate: false,
                 revealNearestEdge: true,
-                alignFirstColumnStart: alignFirstColumnStart);
+                alignFirstColumnStart: alignFirstColumnStart,
+                replaceRange: extendSelection);
         }
 
         int currentRow = ResolveKeyboardCellSelectionFocusRow();
-        return ApplyGridKeyboardSelection(currentRow, targetColumn, extendSelection, activate: false, alignFirstColumnStart);
+        return ApplyGridKeyboardSelection(currentRow, targetColumn, extendSelection, activate: false, alignFirstColumnStart,
+            keepExistingSelection: false);
     }
 
     private bool TryHandleRowVerticalArrowKey(int key, bool extendSelection)
@@ -4423,7 +4427,8 @@ internal sealed class ViewportPaneWindow : IDisposable
         bool synchronizeRow = false,
         bool? revealEdgeToLeft = null,
         bool revealNearestEdge = false,
-        bool alignFirstColumnStart = false)
+        bool alignFirstColumnStart = false,
+        bool replaceRange = false)
     {
         int visibleLines = VisibleDataLineCount;
         long requestedTopOrdinal = rowOrdinal;
@@ -4455,6 +4460,7 @@ internal sealed class ViewportPaneWindow : IDisposable
         _pendingSearchKeyboardSelectionColumn = selectedColumn;
         _pendingSearchKeyboardSelectionRowOrdinal = rowOrdinal;
         _pendingSearchKeyboardSelectionExtend = extendSelection;
+        _pendingSearchKeyboardSelectionReplaceRange = replaceRange;
         _pendingSearchKeyboardSelectionActivate = activate;
         _pendingSearchKeyboardSelectionAlignFirstColumnStart = alignFirstColumnStart;
         return true;
@@ -4468,7 +4474,8 @@ internal sealed class ViewportPaneWindow : IDisposable
         bool extendSelection = false,
         bool activate = true,
         ViewportRowSelectionKey? selectionFocus = null,
-        int selectionFocusSegment = 0)
+        int selectionFocusSegment = 0,
+        bool replaceRange = false)
     {
         ClearPendingSearchKeyboardSelection();
         long requestId = QueueViewportRequest(
@@ -4486,6 +4493,7 @@ internal sealed class ViewportPaneWindow : IDisposable
         _pendingSearchKeyboardSelectionRequestId = requestId;
         _pendingSearchKeyboardSelectionColumn = selectedColumn;
         _pendingSearchKeyboardSelectionExtend = extendSelection;
+        _pendingSearchKeyboardSelectionReplaceRange = replaceRange;
         _pendingSearchKeyboardSelectionActivate = activate;
         return true;
     }
@@ -4502,6 +4510,7 @@ internal sealed class ViewportPaneWindow : IDisposable
         int pendingColumn = _pendingSearchKeyboardSelectionColumn;
         long pendingRowOrdinal = _pendingSearchKeyboardSelectionRowOrdinal;
         bool extendSelection = _pendingSearchKeyboardSelectionExtend;
+        bool replaceRange = _pendingSearchKeyboardSelectionReplaceRange;
         bool activate = _pendingSearchKeyboardSelectionActivate;
         bool alignFirstColumnStart = _pendingSearchKeyboardSelectionAlignFirstColumnStart;
         ClearPendingSearchKeyboardSelection();
@@ -4564,8 +4573,8 @@ internal sealed class ViewportPaneWindow : IDisposable
             return;
         }
 
-        // Plain Shift extension replaces the range even if Ctrl was pressed after the request.
-        bool? keepExistingSelection = pendingSelection == PendingSearchKeyboardSelection.ComputedRow ? false : null;
+        // Edge jumps and computed Shift moves replace the range regardless of the current Ctrl state.
+        bool? keepExistingSelection = replaceRange || pendingSelection == PendingSearchKeyboardSelection.ComputedRow ? false : null;
         if (IsSearchCellSelectionMode && _reader is IColumnViewportReader columnReader)
         {
             int column = pendingColumn > 0
@@ -4611,6 +4620,7 @@ internal sealed class ViewportPaneWindow : IDisposable
         _pendingSearchKeyboardSelectionColumn = -1;
         _pendingSearchKeyboardSelectionRowOrdinal = -1;
         _pendingSearchKeyboardSelectionExtend = false;
+        _pendingSearchKeyboardSelectionReplaceRange = false;
         _pendingSearchKeyboardSelectionActivate = true;
         _pendingSearchKeyboardSelectionAlignFirstColumnStart = false;
     }
