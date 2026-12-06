@@ -328,7 +328,7 @@ internal static partial class Program
                 {
                     AssertEqual(label + " upper result starts without a selection", upper.HasSelection, false);
                     ClickBelowAndReturn(expectedColumns: [1, 2, 3]);
-                    typeof(ViewportPaneWindow).GetMethod("SelectSingleGridCell", PrivatePane)!.Invoke(upper, [0, 2, false]);
+                    typeof(ViewportPaneWindow).GetMethod("SelectSingleGridCell", PrivatePane)!.Invoke(upper, [0, 2, false, true]);
                     ClickBelowAndReturn(expectedColumns: [2]);
                 }
                 finally
@@ -439,7 +439,7 @@ internal static partial class Program
                 AssertEqual(label + " initial focus does not scroll horizontally", pane.CaptureSessionView()!.HorizontalOffset, 0);
 
                 const BindingFlags PrivatePane = BindingFlags.Instance | BindingFlags.NonPublic;
-                typeof(ViewportPaneWindow).GetMethod("SelectSingleGridCell", PrivatePane)!.Invoke(pane, [1, 2, false]);
+                typeof(ViewportPaneWindow).GetMethod("SelectSingleGridCell", PrivatePane)!.Invoke(pane, [1, 2, false, true]);
                 int savedHorizontalOffset = pane.CaptureSessionView()!.HorizontalOffset;
                 TabTo(searchEdit, pane, control: true, shift: false);
                 AssertSelectedRow(pane, reader.CurrentRowSelectionKeys[1]);

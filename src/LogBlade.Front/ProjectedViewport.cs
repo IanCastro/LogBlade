@@ -319,6 +319,36 @@ internal class ProjectedViewport :
         return CurrentRows;
     }
 
+    public void ScrollByLines(int delta, int visibleLines)
+    {
+        ThrowIfDisposed();
+        visibleLines = Math.Max(1, visibleLines);
+        if (visibleLines != _visibleLines)
+        {
+            if (_source is FilteredLogRecordSource)
+            {
+                ReadFromRowOrdinal(TopRowOrdinal + delta, visibleLines);
+                return;
+            }
+
+            _visibleLines = visibleLines;
+            if (_source is LogRecordSource main)
+            {
+                // Keep the current visual segment when rebuilding the source window for the new height.
+                main.ReadFromOffset(main.TopOffset, GetSourceWindowCount());
+            }
+        }
+
+        if (delta >= 0)
+        {
+            ReadNext(delta);
+        }
+        else
+        {
+            ReadPrevious(-delta);
+        }
+    }
+
     public int MovePageSelection(ViewportRowSelectionKey? focus, int focusSegment, int delta, int visibleLines)
     {
         ThrowIfDisposed();

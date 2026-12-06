@@ -27,9 +27,22 @@ internal static partial class Program
             try
             {
                 int activations = 0;
+                List<string> copied = new();
+                List<ViewportRowSelectionKey[]> deleted = new();
+                Action<ViewportPaneWindow>? reloadAfterDelete = null;
                 using var pane = new ViewportPaneWindow(
                     NativeMethods.GetStockObject(NativeMethods.SYSTEM_FIXED_FONT), 16, 8,
-                    onRowActivated: grid ? (_, _) => activations++ : null);
+                    onRowActivated: grid ? (_, _) => activations++ : null,
+                    onDeleteRowsRequested: target =>
+                    {
+                        deleted.Add(target.TryGetSelectedRowKeys(out var selected) ? selected.ToArray() : []);
+                        reloadAfterDelete?.Invoke(target);
+                    },
+                    clipboardWriter: text =>
+                    {
+                        copied.Add(text);
+                        return true;
+                    });
                 pane.Create(host, instance);
                 pane.SetBounds(new NativeMethods.RECT { right = 320, bottom = 190 }, visible: true);
                 ProjectedViewport reader = grid
@@ -83,6 +96,11 @@ internal static partial class Program
                 AssertPageBoundaries();
                 AssertPlainPages();
                 AssertShiftPages();
+                AssertQueuedPages();
+                AssertSelectionCommandsUseCompletedNavigation();
+                AssertClickCancelsPendingNavigation();
+                AssertHorizontalScrollDuringPaging();
+                AssertShiftArrowsIgnoreLateControl();
                 AssertOffscreenPagePlacement();
                 AssertHomeEndNavigation();
                 AssertHomeEndScroll(AssertFirstSelection);
@@ -261,7 +279,8 @@ internal static partial class Program
                     [
                         (NativeMethods.VK_PRIOR, 8, 0),
                         (NativeMethods.VK_NEXT, 8, 0),
-                        (NativeMethods.VK_PRIOR, 5, 2)
+                        (NativeMethods.VK_PRIOR, 5, 2),
+                        (NativeMethods.VK_DOWN, ShortLines - 1, 2)
                     ];
                     foreach (var (key, originIndex, topIndex) in scenarios)
                     {
@@ -275,7 +294,8 @@ internal static partial class Program
                             fresh.ReadNext(topIndex);
                         }
 
-                        int targetIndex = topIndex + originIndex + (key == NativeMethods.VK_PRIOR ? -ShortLines : ShortLines);
+                        int delta = key == NativeMethods.VK_DOWN ? 1 : key == NativeMethods.VK_PRIOR ? -ShortLines : ShortLines;
+                        int targetIndex = topIndex + originIndex + delta;
                         ViewportRowSelectionKey tallFirst = fresh.CurrentRowSelectionKeys[0];
                         ViewportRowSelectionKey origin = fresh.CurrentRowSelectionKeys[originIndex];
                         ViewportRowSelectionKey expectedTop;
@@ -302,9 +322,9 @@ internal static partial class Program
                         AssertEqual($"{label} reader still has the taller page", pane.Reader!.CurrentRows.Count, TallLines);
                         Press(key);
                         WaitForTop(expectedTop);
-                        AssertEqual($"{label} moves exactly four lines from the original selection after shrink", SelectedKey(), expected);
+                        AssertEqual($"{label} moves {delta} lines from the original selection after shrink", SelectedKey(), expected);
                         AssertEqual($"{label} keeps the destination visible after shrink",
-                            ((ISelectableViewportReader)pane.Reader!).CurrentRowSelectionKeys.Contains(expected), true);
+                            ((ISelectableViewportReader)pane.Reader!).CurrentRowSelectionKeys.Take(ShortLines).Contains(expected), true);
                     }
 
                     void ResizeTo(int dataLines)
@@ -774,6 +794,280 @@ internal static partial class Program
                     AssertFirstSelection();
                 }
 
+                void AssertQueuedPages()
+                {
+                    var keys = GetAllViewportKeys();
+                    int page = pane.VisibleDataLineCount;
+                    (int Origin, int First, int Second)[] scenarios =
+                    [
+                        (1, NativeMethods.VK_NEXT, NativeMethods.VK_NEXT),
+                        (keys.Length - 2, NativeMethods.VK_PRIOR, NativeMethods.VK_PRIOR),
+                        (1, NativeMethods.VK_PRIOR, NativeMethods.VK_NEXT),
+                        (keys.Length - 2, NativeMethods.VK_NEXT, NativeMethods.VK_PRIOR)
+                    ];
+                    foreach (var (origin, firstKey, secondKey) in scenarios)
+                    {
+                        foreach (var (firstShift, secondShift) in new[] { (false, false), (true, true), (false, true), (true, false) })
+                        {
+                            SelectPageOrigin(origin);
+                            if (grid)
+                            {
+                                Press(NativeMethods.VK_END);
+                            }
+
+                            int before = activations;
+                            Press(firstKey, shift: firstShift);
+                            Press(secondKey, shift: secondShift);
+                            WaitForViewportIdle();
+
+                            int intermediate = Move(origin, firstKey);
+                            int destination = Move(intermediate, secondKey);
+                            int anchor = secondShift ? (firstShift ? origin : intermediate) : destination;
+                            AssertEqual($"{label} applies rapid pages sequentially from {origin} (Shift: {firstShift}, {secondShift})",
+                                pane.TryGetSelectedRowKeys(out var selected) && selected.SequenceEqual(
+                                    keys.Skip(Math.Min(anchor, destination)).Take(Math.Abs(anchor - destination) + 1)), true);
+                            AssertEqual($"{label} synchronizes each queued page as usual", activations, before + (grid ? 2 : 0));
+                            if (grid)
+                            {
+                                AssertEqual("queued pages preserve the result column", SelectedColumn(), 2);
+                            }
+                        }
+                    }
+
+                    SelectPageOrigin(0);
+                    Press(NativeMethods.VK_NEXT);
+                    Press(NativeMethods.VK_NEXT);
+                    Press(NativeMethods.VK_DOWN);
+                    WaitForTop(first);
+                    AssertEqual($"{label} vertical arrow cancels queued pagination", SelectedKey(), keys[1]);
+
+                    IViewportReader replacement = pane.Reader!.CloneForWorker();
+                    replacement.ReadFromPercentage(0d, page);
+                    Press(NativeMethods.VK_NEXT);
+                    Press(NativeMethods.VK_NEXT);
+                    pane.SetReader(replacement, page);
+                    Press(NativeMethods.VK_NEXT);
+                    WaitForTop(keys[page]);
+                    AssertEqual($"{label} only the new reader's page request applies", SelectedKey(), keys[page]);
+
+                    SelectPageOrigin(0);
+                    Press(NativeMethods.VK_HOME);
+                    Press(NativeMethods.VK_HOME, alt: true);
+                    AssertFirstSelection();
+
+                    int Move(int origin, int key) => Math.Clamp(origin + (key == NativeMethods.VK_NEXT ? page : -page), 0, keys.Length - 1);
+                }
+
+                void AssertSelectionCommandsUseCompletedNavigation()
+                {
+                    var keys = GetAllViewportKeys();
+                    int page = pane.VisibleDataLineCount;
+                    SelectPageOrigin(0);
+                    Press(NativeMethods.VK_HOME);
+                    Press(NativeMethods.VK_NEXT);
+                    Press(NativeMethods.VK_C, control: true);
+                    Press(NativeMethods.VK_C, control: true, shift: true);
+                    Press(NativeMethods.VK_DELETE);
+                    Press(NativeMethods.VK_NEXT);
+                    AssertEqual($"{label} does not copy while the first page is loading", copied.Count, 0);
+                    AssertEqual($"{label} does not delete while the first page is loading", deleted.Count, 0);
+                    WaitForViewportIdle();
+                    AssertEqual($"{label} copy and copy with headers use the first page destination",
+                        copied.SequenceEqual(new[] { rows[page], grid ? "Text\r\n" + rows[page] : rows[page] }), true);
+                    AssertEqual($"{label} delete targets the first page destination", deleted.Single().Single(), keys[page]);
+                    AssertEqual($"{label} the following page runs after the actions", SelectedKey(), keys[Math.Min(2 * page, keys.Length - 1)]);
+
+                    copied.Clear();
+                    deleted.Clear();
+                    SelectPageOrigin(0);
+                    Press(NativeMethods.VK_HOME);
+                    Press(NativeMethods.VK_C, control: true);
+                    AssertEqual($"{label} copy without pending navigation is immediate", copied.Single(), rows[0]);
+                    Press(NativeMethods.VK_DELETE);
+                    AssertEqual($"{label} delete without pending navigation is immediate", deleted.Single().Single(), keys[0]);
+
+                    copied.Clear();
+                    deleted.Clear();
+                    reloadAfterDelete = target =>
+                    {
+                        IViewportReader replacement = target.Reader!.CloneForWorker();
+                        replacement.ReadFromPercentage(0d, page);
+                        target.SetReader(replacement, page);
+                    };
+                    try
+                    {
+                        Press(NativeMethods.VK_NEXT);
+                        Press(NativeMethods.VK_DELETE);
+                        Press(NativeMethods.VK_C, control: true);
+                        Press(NativeMethods.VK_NEXT);
+                        WaitForTop(first);
+                        AssertEqual($"{label} delete runs before replacing the reader", deleted.Single().Single(), keys[page]);
+                        AssertEqual($"{label} copy queued against the deleted content is discarded", copied.Count, 0);
+                        AssertEqual($"{label} the old queue does not select a line in the replacement reader", pane.HasSelection, false);
+                    }
+                    finally
+                    {
+                        reloadAfterDelete = null;
+                    }
+
+                    copied.Clear();
+                    deleted.Clear();
+                    SelectPageOrigin(0);
+                    IViewportReader nextReader = pane.Reader!.CloneForWorker();
+                    nextReader.ReadFromPercentage(0d, page);
+                    Press(NativeMethods.VK_NEXT);
+                    Press(NativeMethods.VK_DELETE);
+                    Press(NativeMethods.VK_C, control: true);
+                    pane.SetReader(nextReader, page);
+                    Press(NativeMethods.VK_NEXT);
+                    WaitForTop(keys[page]);
+                    AssertEqual($"{label} replaced reader cannot trigger the old copy", copied.Count, 0);
+                    AssertEqual($"{label} replaced reader cannot trigger the old delete", deleted.Count, 0);
+                    SelectPageOrigin(0);
+                    AssertFirstSelection();
+                }
+
+                void AssertClickCancelsPendingNavigation()
+                {
+                    var keys = GetAllViewportKeys();
+                    int page = pane.VisibleDataLineCount;
+                    var point = new IntPtr(64 | (((grid ? 2 : 1) * 16 + 4) << 16));
+                    foreach (bool queueBehindScroll in new[] { false, true })
+                    {
+                        SelectPageOrigin(0);
+                        Press(NativeMethods.VK_HOME, alt: true);
+                        Press(NativeMethods.VK_NEXT, alt: true);
+                        WaitForTop(keys[page]);
+                        AssertEqual($"{label} the arrow starts from an offscreen selection", SelectedKey(), first);
+                        if (queueBehindScroll)
+                        {
+                            Press(NativeMethods.VK_NEXT, alt: true);
+                        }
+
+                        Press(NativeMethods.VK_DOWN);
+                        Press(NativeMethods.VK_C, control: true);
+                        Press(NativeMethods.VK_DELETE);
+                        NativeMethods.SendMessageW(pane.Hwnd, NativeMethods.WM_LBUTTONDOWN, IntPtr.Zero, point);
+                        NativeMethods.SendMessageW(pane.Hwnd, NativeMethods.WM_LBUTTONUP, IntPtr.Zero, point);
+                        AssertEqual($"{label} the click selects the second visible row", SelectedKey(), keys[page + 1]);
+                        WaitForTop(keys[page]);
+                        AssertEqual($"{label} the old navigation cannot replace the clicked row", SelectedKey(), keys[page + 1]);
+                        AssertEqual($"{label} the canceled navigation cannot trigger a copy", copied.Count, 0);
+                        AssertEqual($"{label} the canceled navigation cannot trigger a delete", deleted.Count, 0);
+                    }
+
+                    SelectPageOrigin(0);
+                    Press(NativeMethods.VK_HOME);
+                    AssertFirstSelection();
+                }
+
+                void AssertHorizontalScrollDuringPaging()
+                {
+                    var keys = GetAllViewportKeys();
+                    int page = pane.VisibleDataLineCount;
+                    foreach (Action scrollLeft in new Action[]
+                    {
+                        () => Press(NativeMethods.VK_LEFT, alt: true, control: true),
+                        () => Wheel(120, control: true),
+                        () => NativeMethods.SendMessageW(pane.Hwnd, NativeMethods.WM_HSCROLL, new IntPtr(NativeMethods.SB_LEFT), IntPtr.Zero)
+                    })
+                    {
+                        SelectPageOrigin(0);
+                        Press(NativeMethods.VK_END);
+                        Press(NativeMethods.VK_END, alt: true);
+                        int beforeScroll = pane.CaptureSessionView()!.HorizontalOffset;
+                        Press(NativeMethods.VK_NEXT);
+                        Press(NativeMethods.VK_NEXT);
+                        scrollLeft();
+                        int scrolledOffset = pane.CaptureSessionView()!.HorizontalOffset;
+                        AssertEqual($"{label} the horizontal shortcut actually scrolls left", scrolledOffset < beforeScroll, true);
+                        WaitForViewportIdle();
+                        AssertEqual($"{label} horizontal scroll does not cancel queued pages", SelectedKey(), keys[Math.Min(2 * page, keys.Length - 1)]);
+                        AssertEqual($"{label} queued selection does not undo horizontal scroll", pane.CaptureSessionView()!.HorizontalOffset, scrolledOffset);
+                        if (grid)
+                        {
+                            AssertEqual("queued selection still selects the hidden capture column", SelectedColumn(), 2);
+                        }
+                    }
+
+                    SelectPageOrigin(0);
+                    Press(NativeMethods.VK_HOME);
+                    Press(NativeMethods.VK_NEXT);
+                    Press(NativeMethods.VK_LEFT, alt: true);
+                    WaitForViewportIdle();
+                    AssertEqual($"{label} horizontal scroll at the limit does not cancel the page", SelectedKey(), keys[page]);
+                    SelectPageOrigin(0);
+                    AssertFirstSelection();
+                }
+
+                void AssertShiftArrowsIgnoreLateControl()
+                {
+                    var keys = GetAllViewportKeys();
+                    int page = pane.VisibleDataLineCount;
+                    Press(NativeMethods.VK_END, control: true);
+                    WaitForTop(endTop);
+                    Press(NativeMethods.VK_HOME, control: true, shift: true);
+                    WaitForTop(first);
+                    for (int index = 1; index < page; index++)
+                    {
+                        Press(NativeMethods.VK_DOWN, shift: true);
+                    }
+
+                    Press(NativeMethods.VK_DOWN, shift: true);
+                    WaitWithControl();
+                    AssertEqual($"{label} late Ctrl does not keep the old range when Shift+Down crosses the page",
+                        pane.TryGetSelectedRowKeys(out var acrossBoundary) && acrossBoundary.SequenceEqual(keys.Skip(page)), true);
+
+                    SelectPageOrigin(0);
+                    Press(NativeMethods.VK_END, control: true, shift: true);
+                    WaitForTop(endTop);
+                    Press(NativeMethods.VK_HOME, alt: true, control: true);
+                    WaitForTop(first);
+                    Press(NativeMethods.VK_UP, shift: true);
+                    WaitWithControl();
+                    AssertEqual($"{label} late Ctrl does not keep the old range when the origin is offscreen",
+                        pane.TryGetSelectedRowKeys(out var offscreen) && offscreen.SequenceEqual(keys.Take(keys.Length - 1)), true);
+                    SelectPageOrigin(0);
+                    AssertFirstSelection();
+
+                    void WaitWithControl()
+                    {
+                        AssertEqual("the Shift arrow is still loading", IsViewportWorkerRunning(), true);
+                        var state = new byte[256];
+                        AssertEqual("read modifier state before worker completion", GetKeyboardState(state), true);
+                        byte previousControl = state[NativeMethods.VK_CONTROL];
+                        try
+                        {
+                            state[NativeMethods.VK_CONTROL] |= 0x80;
+                            AssertEqual("press Ctrl before dispatching worker completion", SetKeyboardState(state), true);
+                            WaitForViewportIdle();
+                        }
+                        finally
+                        {
+                            state[NativeMethods.VK_CONTROL] = previousControl;
+                            SetKeyboardState(state);
+                        }
+                    }
+                }
+
+                ViewportRowSelectionKey[] GetAllViewportKeys()
+                {
+                    using IViewportReader all = pane.Reader!.CloneForWorker();
+                    all.ReadFromPercentage(0d, rows.Length);
+                    return ((ISelectableViewportReader)all).CurrentRowSelectionKeys.ToArray();
+                }
+
+                void SelectPageOrigin(int index)
+                {
+                    Press(NativeMethods.VK_HOME, control: true);
+                    WaitForTop(first);
+                    for (int row = 0; row < index; row++)
+                    {
+                        Press(NativeMethods.VK_DOWN);
+                        WaitForViewportIdle();
+                    }
+                }
+
                 void AssertOffscreenPagePlacement()
                 {
                     int page = pane.VisibleDataLineCount;
@@ -1073,6 +1367,12 @@ internal static partial class Program
                     longReader.ReadFromPercentage(0d, page);
                     ViewportRowSelectionKey longKey = longReader.CurrentRowSelectionKeys[4];
                     pane.SetReader(longReader, page);
+                    Press(NativeMethods.VK_DOWN);
+                    Press(NativeMethods.VK_DOWN);
+                    AssertEqual("visible long record is selected", SelectedKey(), longKey);
+                    Press(NativeMethods.VK_DOWN);
+                    WaitForTop(longKey);
+                    AssertEqual("Down scrolls by a segment when the visible record fills the page", SelectedKey(), longKey);
 
                     foreach (int key in new[] { NativeMethods.VK_UP, NativeMethods.VK_DOWN })
                     {
@@ -1350,7 +1650,7 @@ internal static partial class Program
                 }
 
                 bool IsViewportWorkerRunning() => (bool)typeof(ViewportPaneWindow)
-                    .GetField("_viewportWorkerRunning", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .GetProperty("ViewportWorkerRunning", BindingFlags.Instance | BindingFlags.NonPublic)!
                     .GetValue(pane)!;
 
                 void WaitForTop(ViewportRowSelectionKey expected)
