@@ -130,10 +130,14 @@ Alterar um nivel inferior, continuar uma busca, processar append ou retomar um c
 ## Selecao e copia
 
 - No viewer e nos resultados, `Up/Down` movem a selecao entre linhas. `Left/Right` rolam o viewer um caractere por vez ou movem a selecao entre colunas nos resultados.
+- `Up/Down`, com ou sem `Shift`, partem da linha selecionada mesmo fora da tela. No viewer, segmentos visuais de um mesmo registro nao contam como linhas distintas. Nos resultados, a primeira seta lateral em uma coluna com a borda oculta pode trazer a linha de volta e revelar a borda sem mudar a selecao.
+- Ao navegar com as setas a partir de uma selecao fora da tela, o destino aparece na primeira linha visivel quando estava acima e na ultima quando estava abaixo, respeitando os limites do conteudo. Se o destino ja estava visivel, a rolagem vertical nao muda.
 - `Alt` com uma seta rola apenas o pane focado. `Alt+Ctrl+Up/Down` vao ao comeco ou ao fim do conteudo e `Alt+Ctrl+Left/Right` vao as extremidades laterais. Esses atalhos nao modificam a selecao nem sincronizam outros panes.
-- `PgUp/PgDown` movem a selecao pela quantidade de linhas de dados de uma pagina, a partir da linha selecionada, mesmo fora da tela. Sem selecao, partem da primeira linha visivel. O cursor mantem a altura na tela quando possivel, para nos extremos e conserva a coluna nos resultados.
-- `Alt+PgUp/PgDown` rolam uma pagina no pane focado sem mudar a selecao nem sincronizar outros panes. `Ctrl+PgUp/PgDown` nao tem acao nesses panes.
-- No viewer principal, `Ctrl+Left/Right` vao as extremidades laterais sem modificar a selecao. Nos resultados, selecionam a primeira ou a ultima coluna de dados.
+- `PgUp/PgDown` movem a selecao pela quantidade de linhas de dados de uma pagina, mesmo quando a origem esta fora da tela. Se o cursor estiver visivel, mantem sua altura quando possivel. Se estiver fora da tela, o destino aparece pela borda mais proxima ou sem rolagem se ja estiver visivel. Sem selecao, partem da primeira linha visivel. Nos extremos param no limite do conteudo e, nos resultados, conservam a coluna.
+- `Shift+PgUp/PgDown` usam a mesma distancia e estendem a selecao a partir da ancora. Voltar em direcao a ancora reduz a selecao.
+- `Alt+PgUp/PgDown` rolam uma pagina no pane focado sem mudar a selecao nem sincronizar outros panes. As demais combinacoes de modificadores com `PgUp/PgDown` nao tem acao nesses panes.
+- `Home/End` e `Ctrl+Left/Right` vao as extremidades laterais no viewer sem mudar a selecao. Nos resultados, selecionam a primeira ou a ultima coluna de dados na mesma linha; com `Shift`, estendem a selecao de colunas. `Home` e `Ctrl+Left` mostram o inicio da primeira coluna, mesmo quando ela ja esta selecionada. A linha volta pela borda mais proxima se estiver fora da tela, sem sincronizar outros panes. No viewer, `Shift+Home/End` nao tem acao.
+- `Ctrl+Home/End` selecionam a primeira ou a ultima linha do conteudo, mantendo a coluna nos resultados. Com `Shift`, estendem a selecao ate essa linha. `Alt+Home/End` rolam ate as bordas laterais e `Alt+Ctrl+Home/End` ate os extremos verticais, sem mudar a selecao nem sincronizar outros panes.
 - Quebras de linha geradas pelo parser sao preservadas ao copiar o texto exibido.
 - Segmentos visuais de 4096 caracteres sao reunidos sem inserir quebras de linha.
 - Ao copiar varias linhas ou resultados, cada item selecionado continua separado por uma quebra de linha do clipboard.

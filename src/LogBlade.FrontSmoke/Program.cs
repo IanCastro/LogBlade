@@ -60,7 +60,6 @@ internal static partial class Program
             Run("manual search reordering", RunManualSearchReordering);
             Run("detached filter branches", RunDetachedFilterBranches);
             Run("window handle target resolution", RunWindowHandleTargetResolution);
-            Run("shift page selection", RunShiftPageSelection);
             Run("viewport arrow navigation", RunViewportArrowNavigation);
             Run("panel divider resize", RunPanelDividerResize);
             Run("viewport minimum height", RunViewportMinimumHeight);
@@ -1609,42 +1608,6 @@ internal static partial class Program
             new SearchOptions(query, useRegex, ignoreCase, invertMatch),
             showInputPane,
             customResultRatio);
-
-    private static void RunShiftPageSelection()
-    {
-        AssertEqual(
-            "shift page preserves selected row position",
-            ViewportPaneWindow.ResolvePageSelectionTargetIndex(
-                selectedRowIndex: 7,
-                rowCount: 20,
-                originStillVisible: false,
-                direction: 1),
-            7);
-        AssertEqual(
-            "shift page clamps selected row after resize",
-            ViewportPaneWindow.ResolvePageSelectionTargetIndex(
-                selectedRowIndex: 19,
-                rowCount: 8,
-                originStillVisible: false,
-                direction: 1),
-            7);
-        AssertEqual(
-            "shift page up reaches first row at file boundary",
-            ViewportPaneWindow.ResolvePageSelectionTargetIndex(
-                selectedRowIndex: 7,
-                rowCount: 20,
-                originStillVisible: true,
-                direction: -1),
-            0);
-        AssertEqual(
-            "shift page down reaches last row at file boundary",
-            ViewportPaneWindow.ResolvePageSelectionTargetIndex(
-                selectedRowIndex: 7,
-                rowCount: 20,
-                originStillVisible: true,
-                direction: 1),
-            19);
-    }
 
     private static void RunPanelDividerResize()
     {

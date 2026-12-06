@@ -83,8 +83,13 @@ On a Filter row, Up and Down focus the same control on the previous or next avai
 Left and Right move across a Filter row. In the text field, press Left at the start or Right at the end to focus the neighboring control.
 Press Enter or Space to activate the focused Filter button or checkbox.
 Up and Down move between rows. Left and Right scroll the log or move between cells in the results. Hold Alt with an arrow key to scroll without changing selection, or Alt+Ctrl with an arrow key to jump to that edge.
-Page Up and Page Down move the selection by one screenful of rows, starting from the selected row. Hold Alt to scroll by a page without changing selection.
-Ctrl+Left and Ctrl+Right jump to the log's horizontal edges or select the first and last data columns in the results.
+Arrow keys navigate from the selected row even when it is offscreen. The view scrolls only enough to bring the destination into view. In results, Left and Right can reveal the edge of a wide column before moving to the next cell.
+Page Up and Page Down move the selection by one screenful of rows. Hold Shift to extend the selection by the same distance, or hold Alt alone to scroll without changing selection. Other modifier combinations have no effect.
+Paging keeps the cursor at the same height when it starts on screen. If it starts offscreen, the pane scrolls only enough to show the destination.
+Home and End, like Ctrl+Left and Ctrl+Right, jump to the log's horizontal edges or select the first and last data columns in the results.
+In results, Home and Ctrl+Left also show the start of the first data column. Add Shift to extend the selection across columns. These shortcuts scroll vertically only as far as needed to show the selected row.
+Ctrl+Home and Ctrl+End select the first and last rows; add Shift to extend the selection.
+Hold Alt with Home or End to scroll to a horizontal edge without changing selection, or add Ctrl to scroll to the start or end of the content.
 
 Clicking a Filter result synchronizes the main viewer and the results above it.
 A single click selects a row or cell. Double-click starts text selection, which can be dragged across wrapped or parser-generated lines.
@@ -177,8 +182,13 @@ On a Filter row, Up and Down focus the same control on the previous or next avai
 Left and Right move across a Filter row. In the text field, press Left at the start or Right at the end to focus the neighboring control.
 Press Enter or Space to activate the focused Filter button or checkbox.
 Up and Down move between rows. Left and Right scroll the log or move between cells in the results. Hold Alt with an arrow key to scroll without changing selection, or Alt+Ctrl with an arrow key to jump to that edge.
-Page Up and Page Down move the selection by one screenful of rows, starting from the selected row. Hold Alt to scroll by a page without changing selection.
-Ctrl+Left and Ctrl+Right jump to the log's horizontal edges or select the first and last data columns in the results.
+Arrow keys navigate from the selected row even when it is offscreen. The view scrolls only enough to bring the destination into view. In results, Left and Right can reveal the edge of a wide column before moving to the next cell.
+Page Up and Page Down move the selection by one screenful of rows. Hold Shift to extend the selection by the same distance, or hold Alt alone to scroll without changing selection. Other modifier combinations have no effect.
+Paging keeps the cursor at the same height when it starts on screen. If it starts offscreen, the pane scrolls only enough to show the destination.
+Home and End, like Ctrl+Left and Ctrl+Right, jump to the log's horizontal edges or select the first and last data columns in the results.
+In results, Home and Ctrl+Left also show the start of the first data column. Add Shift to extend the selection across columns. These shortcuts scroll vertically only as far as needed to show the selected row.
+Ctrl+Home and Ctrl+End select the first and last rows; add Shift to extend the selection.
+Hold Alt with Home or End to scroll to a horizontal edge without changing selection, or add Ctrl to scroll to the start or end of the content.
 
 Clicking a Filter result synchronizes the main viewer and the results above it.
 A single click selects a row or cell. Double-click starts text selection, which can be dragged across wrapped or parser-generated lines.

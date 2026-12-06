@@ -21,6 +21,9 @@ internal class ProjectedViewport :
     private bool _projectionIncludesEnd;
     private bool _disposed;
 
+    private readonly record struct VisibleSelectionRange(
+        ViewportTextSegmentKey Top, ViewportRowSelectionKey First, ViewportRowSelectionKey Last);
+
     internal readonly record struct ProjectedViewportRow(
         LogViewportRecord Record,
         int VisualIndex,
@@ -322,15 +325,26 @@ internal class ProjectedViewport :
         visibleLines = Math.Max(1, visibleLines);
         if (_source is FilteredLogRecordSource)
         {
-            long origin = focus is { } row && TryGetRowOrdinal(row, out long ordinal) ? ordinal : TopRowOrdinal;
-            int visibleIndex = focus is { } key ? Math.Clamp(_selectionKeys.IndexOf(key), 0, visibleLines - 1) : 0;
+            long previousTop = TopRowOrdinal;
+            long origin = previousTop;
+            int visibleIndex = 0;
+            if (focus is { } row && TryGetRowOrdinal(row, out long ordinal))
+            {
+                origin = ordinal;
+                visibleIndex = _selectionKeys.IndexOf(row);
+            }
+
             long target = Math.Max(0, origin + delta);
-            ReadFromRowOrdinal(Math.Max(0, target - visibleIndex), visibleLines);
+            long targetTop = visibleIndex < 0 || visibleIndex >= visibleLines
+                ? GetNearestTopRowOrdinal(previousTop, target, visibleLines)
+                : Math.Max(0, target - visibleIndex);
+            ReadFromRowOrdinal(targetTop, visibleLines);
             return _rows.Count == 0 ? -1 : (int)Math.Clamp(target - TopRowOrdinal, 0, _rows.Count - 1);
         }
 
         _visibleLines = visibleLines;
         int originIndex = 0;
+        VisibleSelectionRange? revealFrom = null;
         if (focus is { } mainRow)
         {
             var segment = new ViewportTextSegmentKey(new(mainRow.StartOffset, mainRow.EndOffset), focusSegment);
@@ -339,9 +353,14 @@ internal class ProjectedViewport :
             {
                 originIndex = index;
             }
-            else
+
+            if (index < 0 || index >= visibleLines)
             {
-                PositionAtOffscreenSegment(segment);
+                revealFrom = CaptureVisibleSelectionRange(exactSegment: true);
+                if (index < 0 && !TryPositionAtOffscreenSegment(segment))
+                {
+                    revealFrom = null;
+                }
             }
         }
 
@@ -360,6 +379,11 @@ internal class ProjectedViewport :
             BuildProjection();
         }
 
+        if (revealFrom is { } previous)
+        {
+            return RevealSelectionAtNearestEdge(previous, exactSegment: true);
+        }
+
         int preferredIndex = Math.Min(originIndex, visibleLines - 1);
         if (_textSegmentKeys.Count == 0 || preferredIndex == 0)
         {
@@ -371,11 +395,84 @@ internal class ProjectedViewport :
         return _textSegmentKeys.IndexOf(targetSegment);
     }
 
-    private void PositionAtOffscreenSegment(ViewportTextSegmentKey segment)
+    public static long GetNearestTopRowOrdinal(long currentTop, long target, int visibleLines) =>
+        target < currentTop ? target : Math.Max(currentTop, target - (visibleLines - 1));
+
+    public int MoveAdjacentRecordSelection(ViewportRowSelectionKey focus, int focusSegment, int direction, int visibleLines)
+    {
+        ThrowIfDisposed();
+        _visibleLines = Math.Max(1, visibleLines);
+        VisibleSelectionRange? previous = CaptureVisibleSelectionRange(exactSegment: false);
+
+        var segment = new ViewportTextSegmentKey(new(focus.StartOffset, focus.EndOffset), focusSegment);
+        bool found = TryPositionAtOffscreenSegment(segment);
+        if (direction < 0)
+        {
+            ReadPrevious(found ? _topVisualIndex + 1 : 1);
+        }
+        else
+        {
+            ReadNext(found ? GetVisualRowCount(_source.CurrentRecords[0].DisplayText) - _topVisualIndex : 1);
+        }
+
+        return previous is { } range
+            ? RevealSelectionAtNearestEdge(range, exactSegment: false)
+            : _rows.Count == 0 ? -1 : 0;
+    }
+
+    private VisibleSelectionRange? CaptureVisibleSelectionRange(bool exactSegment)
+    {
+        int last = Math.Min(_visibleLines, _rows.Count) - 1;
+        return last < 0 ? null : new VisibleSelectionRange(
+            _textSegmentKeys[0], GetSelectionPosition(0, exactSegment), GetSelectionPosition(last, exactSegment));
+    }
+
+    private ViewportRowSelectionKey GetSelectionPosition(int index, bool exactSegment) =>
+        exactSegment ? _selectionKeys[index] with { SegmentIndex = _textSegmentKeys[index].SegmentIndex } : _selectionKeys[index];
+
+    private int RevealSelectionAtNearestEdge(VisibleSelectionRange previous, bool exactSegment)
+    {
+        if (_rows.Count == 0)
+        {
+            return -1;
+        }
+
+        ViewportRowSelectionKey target = GetSelectionPosition(0, exactSegment);
+        ViewportTextSegmentKey targetSegment = _textSegmentKeys[0];
+        if (target.CompareTo(previous.Last) > 0)
+        {
+            ReadPrevious(_visibleLines - 1);
+        }
+        else if (target.CompareTo(previous.First) < 0 || !TryPositionAtOffscreenSegment(previous.Top))
+        {
+            return 0;
+        }
+        else
+        {
+            BuildProjection();
+        }
+
+        int index = _textSegmentKeys.IndexOf(targetSegment);
+        if (index < 0 && !exactSegment)
+        {
+            // A visible segment may belong to the same selected record.
+            index = _selectionKeys.IndexOf(target);
+        }
+
+        if (index < 0 && TryPositionAtOffscreenSegment(targetSegment))
+        {
+            BuildProjection();
+            index = 0;
+        }
+
+        return index;
+    }
+
+    private bool TryPositionAtOffscreenSegment(ViewportTextSegmentKey segment)
     {
         if (_source is not LogRecordSource main)
         {
-            return;
+            return false;
         }
 
         // Keep the current position as a fallback if this record no longer exists.
@@ -385,7 +482,7 @@ internal class ProjectedViewport :
             positioned.ReadFromOffset(segment.GroupKey.StartOffset, GetSourceWindowCount());
             if (positioned.CurrentRecords.Count == 0)
             {
-                return;
+                return false;
             }
 
             LogViewportRecord record = positioned.CurrentRecords[0];
@@ -393,13 +490,14 @@ internal class ProjectedViewport :
                 record.Key.EndOffset != segment.GroupKey.EndOffset ||
                 segment.SegmentIndex >= GetVisualRowCount(record.DisplayText))
             {
-                return;
+                return false;
             }
 
             _topVisualIndex = segment.SegmentIndex;
             _source = positioned;
             positioned = null;
             main.Dispose();
+            return true;
         }
         finally
         {
