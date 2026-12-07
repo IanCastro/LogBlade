@@ -2852,7 +2852,7 @@ internal sealed partial class ViewerWindow
         }
     }
 
-    private void DeleteSelectedMemoryRows(ViewportPaneWindow pane)
+    private void DeleteSelectedMemoryRows(ViewportPaneWindow pane, bool undoAfterDelete)
     {
         if (_contentSource.IsFile || !pane.TryGetSelectedRowKeys(out IReadOnlyList<ViewportRowSelectionKey> selectedRows))
         {
@@ -2876,14 +2876,14 @@ internal sealed partial class ViewerWindow
                 edit.ViewportOffset,
                 SelectRow: true,
                 SelectionOffset: edit.AnchorOffset);
-            if (!TryApplyMemoryEdit(edit.Content, viewportOffset, navigation))
+            if (!TryApplyMemoryEdit(edit.Content, viewportOffset, navigation, undoAfterEdit: undoAfterDelete))
             {
                 return;
             }
 
             AppLog.Instance.Info(
                 "memory.delete_rows",
-                "completed",
+                undoAfterDelete ? "undone" : "completed",
                 new LogField("source", displayName),
                 new LogField("selectedRowCount", selectedRows.Count.ToString()),
                 new LogField("byteCount", edit.Content.Length.ToString()));
@@ -2908,14 +2908,22 @@ internal sealed partial class ViewerWindow
     private long? GetMemoryEditViewportOffset() =>
         _mainPane is not null && _mainPane.TryGetFirstVisibleSourceOffset(out long offset) ? offset : null;
 
-    private bool TryApplyMemoryEdit(byte[] content, long? viewportOffset, OpenNavigation navigation)
+    private bool TryApplyMemoryEdit(byte[] content, long? viewportOffset, OpenNavigation navigation, bool undoAfterEdit = false)
     {
         if (MemoryContentUndoPoint.Capture(_contentSource, content, viewportOffset) is not MemoryContentUndoPoint undo)
         {
             return false;
         }
 
-        LoadContentSource(LogContentSource.FromMemory(_contentSource.DisplayName, content), navigation, undo);
+        if (undoAfterEdit)
+        {
+            RestoreMemoryEdit(undo);
+        }
+        else
+        {
+            LoadContentSource(LogContentSource.FromMemory(_contentSource.DisplayName, content), navigation, undo);
+        }
+
         return true;
     }
 
@@ -2926,6 +2934,11 @@ internal sealed partial class ViewerWindow
             return;
         }
 
+        RestoreMemoryEdit(undo);
+    }
+
+    private void RestoreMemoryEdit(MemoryContentUndoPoint undo)
+    {
         OpenNavigation navigation = undo.ViewportOffset is long offset
             ? new OpenNavigation(InitialViewportPosition.Offset, offset)
             : default;
