@@ -9104,7 +9104,7 @@ internal sealed partial class ViewerWindow
         }
     }
 
-    private void OnFilteredRowActivated(ViewportPaneWindow pane, ViewportRowSelectionKey rowKey)
+    private void OnFilteredRowActivated(ViewportPaneWindow pane, ViewportRowSelectionKey rowKey, long interactionOrder)
     {
         if (!TryFindSearchLevelByResultsPane(
                 pane,
@@ -9117,18 +9117,18 @@ internal sealed partial class ViewerWindow
             return;
         }
 
-        _mainPane.JumpToFileOffset(rowKey.StartOffset, selectRowAfterLoad: true);
+        _mainPane.SynchronizeToSourceOffset(rowKey.StartOffset, interactionOrder);
         if (detachedBranch is not null)
         {
             foreach (SearchLevelState prefixLevel in GetEffectivePrefixLevels(detachedBranch))
             {
-                prefixLevel.ResultsPane?.SynchronizeToSearchResult(rowKey);
+                prefixLevel.ResultsPane?.SynchronizeToSearchResult(rowKey, interactionOrder);
             }
 
             int detachedUpperCount = Math.Min(sourceIndex, detachedBranch.ActiveLevelCount);
             for (int i = 0; i < detachedUpperCount; i++)
             {
-                detachedBranch.Levels[i].ResultsPane?.SynchronizeToSearchResult(rowKey);
+                detachedBranch.Levels[i].ResultsPane?.SynchronizeToSearchResult(rowKey, interactionOrder);
             }
         }
         else
@@ -9136,7 +9136,7 @@ internal sealed partial class ViewerWindow
             int upperLevelCount = Math.Min(sourceIndex, GetActiveSearchResultCount());
             for (int i = 0; i < upperLevelCount; i++)
             {
-                _searchLevels[i].ResultsPane?.SynchronizeToSearchResult(rowKey);
+                _searchLevels[i].ResultsPane?.SynchronizeToSearchResult(rowKey, interactionOrder);
             }
         }
     }

@@ -126,7 +126,7 @@ Alterar um nivel inferior, continuar uma busca, processar append ou retomar um c
 - Terminadores CR, LF e CRLF pertencentes as linhas removidas tambem sao eliminados. O encoding e o BOM da fonte sao preservados.
 - Depois de qualquer edicao, parser e Filters sao recalculados sobre o novo conteudo. Append posiciona o viewer no final. Delete preserva a primeira linha visivel quando ela nao foi removida; caso contrario, posiciona na primeira linha restante no offset removido.
 - Com foco no viewer ou em um resultado de Filter, `Ctrl+Z` desfaz somente o ultimo append ou delete da fonte em memoria. Os bytes originais e a posicao anterior sao restaurados, sem recuperar a selecao. Campos editaveis mantem o desfazer nativo. Abrir outra fonte limpa esse ponto de desfazer; nao ha refazer.
-- `Ctrl+Z` respeita a ordem dos atalhos do pane. Se vier logo apos um `Del` ainda na fila, desfaz essa exclusao, sem usar um ponto de desfazer anterior.
+- `Ctrl+Z` respeita a ordem dos atalhos do pane. Se vier apos um `Del` ainda na fila, mesmo com copias pendentes entre eles, desfaz essa exclusao, sem usar um ponto de desfazer anterior. Acoes de navegacao e outras edicoes encerram essa associacao.
 
 ## Selecao e copia
 
@@ -135,6 +135,7 @@ Alterar um nivel inferior, continuar uma busca, processar append ou retomar um c
 - Ao navegar com as setas a partir de uma selecao fora da tela, o destino aparece na primeira linha visivel quando estava acima e na ultima quando estava abaixo, respeitando os limites do conteudo. Se o destino ja estava visivel, a rolagem vertical nao muda.
 - `Alt` com uma seta rola apenas o pane focado. `Alt+Ctrl+Up/Down` vao ao comeco ou ao fim do conteudo e `Alt+Ctrl+Left/Right` vao as extremidades laterais. Esses atalhos nao modificam a selecao nem sincronizam outros panes.
 - No mesmo pane, os atalhos de navegacao, selecao, copia e exclusao sao processados na ordem das teclas. Um clique que substitui a selecao, rolagem vertical pelo mouse ou troca de fonte descarta os comandos pendentes. A rolagem horizontal pelo mouse continua independente.
+- Uma sincronizacao dos resultados nao substitui uma acao direta nem uma sincronizacao mais recente no pane de destino.
 - `PgUp/PgDown` movem a selecao pela quantidade de linhas de dados de uma pagina, mesmo quando a origem esta fora da tela. Se o cursor estiver visivel, mantem sua altura quando possivel. Se estiver fora da tela, o destino aparece pela borda mais proxima ou sem rolagem se ja estiver visivel. Sem selecao, partem da primeira linha visivel. Nos extremos param no limite do conteudo e, nos resultados, conservam a coluna.
 - `Shift+PgUp/PgDown` usam a mesma distancia e estendem a selecao a partir da ancora. Voltar em direcao a ancora reduz a selecao.
 - `Alt+PgUp/PgDown` rolam uma pagina no pane focado sem mudar a selecao nem sincronizar outros panes. As demais combinacoes de modificadores com `PgUp/PgDown` nao tem acao nesses panes.
@@ -145,6 +146,7 @@ Alterar um nivel inferior, continuar uma busca, processar append ou retomar um c
 - Ao copiar varias linhas ou resultados, cada item selecionado continua separado por uma quebra de linha do clipboard.
 - Tabs continuam sendo convertidos em um espaco na copia.
 - `Ctrl+Shift+C` inclui os headers correspondentes as colunas copiadas dos resultados de search; no viewer principal, que nao possui headers, equivale a `Ctrl+C`.
+- Uma nova copia por teclado cancela as copias ainda pendentes nos paines da mesma instancia, sem cancelar a navegacao.
 
 ## Exportacao com Ctrl+S
 
