@@ -37,7 +37,7 @@ internal static partial class Program
         for (int i = 0; i < 2; i++)
         {
             SavedFileSession loaded = SavedFileSession.FromJson(WindowStateStore.LoadLastOpenedFileState(statePath)!.Value.Session)!;
-            SavedFileSession captured = RestoreAndReadControls(loaded);
+            SavedFileSession captured = RestoreAndReadControls(loaded, checkPaneCycle: i == 1);
             Save(captured);
 
             var capturedBranches = captured.GetRestorableBranches(2).ToDictionary(branch => branch.Number);
@@ -53,7 +53,7 @@ internal static partial class Program
             WindowStateStore.SavePreservingLastOpenedFileState(statePath, new WindowStateSettings(), fileState);
         }
 
-        SavedFileSession RestoreAndReadControls(SavedFileSession snapshot)
+        SavedFileSession RestoreAndReadControls(SavedFileSession snapshot, bool checkPaneCycle)
         {
             const BindingFlags Instance = BindingFlags.Instance | BindingFlags.NonPublic;
             Type type = typeof(ViewerWindow);
@@ -138,6 +138,11 @@ internal static partial class Program
                 AssertWindowFocusRestore(mainPane, activeBranches[0]!, activeBranches[1]!);
                 AssertFilterClipboardRouting(GetFirstLevel(rootBranch), "main Filter");
                 AssertFilterClipboardRouting(GetFirstLevel(activeBranches[0]!), "Detached Filter");
+                if (checkPaneCycle)
+                {
+                    AssertPaneCycleAcrossWindows(rootBranch, activeBranches, mainPane);
+                }
+
                 return captured;
             }
             finally
@@ -322,7 +327,6 @@ internal static partial class Program
                 IntPtr secondButton = GetControl(levels[1]!, "DetachButton");
                 IntPtr emptyEdit = GetControl(levels[2]!, "SearchEdit");
                 bool hasLogPane = logPane != IntPtr.Zero;
-                IntPtr firstPane = hasLogPane ? logPane : first;
 
                 var keyboardState = new byte[256];
                 AssertEqual("read thread keyboard state", GetKeyboardState(keyboardState), true);
@@ -337,7 +341,6 @@ internal static partial class Program
                     AssertTab(secondEdit, second, "second edit opens its results");
                     AssertTab(secondCheckbox, second, "checkbox opens its results");
                     AssertTab(secondButton, second, "button opens its results");
-                    AssertTab(emptyEdit, firstPane, "empty row wraps to the first pane");
 
                     NativeMethods.ShowWindow(first, NativeMethods.SW_HIDE);
                     AssertTab(firstEdit, second, "first row skips hidden results to focus the next results");
@@ -345,25 +348,16 @@ internal static partial class Program
                     NativeMethods.EnableWindow(first, false);
                     AssertTab(firstEdit, second, "first row skips disabled results to focus the next results");
                     NativeMethods.EnableWindow(first, true);
-                    NativeMethods.ShowWindow(second, NativeMethods.SW_HIDE);
-                    AssertTab(secondEdit, firstPane, "last row wraps when its results are hidden");
-                    AssertTab(first, firstPane, "result cycle skips the hidden next pane");
-                    NativeMethods.ShowWindow(second, NativeMethods.SW_SHOWNOACTIVATE);
 
                     if (hasLogPane)
                     {
                         AssertTab(logPane, first, "log cycles to first results");
-                        NativeMethods.ShowWindow(logPane, NativeMethods.SW_HIDE);
-                        AssertTab(emptyEdit, first, "empty row wraps past the hidden log");
-                        NativeMethods.ShowWindow(logPane, NativeMethods.SW_SHOWNOACTIVATE);
                     }
 
                     AssertTab(first, second, "first results cycle to second results");
-                    AssertTab(second, firstPane, "cycle wraps within the window");
 
                     keyboardState[NativeMethods.VK_SHIFT] |= 0x80;
                     AssertEqual("set thread Ctrl+Shift state", SetKeyboardState(keyboardState), true);
-                    AssertTab(firstEdit, hasLogPane ? logPane : second, "first row goes to the log or wraps to the last results");
                     AssertTab(secondEdit, first, "second edit goes to the previous results");
                     AssertTab(secondCheckbox, first, "checkbox goes to the previous results");
                     AssertTab(secondButton, first, "button goes to the previous results");
@@ -372,38 +366,16 @@ internal static partial class Program
                     NativeMethods.ShowWindow(second, NativeMethods.SW_HIDE);
                     AssertTab(emptyEdit, first, "empty row skips hidden results");
                     NativeMethods.ShowWindow(second, NativeMethods.SW_SHOWNOACTIVATE);
-                    NativeMethods.EnableWindow(first, false);
-                    AssertTab(secondEdit, hasLogPane ? logPane : second, "second row skips disabled results");
-                    NativeMethods.EnableWindow(first, true);
-
                     if (hasLogPane)
                     {
-                        NativeMethods.ShowWindow(logPane, NativeMethods.SW_HIDE);
-                        AssertTab(firstEdit, second, "first row wraps to the last results with the log hidden");
-                        NativeMethods.ShowWindow(logPane, NativeMethods.SW_SHOWNOACTIVATE);
+                        AssertTab(firstEdit, logPane, "first row goes to the log");
+                        NativeMethods.EnableWindow(first, false);
+                        AssertTab(secondEdit, logPane, "second row skips disabled results");
+                        NativeMethods.EnableWindow(first, true);
                         AssertTab(first, logPane, "first results cycle back to the log");
                     }
 
                     AssertTab(second, first, "results still cycle backwards");
-                    AssertTab(firstPane, second, "reverse cycle wraps within the window");
-
-                    if (hasLogPane)
-                    {
-                        NativeMethods.ShowWindow(logPane, NativeMethods.SW_HIDE);
-                    }
-
-                    NativeMethods.ShowWindow(first, NativeMethods.SW_HIDE);
-                    NativeMethods.ShowWindow(second, NativeMethods.SW_HIDE);
-                    AssertTab(firstEdit, firstEdit, "reverse navigation keeps focus when no pane is available");
-                    keyboardState[NativeMethods.VK_SHIFT] &= 0x7F;
-                    AssertEqual("restore thread Ctrl state", SetKeyboardState(keyboardState), true);
-                    AssertTab(emptyEdit, emptyEdit, "forward navigation keeps focus when no pane is available");
-                    NativeMethods.ShowWindow(first, NativeMethods.SW_SHOWNOACTIVATE);
-                    NativeMethods.ShowWindow(second, NativeMethods.SW_SHOWNOACTIVATE);
-                    if (hasLogPane)
-                    {
-                        NativeMethods.ShowWindow(logPane, NativeMethods.SW_SHOWNOACTIVATE);
-                    }
                 }
                 finally
                 {
@@ -423,6 +395,184 @@ internal static partial class Program
                 static IntPtr GetResultsPane(object level) =>
                     ((ViewportPaneWindow)level.GetType().GetField("ResultsPane")!.GetValue(level)!).Hwnd;
             }
+
+            void AssertPaneCycleAcrossWindows(object root, IList detached, ViewportPaneWindow log)
+            {
+                ViewportPaneWindow firstMainResult = GetResultPane(root, 0);
+                ViewportPaneWindow lastMainResult = GetResultPane(root, 1);
+                ViewportPaneWindow firstDetachedResult = GetResultPane(detached[0]!, 0);
+                ViewportPaneWindow lastDetachedResult = GetResultPane(detached[0]!, 1);
+                ViewportPaneWindow nestedResult = GetResultPane(detached[1]!, 0);
+                ViewportPaneWindow lastWindowResult = GetResultPane(detached[2]!, 0);
+                ViewportPaneWindow[] cycle = [log, firstMainResult, lastMainResult, firstDetachedResult,
+                    lastDetachedResult, nestedResult, lastWindowResult];
+                IntPtr nestedHost = NativeMethods.GetParent(nestedResult.Hwnd);
+                IntPtr lastHost = NativeMethods.GetParent(lastWindowResult.Hwnd);
+                IntPtr toolbar = (IntPtr)type.GetField("_pasteButton", Instance)!.GetValue(viewer)!;
+                IntPtr firstMainEdit = GetControl(GetFirstLevel(root), "SearchEdit");
+                IntPtr lastMainEdit = GetControl(GetLevel(root, 1), "SearchEdit");
+                IntPtr emptyMainEdit = GetControl(GetLevel(root, 2), "SearchEdit");
+                IntPtr firstDetachedEdit = GetControl(GetFirstLevel(detached[0]!), "SearchEdit");
+                IntPtr emptyLastWindowEdit = GetControl(GetLevel(detached[2]!, 1), "SearchEdit");
+
+                LoadResults(nestedResult);
+                LoadResults(lastWindowResult);
+                var selectCell = typeof(ViewportPaneWindow).GetMethod("SelectSingleGridCell", Instance)!;
+                AssertEqual("the nested pane starts with a selected cell", (bool)selectCell.Invoke(nestedResult, [1, 1, false, true])!, true);
+                AssertEqual("the nested pane has one selected row", nestedResult.TryGetSelectedRowKeys(out var selected), true);
+                SavedViewportState savedView = nestedResult.CaptureSessionView()!;
+                var firstRow = ((ISelectableViewportReader)lastWindowResult.Reader!).CurrentRowSelectionKeys[0];
+                AssertEqual("the final Detached starts without selection", lastWindowResult.HasSelection, false);
+
+                var previous = new byte[256];
+                AssertEqual("read keyboard state for the global pane cycle", GetKeyboardState(previous), true);
+                var keyboard = (byte[])previous.Clone();
+                keyboard[NativeMethods.VK_CONTROL] = 0x80;
+                keyboard[NativeMethods.VK_SHIFT] = keyboard[NativeMethods.VK_MENU] = 0;
+                try
+                {
+                    AssertEqual("set Ctrl for the global pane cycle", SetKeyboardState(keyboard), true);
+                    NativeMethods.SetFocus(log.Hwnd);
+                    for (int i = 1; i <= cycle.Length; i++)
+                    {
+                        AssertStep(cycle[i % cycle.Length], "forward cycle " + i);
+                    }
+
+                    AssertEqual("keyboard arrival selects the first row in an untouched Detached",
+                        lastWindowResult.TryGetSelectedRowKeys(out var fromFirstFocus) && fromFirstFocus.SequenceEqual(new[] { firstRow }), true);
+                    AssertFrom(toolbar, log, "forward from the toolbar enters the first main pane");
+                    AssertFrom(emptyMainEdit, firstDetachedResult, "the empty main Filter goes to the next window");
+                    AssertFrom(emptyLastWindowEdit, log, "the empty Filter in the last Detached wraps to the main window");
+                    NativeMethods.ShowWindow(lastMainResult.Hwnd, NativeMethods.SW_HIDE);
+                    AssertFrom(lastMainEdit, firstDetachedResult, "the last Filter skips its hidden result and advances to the next window");
+                    NativeMethods.ShowWindow(lastMainResult.Hwnd, NativeMethods.SW_SHOWNOACTIVATE);
+
+                    foreach (ViewportPaneWindow pane in cycle.Take(3))
+                    {
+                        NativeMethods.ShowWindow(pane.Hwnd, NativeMethods.SW_HIDE);
+                    }
+
+                    AssertFrom(toolbar, firstDetachedResult, "forward from the toolbar skips the main window when it has no panes");
+                    AssertFrom(emptyMainEdit, firstDetachedResult, "forward from a Filter with no local panes still reaches the next window");
+                    foreach (ViewportPaneWindow pane in cycle.Take(3))
+                    {
+                        NativeMethods.ShowWindow(pane.Hwnd, NativeMethods.SW_SHOWNOACTIVATE);
+                    }
+
+                    NativeMethods.SetFocus(log.Hwnd);
+                    keyboard[NativeMethods.VK_SHIFT] = 0x80;
+                    AssertEqual("set Ctrl+Shift for the global pane cycle", SetKeyboardState(keyboard), true);
+                    for (int i = cycle.Length - 1; i >= 0; i--)
+                    {
+                        AssertStep(cycle[i], "reverse cycle " + i);
+                    }
+
+                    AssertFrom(toolbar, lastWindowResult, "reverse from the toolbar enters the last Detached");
+                    AssertFrom(firstMainEdit, log, "reverse from the first main Filter prefers the visible log");
+                    AssertFrom(firstDetachedEdit, lastMainResult, "reverse from the first Detached Filter enters the previous window");
+                    NativeMethods.ShowWindow(log.Hwnd, NativeMethods.SW_HIDE);
+                    AssertFrom(firstMainEdit, lastWindowResult, "reverse from the first main Filter crosses windows when the log is hidden");
+                    NativeMethods.ShowWindow(log.Hwnd, NativeMethods.SW_SHOWNOACTIVATE);
+
+                    AssertEqual("the nested selection survives focus in both directions",
+                        nestedResult.TryGetSelectedRowKeys(out var returned) && returned.SequenceEqual(selected), true);
+                    SavedViewportState returnedView = nestedResult.CaptureSessionView()!;
+                    AssertEqual("the nested pane keeps its scroll position",
+                        (returnedView.TopResult, returnedView.HorizontalOffset), (savedView.TopResult, savedView.HorizontalOffset));
+
+                    keyboard[NativeMethods.VK_SHIFT] = 0;
+                    AssertEqual("set Ctrl for edge cases", SetKeyboardState(keyboard), true);
+                    NativeMethods.EnableWindow(firstDetachedResult.Hwnd, false);
+                    NativeMethods.SetFocus(lastMainResult.Hwnd);
+                    AssertStep(lastDetachedResult, "entering a Detached skips its disabled first pane");
+                    NativeMethods.EnableWindow(firstDetachedResult.Hwnd, true);
+
+                    NativeMethods.ShowWindow(nestedHost, NativeMethods.SW_SHOWMINIMIZED);
+                    AssertEqual("the nested Detached is minimized", NativeMethods.IsIconic(nestedHost), true);
+                    NativeMethods.SetFocus(lastDetachedResult.Hwnd);
+                    AssertStep(lastWindowResult, "skip a minimized Detached");
+                    AssertEqual("Ctrl+Tab does not restore the minimized Detached", NativeMethods.IsIconic(nestedHost), true);
+
+                    NativeMethods.ShowWindow(firstDetachedResult.Hwnd, NativeMethods.SW_HIDE);
+                    NativeMethods.ShowWindow(lastDetachedResult.Hwnd, NativeMethods.SW_HIDE);
+                    NativeMethods.SetFocus(lastMainResult.Hwnd);
+                    AssertStep(lastWindowResult, "skip a window with no visible panes");
+
+                    NativeMethods.ShowWindow(lastHost, NativeMethods.SW_HIDE);
+                    NativeMethods.SetFocus(lastMainResult.Hwnd);
+                    AssertStep(log, "cycle within the main window when no Detached is eligible");
+                    AssertFrom(emptyMainEdit, log, "the last Filter wraps locally when no Detached is eligible");
+                    keyboard[NativeMethods.VK_SHIFT] = 0x80;
+                    AssertEqual("set Ctrl+Shift for local fallback", SetKeyboardState(keyboard), true);
+                    AssertFrom(toolbar, lastMainResult, "reverse from the toolbar wraps locally when no Detached is eligible");
+                    NativeMethods.ShowWindow(firstMainResult.Hwnd, NativeMethods.SW_HIDE);
+                    NativeMethods.ShowWindow(lastMainResult.Hwnd, NativeMethods.SW_HIDE);
+                    keyboard[NativeMethods.VK_SHIFT] = 0;
+                    AssertEqual("set Ctrl for the final pane", SetKeyboardState(keyboard), true);
+                    NativeMethods.SetFocus(log.Hwnd);
+                    AssertStep(log, "keep focus on the only eligible pane");
+                    NativeMethods.ShowWindow(log.Hwnd, NativeMethods.SW_HIDE);
+                    AssertStays(emptyMainEdit, "forward from a Filter stays put when no pane exists");
+                    AssertStays(toolbar, "forward from the toolbar stays put when no pane exists");
+                    keyboard[NativeMethods.VK_SHIFT] = 0x80;
+                    AssertEqual("set Ctrl+Shift with no panes", SetKeyboardState(keyboard), true);
+                    AssertStays(firstMainEdit, "reverse from a Filter stays put when no pane exists");
+                    AssertStays(toolbar, "reverse from the toolbar stays put when no pane exists");
+                }
+                finally
+                {
+                    NativeMethods.EnableWindow(firstDetachedResult.Hwnd, true);
+                    foreach (ViewportPaneWindow pane in cycle)
+                    {
+                        NativeMethods.ShowWindow(pane.Hwnd, NativeMethods.SW_SHOWNOACTIVATE);
+                    }
+
+                    NativeMethods.ShowWindow(nestedHost, NativeMethods.SW_SHOWNORMAL);
+                    NativeMethods.ShowWindow(lastHost, NativeMethods.SW_SHOWNOACTIVATE);
+                    SetKeyboardState(previous);
+                }
+
+                void AssertFrom(IntPtr origin, ViewportPaneWindow expected, string message)
+                {
+                    NativeMethods.SetFocus(origin);
+                    AssertEqual(message + " starts on the control", NativeMethods.GetFocus(), origin);
+                    AssertStep(expected, message);
+                }
+
+                void AssertStays(IntPtr origin, string message)
+                {
+                    NativeMethods.SetFocus(origin);
+                    AssertEqual(message + " handles Ctrl+Tab", PressKey(origin, NativeMethods.VK_TAB), true);
+                    AssertEqual(message, NativeMethods.GetFocus(), origin);
+                }
+
+                void AssertStep(ViewportPaneWindow expected, string message)
+                {
+                    IntPtr expectedHost = NativeMethods.GetParent(expected.Hwnd);
+                    AssertEqual(message + " handles Ctrl+Tab", PressKey(NativeMethods.GetFocus(), NativeMethods.VK_TAB), true);
+                    DrainRestoreMessages(expectedHost);
+                    AssertEqual(message + " activates the target window", NativeMethods.GetActiveWindow(), expectedHost);
+                    AssertEqual(message + " focuses the expected pane", NativeMethods.GetFocus(), expected.Hwnd);
+                }
+
+                static void LoadResults(ViewportPaneWindow pane)
+                {
+                    string content = string.Join("\r\n", Enumerable.Range(0, pane.VisibleDataLineCount + 8).Select(i => $"event {i}"));
+                    var reader = new FilteredProjectedViewport(LogSearchBuilder.BuildFilteredReader(MemorySource(content), Encoding.UTF8, 0,
+                        new SearchOptions("event", UseRegex: false, IgnoreCase: false)));
+                    reader.ReadFromRowOrdinal(5, pane.VisibleDataLineCount);
+                    pane.SetReader(reader, pane.VisibleDataLineCount);
+                }
+            }
+
+            static ViewportPaneWindow GetResultPane(object branch, int index)
+            {
+                object level = GetLevel(branch, index);
+                return (ViewportPaneWindow)level.GetType().GetField("ResultsPane")!.GetValue(level)!;
+            }
+
+            static object GetLevel(object branch, int index) =>
+                ((IList)branch.GetType().GetProperty("Levels")!.GetValue(branch)!)[index]!;
 
             void AssertSearchSynchronization(object branch, string label)
             {
@@ -706,14 +856,14 @@ internal static partial class Program
                     DrainRestoreMessages(window);
                     AssertEqual(message, NativeMethods.GetFocus(), expected);
                 }
+            }
 
-                static void DrainRestoreMessages(IntPtr window)
+            static void DrainRestoreMessages(IntPtr window)
+            {
+                const uint Restore = NativeMethods.WM_APP_RESTORE_WINDOW_FOCUS;
+                while (PeekMessageW(out var message, window, Restore, Restore, 1))
                 {
-                    const uint Restore = NativeMethods.WM_APP_RESTORE_WINDOW_FOCUS;
-                    while (PeekMessageW(out var message, window, Restore, Restore, 1))
-                    {
-                        NativeMethods.DispatchMessageW(ref message);
-                    }
+                    NativeMethods.DispatchMessageW(ref message);
                 }
             }
 

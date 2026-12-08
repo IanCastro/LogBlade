@@ -95,6 +95,13 @@ internal static partial class Program
             AssertEqual("Enter opens the parser list", IsDropped(), true);
             AssertEqual("holding Enter does not confirm immediately", Press(NativeMethods.VK_RETURN, repeated: true), true);
             AssertEqual("parser list stays open when Enter repeats", IsDropped(), true);
+            keys[NativeMethods.VK_CONTROL] = 0x80;
+            keys[NativeMethods.VK_SHIFT] = 0x80;
+            AssertEqual("toolbar fixture sets Ctrl+Shift", SetKeyboardState(keys), true);
+            AssertEqual("open parser list does not use the new toolbar Ctrl+Shift+Tab cycle", Press(NativeMethods.VK_TAB), false);
+            AssertEqual("the unhandled shortcut leaves the parser list open", IsDropped(), true);
+            keys[NativeMethods.VK_CONTROL] = keys[NativeMethods.VK_SHIFT] = 0;
+            AssertEqual("toolbar fixture clears Ctrl+Shift", SetKeyboardState(keys), true);
             AssertEqual("open parser list keeps horizontal arrows native", Press(NativeMethods.VK_RIGHT), false);
             AssertEqual("open parser list keeps Down native", Press(NativeMethods.VK_DOWN), false);
             NativeMethods.SendMessageW(combo, NativeMethods.WM_KEYDOWN, new IntPtr(NativeMethods.VK_DOWN), IntPtr.Zero);

@@ -133,6 +133,8 @@ Alterar um nivel inferior, continuar uma busca, processar append ou retomar um c
 
 ## Selecao e copia
 
+- Com foco num pane, `Ctrl+Tab` percorre a principal e as Detached na ordem dos numeros, e `Ctrl+Shift+Tab` percorre no sentido inverso. O ciclo pula panes ocultos ou desabilitados e janelas minimizadas ou sem panes disponiveis.
+- A partir de um Filter, os atalhos procuram um pane na direcao solicitada dentro da janela antes de passar para outra. Na barra superior, `Ctrl+Tab` entra no primeiro pane disponivel e `Ctrl+Shift+Tab` parte da ultima Detached elegivel. Sem outra janela elegivel, o ciclo continua local; sem nenhum pane disponivel, o foco nao muda.
 - No viewer e nos resultados, `Up/Down` movem a selecao entre linhas. `Left/Right` rolam o viewer um caractere por vez ou movem a selecao entre colunas nos resultados.
 - `Up/Down`, com ou sem `Shift`, partem da linha selecionada mesmo fora da tela. No viewer, um registro longo visivel pode rolar por segmento sem mudar a selecao; se estiver totalmente fora da tela, a seta busca o registro vizinho. Nos resultados, a primeira seta lateral em uma coluna com a borda oculta pode trazer a linha de volta e revelar a borda sem mudar a selecao.
 - Ao navegar com as setas a partir de uma selecao fora da tela, o destino aparece na primeira linha visivel quando estava acima e na ultima quando estava abaixo, respeitando os limites do conteudo. Se o destino ja estava visivel, a rolagem vertical nao muda.

@@ -75,10 +75,12 @@ Highlighting changes only presentation. It does not alter parser output, Filter 
 NAVIGATION AND COPY
 
 On the top toolbar, Left and Right move focus. Enter activates the focused button or opens the parser list.
-Ctrl+Tab focuses the next visible pane in this window. Ctrl+Shift+Tab goes back.
+From a pane, Ctrl+Tab advances through the main window and the Detached windows in number order, then wraps to the main window. Ctrl+Shift+Tab goes back.
+The cycle skips hidden or disabled panes and minimized windows.
 From a Filter row, Ctrl+Tab focuses that row's results or the next available results below.
 Ctrl+Shift+Tab focuses the nearest available pane above the row.
-Both skip hidden or disabled panes and wrap within the same window.
+If that direction has no available pane, the shortcut continues in the next or previous window.
+From the top toolbar, Ctrl+Tab enters the first available pane. Ctrl+Shift+Tab goes to the last available pane in the last Detached, or to the last pane in the main window.
 On a Filter row, Up and Down focus the same control on the previous or next available row. Ctrl+Up and Ctrl+Down also work.
 Left and Right move across a Filter row. In the text field, press Left at the start or Right at the end to focus the neighboring control.
 Press Enter or Space to activate the focused Filter button or checkbox.
@@ -174,10 +176,12 @@ Highlighting does not change parser or Filter results.
 NAVIGATION AND COPY
 
 On the top toolbar, Left and Right move focus. Enter activates the focused button or opens the parser list.
-Ctrl+Tab focuses the next visible pane in this window. Ctrl+Shift+Tab goes back.
+From a pane, Ctrl+Tab advances through the main window and the Detached windows in number order, then wraps to the main window. Ctrl+Shift+Tab goes back.
+The cycle skips hidden or disabled panes and minimized windows.
 From a Filter row, Ctrl+Tab focuses that row's results or the next available results below.
 Ctrl+Shift+Tab focuses the nearest available pane above the row.
-Both skip hidden or disabled panes and wrap within the same window.
+If that direction has no available pane, the shortcut continues in the next or previous window.
+From the top toolbar, Ctrl+Tab enters the first available pane. Ctrl+Shift+Tab goes to the last available pane in the last Detached, or to the last pane in the main window.
 On a Filter row, Up and Down focus the same control on the previous or next available row. Ctrl+Up and Ctrl+Down also work.
 Left and Right move across a Filter row. In the text field, press Left at the start or Right at the end to focus the neighboring control.
 Press Enter or Space to activate the focused Filter button or checkbox.

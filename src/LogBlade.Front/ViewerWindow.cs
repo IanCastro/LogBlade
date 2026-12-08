@@ -1894,7 +1894,8 @@ internal sealed partial class ViewerWindow
 
         if (key == NativeMethods.VK_TAB)
         {
-            return TryFocusAdjacentPane(message.hwnd, moveBackward: shift);
+            return TryHandleToolbarKey(message.hwnd, key, repeated: false, moveBackward: shift) ||
+                TryFocusAdjacentPane(message.hwnd, moveBackward: shift);
         }
 
         if (key == NativeMethods.VK_V &&
@@ -1923,7 +1924,7 @@ internal sealed partial class ViewerWindow
         return true;
     }
 
-    private bool TryHandleToolbarKey(IntPtr hwnd, int key, bool repeated)
+    private bool TryHandleToolbarKey(IntPtr hwnd, int key, bool repeated, bool moveBackward = false)
     {
         if (hwnd == IntPtr.Zero || hwnd != NativeMethods.GetFocus())
         {
@@ -1948,6 +1949,11 @@ internal sealed partial class ViewerWindow
                 hwnd, NativeMethods.CB_GETDROPPEDSTATE, IntPtr.Zero, IntPtr.Zero) != IntPtr.Zero)
         {
             return false;
+        }
+
+        if (key == NativeMethods.VK_TAB)
+        {
+            return TryFocusAdjacentPane(hwnd, moveBackward, fromToolbar: true);
         }
 
         if (key == NativeMethods.VK_RETURN)
@@ -2006,7 +2012,7 @@ internal sealed partial class ViewerWindow
         return true;
     }
 
-    private bool TryFocusAdjacentPane(IntPtr focusedHwnd, bool moveBackward)
+    private bool TryFocusAdjacentPane(IntPtr focusedHwnd, bool moveBackward, bool fromToolbar = false)
     {
         SearchBranchState? branch = FindShortcutBranch(focusedHwnd);
         if (branch is null)
@@ -2038,23 +2044,22 @@ internal sealed partial class ViewerWindow
             }
         }
 
-        List<IntPtr> visiblePanes = new();
-        if (branch.IsRoot)
-        {
-            AddVisiblePane(_mainPane);
-        }
-
-        for (int i = 0; i < activeLevelCount; i++)
-        {
-            AddVisiblePane(branch.Levels[i].ResultsPane);
-        }
-
+        List<IntPtr> visiblePanes = EnumerateFocusablePanes(branch).ToList();
         int focusedIndex = levelIndex >= 0 ? -1 : visiblePanes.FindIndex(pane =>
             pane == focusedHwnd || NativeMethods.IsChild(pane, focusedHwnd));
+        bool atWindowBoundary = levelIndex >= 0 ||
+            (fromToolbar && (moveBackward || visiblePanes.Count == 0)) ||
+            (focusedIndex >= 0 && (moveBackward ? focusedIndex == 0 : focusedIndex == visiblePanes.Count - 1));
+        if (atWindowBoundary && focusedHwnd == NativeMethods.GetFocus() &&
+            TryFocusPaneInAdjacentWindow(branch, moveBackward))
+        {
+            return true;
+        }
+
         int nextIndex = GetNextPaneFocusIndex(visiblePanes.Count, focusedIndex, moveBackward);
         if (nextIndex < 0)
         {
-            return levelIndex >= 0;
+            return levelIndex >= 0 || fromToolbar;
         }
 
         if (nextIndex != focusedIndex)
@@ -2063,20 +2068,72 @@ internal sealed partial class ViewerWindow
         }
 
         return true;
+    }
 
-        void AddVisiblePane(ViewportPaneWindow? pane)
+    private bool TryFocusPaneInAdjacentWindow(SearchBranchState currentBranch, bool moveBackward)
+    {
+        if (_detachedSearchBranches.Count == 0)
         {
-            if (TryGetFocusablePane(pane, out IntPtr hwnd))
+            return false;
+        }
+
+        SearchBranchState[] branches = _detachedSearchBranches.OrderBy(branch => branch.Number).Prepend(_rootSearchBranch).ToArray();
+        int currentIndex = Array.IndexOf(branches, currentBranch);
+        int step = moveBackward ? -1 : 1;
+        for (int distance = 1; distance < branches.Length; distance++)
+        {
+            SearchBranchState branch = branches[(currentIndex + step * distance + branches.Length) % branches.Length];
+            IntPtr host = branch.IsRoot ? _hwnd : branch.Window?.Hwnd ?? IntPtr.Zero;
+            if (host == IntPtr.Zero || !NativeMethods.IsWindowVisible(host) ||
+                !NativeMethods.IsWindowEnabled(host) || NativeMethods.IsIconic(host))
             {
-                visiblePanes.Add(hwnd);
+                continue;
+            }
+
+            IEnumerable<IntPtr> panes = EnumerateFocusablePanes(branch);
+            IntPtr target = moveBackward ? panes.LastOrDefault() : panes.FirstOrDefault();
+            if (target == IntPtr.Zero)
+            {
+                continue;
+            }
+
+            NativeMethods.SetActiveWindow(host);
+            if (NativeMethods.GetActiveWindow() != host)
+            {
+                continue;
+            }
+
+            FocusKeyboardTabTarget(host, target);
+            if (NativeMethods.GetFocus() == target)
+            {
+                return true;
             }
         }
 
-        static bool TryGetFocusablePane(ViewportPaneWindow? pane, out IntPtr hwnd)
+        return false;
+    }
+
+    private IEnumerable<IntPtr> EnumerateFocusablePanes(SearchBranchState branch)
+    {
+        if (branch.IsRoot && TryGetFocusablePane(_mainPane, out IntPtr log))
         {
-            hwnd = pane?.Hwnd ?? IntPtr.Zero;
-            return hwnd != IntPtr.Zero && NativeMethods.IsWindowVisible(hwnd) && NativeMethods.IsWindowEnabled(hwnd);
+            yield return log;
         }
+
+        int activeLevelCount = Math.Min(branch.ActiveLevelCount, branch.Levels.Count);
+        for (int i = 0; i < activeLevelCount; i++)
+        {
+            if (TryGetFocusablePane(branch.Levels[i].ResultsPane, out IntPtr result))
+            {
+                yield return result;
+            }
+        }
+    }
+
+    private static bool TryGetFocusablePane(ViewportPaneWindow? pane, out IntPtr hwnd)
+    {
+        hwnd = pane?.Hwnd ?? IntPtr.Zero;
+        return hwnd != IntPtr.Zero && NativeMethods.IsWindowVisible(hwnd) && NativeMethods.IsWindowEnabled(hwnd);
     }
 
     internal static int GetNextPaneFocusIndex(int paneCount, int focusedIndex, bool moveBackward)
