@@ -136,6 +136,8 @@ internal static partial class Program
                 AssertKeyboardPaneSelection(rootBranch, "main", mainPane);
                 AssertKeyboardPaneSelection(activeBranches[0]!, "Detached");
                 AssertWindowFocusRestore(mainPane, activeBranches[0]!, activeBranches[1]!);
+                AssertFilterClipboardRouting(GetFirstLevel(rootBranch), "main Filter");
+                AssertFilterClipboardRouting(GetFirstLevel(activeBranches[0]!), "Detached Filter");
                 return captured;
             }
             finally
@@ -145,6 +147,116 @@ internal static partial class Program
                 NativeMethods.DestroyWindow(host);
                 handle.Free();
                 SetKeyboardState(originalKeyboardState);
+            }
+
+            void AssertFilterClipboardRouting(object level, string label)
+            {
+                uint clipboardSequence = 1;
+                string clipboard = string.Empty;
+                using var log = new ViewportPaneWindow(NativeMethods.GetStockObject(NativeMethods.SYSTEM_FIXED_FONT), 16, 8,
+                    clipboardWriter: static (_, _) => false, getClipboardSequence: () => clipboardSequence);
+                log.Create(host, NativeMethods.GetModuleHandleW(null));
+                log.SetBounds(new NativeMethods.RECT { right = 320, bottom = 190 }, visible: true);
+                IntPtr edit = GetControl(level, "SearchEdit");
+                FieldInfo originalProc = level.GetType().GetField("OriginalSearchEditProc")!;
+                var original = (IntPtr)originalProc.GetValue(level)!;
+                string originalText = ReadEdit();
+                var nativeCommands = new List<uint>();
+                NativeMethods.WindowProc simulateNativeClipboard = (hwnd, message, wParam, lParam) =>
+                {
+                    if (message == NativeMethods.WM_CONTEXTMENU)
+                    {
+                        nativeCommands.Add(message);
+                        return IntPtr.Zero;
+                    }
+
+                    if (message is NativeMethods.WM_COPY or NativeMethods.WM_CUT)
+                    {
+                        nativeCommands.Add(message);
+                        NativeMethods.SendMessageW(hwnd, NativeMethods.EM_GETSEL, out int start, out int end);
+                        string text = ReadEdit();
+                        clipboard = text[start..end];
+                        clipboardSequence++;
+                        if (message == NativeMethods.WM_CUT)
+                        {
+                            NativeMethods.SetWindowTextW(hwnd, text.Remove(start, end - start));
+                        }
+
+                        return IntPtr.Zero;
+                    }
+
+                    return NativeMethods.CallWindowProcW(original, hwnd, message, wParam, lParam);
+                };
+
+                var previous = new byte[256];
+                AssertEqual(label + " reads keyboard state for copy routing", GetKeyboardState(previous), true);
+                var state = (byte[])previous.Clone();
+                state[NativeMethods.VK_SHIFT] = state[NativeMethods.VK_MENU] = 0;
+                originalProc.SetValue(level, Marshal.GetFunctionPointerForDelegate(simulateNativeClipboard));
+                try
+                {
+                    string content = string.Join("\r\n", Enumerable.Repeat("row", log.VisibleDataLineCount * 3));
+                    foreach (int key in new[] { NativeMethods.VK_C, NativeMethods.VK_INSERT, NativeMethods.VK_X })
+                    {
+                        NativeMethods.SetWindowTextW(edit, "keep drop");
+                        NativeMethods.SetFocus(edit);
+                        var reader = new ProjectedViewport(new LogRecordSource(MemorySource(content), Encoding.UTF8, 0), wrapLongLines: true);
+                        reader.ReadFromPercentage(0d, log.VisibleDataLineCount);
+                        log.SetReader(reader, log.VisibleDataLineCount);
+                        state[NativeMethods.VK_CONTROL] = 0;
+                        AssertEqual(label + " clears Ctrl before paging", SetKeyboardState(state), true);
+                        NativeMethods.SendMessageW(log.Hwnd, NativeMethods.WM_KEYDOWN, new IntPtr(NativeMethods.VK_NEXT), IntPtr.Zero);
+                        state[NativeMethods.VK_CONTROL] = 0x80;
+                        AssertEqual(label + " sets Ctrl for the clipboard shortcut", SetKeyboardState(state), true);
+                        NativeMethods.SendMessageW(log.Hwnd, NativeMethods.WM_KEYDOWN, new IntPtr(NativeMethods.VK_C), IntPtr.Zero);
+                        ViewportCopyRequest? pending = log.GetPendingCopy();
+                        AssertEqual(label + " starts with a pending log copy", pending is not null, true);
+                        NativeMethods.SendMessageW(edit, NativeMethods.WM_CONTEXTMENU, edit, new IntPtr(-1));
+                        AssertEqual(label + " passes the context menu to the native edit", nativeCommands[^1], (uint)NativeMethods.WM_CONTEXTMENU);
+                        AssertEqual(label + " dismissing the menu leaves the original copy valid", log.GetPendingCopy(), pending);
+
+                        bool cut = key == NativeMethods.VK_X;
+                        NativeMethods.SendMessageW(edit, NativeMethods.EM_SETSEL, new IntPtr(5), new IntPtr(5));
+                        if (cut)
+                        {
+                            AssertEqual(label + " leaves Ctrl+X without a selection native", PressKey(edit, key), false);
+                            NativeMethods.SendMessageW(edit, NativeMethods.EM_SETSEL, new IntPtr(5), new IntPtr(9));
+                            NativeMethods.SendMessageW(edit, NativeMethods.EM_SETREADONLY, new IntPtr(1), IntPtr.Zero);
+                            AssertEqual(label + " leaves read-only Ctrl+X native", PressKey(edit, key), false);
+                            NativeMethods.SendMessageW(edit, NativeMethods.EM_SETREADONLY, IntPtr.Zero, IntPtr.Zero);
+                            AssertEqual(label + " a cut without a write preserves the pending copy", log.GetPendingCopy(), pending);
+                        }
+
+                        NativeMethods.SendMessageW(edit, NativeMethods.EM_SETSEL, new IntPtr(5), new IntPtr(9));
+                        int previousCommands = nativeCommands.Count;
+                        AssertEqual(label + " handles the clipboard shortcut", PressKey(edit, key), true);
+                        AssertEqual(label + " forwards exactly one native clipboard message", nativeCommands.Count, previousCommands + 1);
+                        AssertEqual(label + " forwards the expected message", nativeCommands[^1],
+                            cut ? (uint)NativeMethods.WM_CUT : NativeMethods.WM_COPY);
+                        AssertEqual(label + " native clipboard operation completes inline", clipboard, "drop");
+                        AssertEqual(label + " only cut removes the selected text", ReadEdit(), cut ? "keep " : "keep drop");
+                        AssertEqual(label + " the new clipboard version invalidates the old copy", log.GetPendingCopy(), null);
+                        AssertEqual(label + " keeps focus in the same edit", NativeMethods.GetFocus(), edit);
+                        WaitForDocumentViewport(log);
+                        AssertEqual(label + " the clipboard shortcut does not cancel the log page",
+                            log.TryGetSelectedRowKeys(out var selected) && selected.Count == 1 ? selected[0].StartOffset : -1,
+                            5L * log.VisibleDataLineCount);
+                    }
+                }
+                finally
+                {
+                    originalProc.SetValue(level, original);
+                    NativeMethods.SetWindowTextW(edit, originalText);
+                    SetKeyboardState(previous);
+                    GC.KeepAlive(simulateNativeClipboard);
+                }
+
+                string ReadEdit()
+                {
+                    var value = new StringBuilder(NativeMethods.GetWindowTextLengthW(edit) + 1);
+                    NativeMethods.GetWindowTextW(edit, value, value.Capacity);
+                    return value.ToString();
+                }
             }
 
             void AssertHorizontalFocus(object level, string label)

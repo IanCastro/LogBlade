@@ -120,13 +120,16 @@ Alterar um nivel inferior, continuar uma busca, processar append ou retomar um c
 ## Edicao de conteudo em memoria
 
 - Fontes abertas por arquivo permanecem somente leitura.
-- Em uma fonte mantida em memoria, `Ctrl+Shift+V` adiciona o texto do clipboard ao final. Uma quebra CRLF e inserida entre os conteudos somente quando nenhum dos lados ja possui uma quebra na fronteira.
+- Em uma fonte mantida em memoria, `Ctrl+Shift+V` adiciona o texto ao final. O texto vem do clipboard no momento do atalho ou, se houver uma copia valida ainda pendente no mesmo pane, do resultado exato dessa copia. Se a copia pendente falhar ou for cancelada, o append tambem e cancelado. Uma quebra CRLF e inserida entre os conteudos somente quando nenhum dos lados ja possui uma quebra na fronteira.
+- Uma mudanca na sequencia do clipboard, inclusive ao copiar ou recortar num Filter, invalida a copia pendente de um pane sem cancelar sua navegacao. Um append novo sem copia pendente valida le o clipboard atual. Somente os appends ja vinculados recebem o texto dessa copia; se ela for cancelada, eles nao voltam a consultar o clipboard. Se a sequencia nao estiver disponivel, apenas o ID protege contra outra copia de pane; dados com renderizacao adiada so sao detectados quando a sequencia muda.
 - `Del` remove as rows selecionadas no viewer principal ou em qualquer resultado de Filter, inclusive em branches destacadas. Selecao textual nao e removida.
 - A exclusao usa os offsets do registro logico original. Linhas explicitas ou segmentos visuais do mesmo registro removem o registro original inteiro uma unica vez.
 - Terminadores CR, LF e CRLF pertencentes as linhas removidas tambem sao eliminados. O encoding e o BOM da fonte sao preservados.
 - Depois de qualquer edicao, parser e Filters sao recalculados sobre o novo conteudo. Append posiciona o viewer no final. Delete preserva a primeira linha visivel quando ela nao foi removida; caso contrario, posiciona na primeira linha restante no offset removido.
 - Com foco no viewer ou em um resultado de Filter, `Ctrl+Z` desfaz somente o ultimo append ou delete da fonte em memoria. Os bytes originais e a posicao anterior sao restaurados, sem recuperar a selecao. Campos editaveis mantem o desfazer nativo. Abrir outra fonte limpa esse ponto de desfazer; nao ha refazer.
-- `Ctrl+Z` respeita a ordem dos atalhos do pane. Se vier apos um `Del` ainda na fila, mesmo com copias pendentes entre eles, desfaz essa exclusao, sem usar um ponto de desfazer anterior. Acoes de navegacao e outras edicoes encerram essa associacao.
+- `Del`, `Ctrl+Z` e `Ctrl+Shift+V` usam a mesma fila de edicoes do documento, mesmo quando acionados em panes ou Detached diferentes. A exclusao aguarda a selecao e so usa offsets da revisao em que foram calculados. O desfazer solicitado enquanto uma edicao esta pendente so pode desfazer aquela edicao, mesmo se ela falhar ou for cancelada.
+- Cancelar a navegacao de um pane, por exemplo ao clicar em outra linha, cancela apenas a exclusao que ainda aguarda a selecao e o append cuja copia foi cancelada. A exclusao que ja capturou offsets mantem as linhas originais; o append com texto capturado e o desfazer com alvo valido continuam na fila do documento.
+- Abrir ou colar outro documento na mesma janela cancela a fila anterior. Colar em outra janela nao muda a fila do documento original.
 
 ## Selecao e copia
 
@@ -135,7 +138,7 @@ Alterar um nivel inferior, continuar uma busca, processar append ou retomar um c
 - Ao navegar com as setas a partir de uma selecao fora da tela, o destino aparece na primeira linha visivel quando estava acima e na ultima quando estava abaixo, respeitando os limites do conteudo. Se o destino ja estava visivel, a rolagem vertical nao muda.
 - `Alt` com uma seta rola apenas o pane focado. `Alt+Ctrl+Up/Down` vao ao comeco ou ao fim do conteudo e `Alt+Ctrl+Left/Right` vao as extremidades laterais. Esses atalhos nao modificam a selecao nem sincronizam outros panes.
 - No mesmo pane, os atalhos de navegacao, selecao, copia e exclusao sao processados na ordem das teclas. Um clique que substitui a selecao, rolagem vertical pelo mouse ou troca de fonte descarta os comandos pendentes. A rolagem horizontal pelo mouse continua independente.
-- Uma sincronizacao dos resultados nao substitui uma acao direta nem uma sincronizacao mais recente no pane de destino.
+- Uma sincronizacao dos resultados nao substitui uma acao direta nem uma sincronizacao mais recente no pane de destino. A rolagem horizontal pelo mouse so conta como acao se mudar o deslocamento.
 - `PgUp/PgDown` movem a selecao pela quantidade de linhas de dados de uma pagina, mesmo quando a origem esta fora da tela. Se o cursor estiver visivel, mantem sua altura quando possivel. Se estiver fora da tela, o destino aparece pela borda mais proxima ou sem rolagem se ja estiver visivel. Sem selecao, partem da primeira linha visivel. Nos extremos param no limite do conteudo e, nos resultados, conservam a coluna.
 - `Shift+PgUp/PgDown` usam a mesma distancia e estendem a selecao a partir da ancora. Voltar em direcao a ancora reduz a selecao.
 - `Alt+PgUp/PgDown` rolam uma pagina no pane focado sem mudar a selecao nem sincronizar outros panes. As demais combinacoes de modificadores com `PgUp/PgDown` nao tem acao nesses panes.

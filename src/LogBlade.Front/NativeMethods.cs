@@ -130,6 +130,9 @@ internal static class NativeMethods
     public const int WM_KEYUP = 0x0101;
     public const int WM_CHAR = 0x0102;
     public const int WM_SYSKEYDOWN = 0x0104;
+    public const int WM_CONTEXTMENU = 0x007B;
+    public const int WM_CUT = 0x0300;
+    public const int WM_COPY = 0x0301;
     public const long KEYDOWN_ALT_CONTEXT = 1L << 29;
     public const long KEYDOWN_PREVIOUS_STATE = 1L << 30;
     public const int WM_CHANGEUISTATE = 0x0127;
@@ -210,6 +213,7 @@ internal static class NativeMethods
     public const int WM_APP_PASTE_COMPLETE = WM_APP + 6;
     public const int WM_APP_RESTORE_WINDOW_FOCUS = WM_APP + 7;
     public const int WM_APP_REFRESH_SYSTEM_THEME = WM_APP + 8;
+    public const int WM_APP_MEMORY_EDITS = WM_APP + 9;
     public const int SB_LINEUP = 0;
     public const int SB_LINEDOWN = 1;
     public const int SB_PAGEUP = 2;
@@ -315,12 +319,14 @@ internal static class NativeMethods
     public const int VK_NEXT = 0x22;
     public const int VK_HOME = 0x24;
     public const int VK_END = 0x23;
+    public const int VK_INSERT = 0x2D;
     public const int VK_DELETE = 0x2E;
     public const int VK_A = 0x41;
     public const int VK_C = 0x43;
     public const int VK_O = 0x4F;
     public const int VK_S = 0x53;
     public const int VK_V = 0x56;
+    public const int VK_X = 0x58;
     public const int VK_Z = 0x5A;
     public const int VK_CONTROL = 0x11;
     public const int VK_SHIFT = 0x10;
@@ -1144,6 +1150,9 @@ internal static class NativeMethods
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool IsClipboardFormatAvailable(uint format);
+
+    [DllImport("user32.dll")]
+    public static extern uint GetClipboardSequenceNumber();
 
     [DllImport("user32.dll", SetLastError = true)]
     public static extern IntPtr GetClipboardData(uint uFormat);

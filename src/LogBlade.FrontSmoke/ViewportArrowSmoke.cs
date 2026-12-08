@@ -13,35 +13,8 @@ internal static partial class Program
     {
         string[] rows = Enumerable.Range(0, 24).Select(i => $"match tag {i} " + new string('x', 180)).ToArray();
         LogContentSource source = LogContentSource.FromMemory("arrows", Encoding.UTF8.GetBytes(string.Join("\r\n", rows)));
-        AssertUndoRestoresTheCurrentEdit();
         TestPane(grid: false);
         TestPane(grid: true);
-
-        void AssertUndoRestoresTheCurrentEdit()
-        {
-            const BindingFlags PrivateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
-            var viewer = new ViewerWindow(source);
-            var applyEdit = typeof(ViewerWindow).GetMethod("TryApplyMemoryEdit", PrivateInstance)!;
-            var contentField = typeof(ViewerWindow).GetField("_contentSource", PrivateInstance)!;
-            var undoField = typeof(ViewerWindow).GetField("_memoryEditUndo", PrivateInstance)!;
-
-            byte[] previousEdit = MemoryContentEditor.Append(source, LogEncodingDetector.DetectEncoding(source), "more");
-            AssertEqual("the viewer records the previous memory edit",
-                (bool)applyEdit.Invoke(viewer, [previousEdit, null, default(OpenNavigation), false])!, true);
-            var beforeDelete = (LogContentSource)contentField.GetValue(viewer)!;
-            AssertEqual("the previous undo points to the original source",
-                ((MemoryContentUndoPoint)undoField.GetValue(viewer)!).Source, source);
-
-            using var reader = new ProjectedViewport(new LogRecordSource(beforeDelete, Encoding.UTF8, 0), wrapLongLines: true);
-            reader.ReadFromPercentage(0d, 2);
-            MemoryContentEditResult deletion = MemoryContentEditor.DeleteRows(beforeDelete,
-                LogEncodingDetector.DetectEncoding(beforeDelete), [reader.CurrentRowSelectionKeys[1]], viewportOffset: null);
-
-            AssertEqual("the viewer accepts delete with its queued undo",
-                (bool)applyEdit.Invoke(viewer, [deletion.Content, null, default(OpenNavigation), true])!, true);
-            AssertEqual("the queued undo restores the source immediately before deletion", contentField.GetValue(viewer), beforeDelete);
-            AssertEqual("delete and undo consume the single undo point", undoField.GetValue(viewer), null);
-        }
 
         void TestPane(bool grid)
         {
@@ -55,23 +28,14 @@ internal static partial class Program
             {
                 int activations = 0;
                 List<string> copied = new();
-                List<ViewportRowSelectionKey[]> deleted = new();
-                Action<ViewportPaneWindow, bool>? reloadAfterDelete = null;
-                Action? onUndo = null;
                 using var pane = new ViewportPaneWindow(
                     NativeMethods.GetStockObject(NativeMethods.SYSTEM_FIXED_FONT), 16, 8,
                     onRowActivated: grid ? (_, _, _) => activations++ : null,
-                    onDeleteRowsRequested: (target, undoAfterDelete) =>
-                    {
-                        deleted.Add(target.TryGetSelectedRowKeys(out var selected) ? selected.ToArray() : []);
-                        reloadAfterDelete?.Invoke(target, undoAfterDelete);
-                    },
-                    onUndoMemoryEditRequested: () => onUndo?.Invoke(),
-                    clipboardWriter: text =>
+                    clipboardWriter: (text, _) =>
                     {
                         copied.Add(text);
                         return true;
-                    });
+                    }, getClipboardSequence: static () => 0);
                 pane.Create(host, instance);
                 pane.SetBounds(new NativeMethods.RECT { right = 320, bottom = 190 }, visible: true);
                 ProjectedViewport reader = grid
@@ -133,7 +97,6 @@ internal static partial class Program
                     AssertNewestCopyWinsAcrossPanes();
                     AssertLateSynchronizationPreservesNewerCommands();
                 }
-                AssertQueuedUndo();
                 AssertClickCancelsPendingNavigation();
                 AssertHorizontalScrollDuringPaging();
                 AssertShiftArrowsIgnoreLateControl();
@@ -921,25 +884,20 @@ internal static partial class Program
                         () => Press(NativeMethods.VK_END, shift: true),
                         () => Press(NativeMethods.VK_LEFT, alt: true, control: true));
 
-                    AssertBurstMatchesWaited("select all, copy and delete between movements", offscreen: false,
+                    AssertBurstMatchesWaited("select all and copy between movements", offscreen: false,
                         () => Press(NativeMethods.VK_NEXT),
                         () => Press(NativeMethods.VK_A, control: true),
                         () => Press(NativeMethods.VK_C, control: true, shift: true),
-                        () => Press(NativeMethods.VK_DELETE),
                         () => Press(NativeMethods.VK_HOME, control: true));
-                    AssertEqual($"{label} queued select-all precedes delete", deleted.Single().SequenceEqual(keys), true);
 
                     copied.Clear();
-                    deleted.Clear();
                     SelectPageOrigin(0);
                     Press(NativeMethods.VK_NEXT);
                     Press(NativeMethods.VK_C, control: true);
-                    Press(NativeMethods.VK_DELETE);
                     NativeMethods.SendMessageW(pane.Hwnd, NativeMethods.WM_VSCROLL, new IntPtr(NativeMethods.SB_TOP), IntPtr.Zero);
                     WaitForTop(first);
                     AssertEqual($"{label} vertical mouse scroll cancels keyboard selection", SelectedKey(), first);
                     AssertEqual($"{label} vertical mouse scroll drops queued copy", copied.Count, 0);
-                    AssertEqual($"{label} vertical mouse scroll drops queued delete", deleted.Count, 0);
                     Press(NativeMethods.VK_HOME);
                     Press(NativeMethods.VK_HOME, alt: true);
                     AssertFirstSelection();
@@ -955,10 +913,9 @@ internal static partial class Program
                         AssertEqual($"{assertion} selected columns", actual.Columns.SequenceEqual(expected.Columns), true);
                         AssertEqual($"{assertion} synchronizations", actual.Activations, expected.Activations);
                         AssertEqual($"{assertion} copied text", actual.Copied.SequenceEqual(expected.Copied), true);
-                        AssertEqual($"{assertion} deleted rows", actual.Deleted.SequenceEqual(expected.Deleted), true);
 
                         (ViewportRowSelectionKey Top, int Horizontal, ViewportRowSelectionKey[] Rows, int[] Columns,
-                            int Activations, string[] Copied, ViewportRowSelectionKey[] Deleted) Run(bool waitBetweenKeys)
+                            int Activations, string[] Copied) Run(bool waitBetweenKeys)
                         {
                             SelectPageOrigin(0);
                             Press(NativeMethods.VK_HOME);
@@ -970,7 +927,6 @@ internal static partial class Program
                             }
 
                             copied.Clear();
-                            deleted.Clear();
                             int before = activations;
                             foreach (Action press in presses)
                             {
@@ -985,7 +941,7 @@ internal static partial class Program
                             AssertEqual($"{assertion} has a row selection", pane.TryGetSelectedRowKeys(out var selected), true);
                             return (FirstKey(), pane.CaptureSessionView()!.HorizontalOffset, selected.ToArray(),
                                 grid ? SelectedColumns().Order().ToArray() : [], activations - before,
-                                copied.ToArray(), deleted.SelectMany(selection => selection).ToArray());
+                                copied.ToArray());
                         }
                     }
                 }
@@ -999,64 +955,30 @@ internal static partial class Program
                     Press(NativeMethods.VK_NEXT);
                     Press(NativeMethods.VK_C, control: true);
                     Press(NativeMethods.VK_C, control: true, shift: true);
-                    Press(NativeMethods.VK_DELETE);
                     Press(NativeMethods.VK_NEXT);
                     AssertEqual($"{label} does not copy while the first page is loading", copied.Count, 0);
-                    AssertEqual($"{label} does not delete while the first page is loading", deleted.Count, 0);
                     WaitForViewportIdle();
                     AssertEqual($"{label} the newer copy cancels the pending plain copy", copied.Count, 1);
                     AssertEqual($"{label} only the newer copy with headers uses the first page destination",
                         copied.Single(), grid ? "Text\r\n" + rows[page] : rows[page]);
-                    AssertEqual($"{label} delete targets the first page destination", deleted.Single().Single(), keys[page]);
                     AssertEqual($"{label} the following page runs after the actions", SelectedKey(), keys[Math.Min(2 * page, keys.Length - 1)]);
 
                     copied.Clear();
-                    deleted.Clear();
                     SelectPageOrigin(0);
                     Press(NativeMethods.VK_HOME);
                     Press(NativeMethods.VK_C, control: true);
                     AssertEqual($"{label} copy without pending navigation is immediate", copied.Single(), rows[0]);
-                    Press(NativeMethods.VK_DELETE);
-                    AssertEqual($"{label} delete without pending navigation is immediate", deleted.Single().Single(), keys[0]);
 
                     copied.Clear();
-                    deleted.Clear();
-                    reloadAfterDelete = (target, undoAfterDelete) =>
-                    {
-                        AssertEqual("a following copy is not an undo", undoAfterDelete, false);
-                        IViewportReader replacement = target.Reader!.CloneForWorker();
-                        replacement.ReadFromPercentage(0d, page);
-                        target.SetReader(replacement, page);
-                    };
-                    try
-                    {
-                        Press(NativeMethods.VK_NEXT);
-                        Press(NativeMethods.VK_DELETE);
-                        Press(NativeMethods.VK_C, control: true);
-                        Press(NativeMethods.VK_NEXT);
-                        WaitForTop(first);
-                        AssertEqual($"{label} delete runs before replacing the reader", deleted.Single().Single(), keys[page]);
-                        AssertEqual($"{label} copy queued against the deleted content is discarded", copied.Count, 0);
-                        AssertEqual($"{label} the old queue does not select a line in the replacement reader", pane.HasSelection, false);
-                    }
-                    finally
-                    {
-                        reloadAfterDelete = null;
-                    }
-
-                    copied.Clear();
-                    deleted.Clear();
                     SelectPageOrigin(0);
                     IViewportReader nextReader = pane.Reader!.CloneForWorker();
                     nextReader.ReadFromPercentage(0d, page);
                     Press(NativeMethods.VK_NEXT);
-                    Press(NativeMethods.VK_DELETE);
                     Press(NativeMethods.VK_C, control: true);
                     pane.SetReader(nextReader, page);
                     Press(NativeMethods.VK_NEXT);
                     WaitForTop(keys[page]);
                     AssertEqual($"{label} replaced reader cannot trigger the old copy", copied.Count, 0);
-                    AssertEqual($"{label} replaced reader cannot trigger the old delete", deleted.Count, 0);
                     SelectPageOrigin(0);
                     AssertFirstSelection();
                 }
@@ -1070,7 +992,7 @@ internal static partial class Program
                     using var results = new ViewportPaneWindow(
                         NativeMethods.GetStockObject(NativeMethods.SYSTEM_FIXED_FONT), 16, 8,
                         onRowActivated: (_, _, _) => { },
-                        clipboardWriter: text =>
+                        clipboardWriter: (text, _) =>
                         {
                             if (resultsClipboardAvailable)
                             {
@@ -1078,7 +1000,7 @@ internal static partial class Program
                             }
 
                             return resultsClipboardAvailable;
-                        });
+                        }, getClipboardSequence: static () => 0);
                     results.Create(host, instance);
                     results.SetBounds(new NativeMethods.RECT { right = 320, bottom = 190 }, visible: true);
 
@@ -1185,6 +1107,23 @@ internal static partial class Program
                     AssertEqual("an already accepted synchronization still applies to an untouched result",
                         upper.TryGetSelectedRowKeys(out var fromSecondClick) && fromSecondClick.SequenceEqual(new[] { nextClickedRow }), true);
 
+                    Press(NativeMethods.VK_HOME, alt: true);
+                    NativeMethods.SendMessageW(lower.Hwnd, NativeMethods.WM_LBUTTONDOWN, IntPtr.Zero, point);
+                    NativeMethods.SendMessageW(lower.Hwnd, NativeMethods.WM_LBUTTONUP, IntPtr.Zero, point);
+                    Wheel(120, control: true);
+                    WaitForViewportIdle(pane);
+                    WaitForViewportIdle(upper);
+                    AssertEqual("horizontal wheel at the edge does not cancel synchronization", SelectedKey(), nextClickedRow);
+
+                    point = new IntPtr(64 | (20 << 16));
+                    NativeMethods.SendMessageW(lower.Hwnd, NativeMethods.WM_LBUTTONDOWN, IntPtr.Zero, point);
+                    NativeMethods.SendMessageW(lower.Hwnd, NativeMethods.WM_LBUTTONUP, IntPtr.Zero, point);
+                    Wheel(-120, control: true);
+                    WaitForViewportIdle(pane);
+                    WaitForViewportIdle(upper);
+                    AssertEqual("horizontal wheel that moves has priority over synchronization", SelectedKey(), nextClickedRow);
+                    AssertEqual("effective wheel movement remains visible", pane.CaptureSessionView()!.HorizontalOffset, 3);
+
                     copied.Clear();
                     SelectPageOrigin(0);
                     AssertFirstSelection();
@@ -1196,103 +1135,6 @@ internal static partial class Program
                         filtered.ReadFromRowOrdinal(0, resultPage);
                         target.SetReader(filtered, resultPage);
                     }
-                }
-
-                void AssertQueuedUndo()
-                {
-                    var keys = GetAllViewportKeys();
-                    int page = pane.VisibleDataLineCount;
-                    int standaloneUndoCalls = 0;
-                    ViewportRowSelectionKey? selectionAtUndo = null;
-                    bool undoRequestedForDelete = false;
-                    onUndo = () =>
-                    {
-                        standaloneUndoCalls++;
-                        selectionAtUndo = SelectedKey();
-                    };
-                    reloadAfterDelete = (target, undoAfterDelete) =>
-                    {
-                        undoRequestedForDelete = undoAfterDelete;
-                        IViewportReader replacement = target.Reader!.CloneForWorker();
-                        replacement.ReadFromPercentage(0d, page);
-                        target.SetReader(replacement, page);
-                    };
-
-                    try
-                    {
-                        SelectPageOrigin(0);
-                        Press(NativeMethods.VK_NEXT);
-                        Press(NativeMethods.VK_Z, control: true);
-                        AssertEqual($"{label} standalone undo waits for the pending page", standaloneUndoCalls, 0);
-                        WaitForTop(keys[page]);
-                        AssertEqual($"{label} standalone undo runs after the page", selectionAtUndo, keys[page]);
-
-                        for (int copyCount = 0; copyCount <= 2; copyCount++)
-                        {
-                            deleted.Clear();
-                            undoRequestedForDelete = false;
-                            SelectPageOrigin(0);
-                            Press(NativeMethods.VK_NEXT);
-                            Press(NativeMethods.VK_DELETE);
-                            for (int i = 0; i < copyCount; i++)
-                            {
-                                Press(NativeMethods.VK_C, control: true, shift: i > 0);
-                            }
-
-                            Press(NativeMethods.VK_Z, control: true);
-                            WaitForTop(first);
-                            AssertEqual($"{label} queued deletion applies to the page destination", deleted.Single().Single(), keys[page]);
-                            AssertEqual($"{label} undo is bound to the deletion across {copyCount} pending copies", undoRequestedForDelete, true);
-                            AssertEqual($"{label} the paired undo does not call the standalone action", standaloneUndoCalls, 1);
-                            AssertEqual($"{label} subsequent copy does not carry into the restored reader", copied.Count, 0);
-                        }
-
-                        Action<ViewportPaneWindow, bool>? reload = reloadAfterDelete;
-                        reloadAfterDelete = (_, pairedUndo) => undoRequestedForDelete = pairedUndo;
-                        SelectPageOrigin(0);
-                        Press(NativeMethods.VK_HOME);
-                        Press(NativeMethods.VK_NEXT);
-                        Press(NativeMethods.VK_DELETE);
-                        Press(NativeMethods.VK_C, control: true);
-                        Press(NativeMethods.VK_Z, control: true);
-                        WaitForTop(keys[page]);
-                        AssertEqual($"{label} undo is paired even if delete has no effect", undoRequestedForDelete, true);
-                        AssertEqual($"{label} a no-op delete cannot undo an earlier edit", standaloneUndoCalls, 1);
-                        AssertEqual($"{label} the copy still runs on the unchanged reader", copied.Single(), rows[page]);
-                        copied.Clear();
-                        reloadAfterDelete = reload;
-
-                        SelectPageOrigin(0);
-                        Press(NativeMethods.VK_NEXT);
-                        Press(NativeMethods.VK_DELETE);
-                        Press(NativeMethods.VK_DOWN);
-                        Press(NativeMethods.VK_Z, control: true);
-                        WaitForTop(first);
-                        AssertEqual($"{label} pairing cannot cross a navigation command", undoRequestedForDelete, false);
-
-                        deleted.Clear();
-                        undoRequestedForDelete = false;
-                        SelectPageOrigin(0);
-                        IViewportReader nextReader = pane.Reader!.CloneForWorker();
-                        nextReader.ReadFromPercentage(0d, page);
-                        Press(NativeMethods.VK_NEXT);
-                        Press(NativeMethods.VK_DELETE);
-                        Press(NativeMethods.VK_Z, control: true);
-                        pane.SetReader(nextReader, page);
-                        Press(NativeMethods.VK_NEXT);
-                        WaitForTop(keys[page]);
-                        AssertEqual($"{label} replacing the source drops the pending deletion", deleted.Count, 0);
-                        AssertEqual($"{label} replacing the source drops its paired undo", undoRequestedForDelete, false);
-                        AssertEqual($"{label} replacing the source does not invoke standalone undo", standaloneUndoCalls, 1);
-                    }
-                    finally
-                    {
-                        reloadAfterDelete = null;
-                        onUndo = null;
-                    }
-
-                    SelectPageOrigin(0);
-                    AssertFirstSelection();
                 }
 
                 void AssertClickCancelsPendingNavigation()
@@ -1314,14 +1156,12 @@ internal static partial class Program
 
                         Press(NativeMethods.VK_DOWN);
                         Press(NativeMethods.VK_C, control: true);
-                        Press(NativeMethods.VK_DELETE);
                         NativeMethods.SendMessageW(pane.Hwnd, NativeMethods.WM_LBUTTONDOWN, IntPtr.Zero, point);
                         NativeMethods.SendMessageW(pane.Hwnd, NativeMethods.WM_LBUTTONUP, IntPtr.Zero, point);
                         AssertEqual($"{label} the click selects the second visible row", SelectedKey(), keys[page + 1]);
                         WaitForTop(keys[page]);
                         AssertEqual($"{label} the old navigation cannot replace the clicked row", SelectedKey(), keys[page + 1]);
                         AssertEqual($"{label} the canceled navigation cannot trigger a copy", copied.Count, 0);
-                        AssertEqual($"{label} the canceled navigation cannot trigger a delete", deleted.Count, 0);
                     }
 
                     SelectPageOrigin(0);

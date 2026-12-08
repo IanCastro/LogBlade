@@ -42,40 +42,56 @@ internal static class ClipboardText
         }
     }
 
-    public static bool TrySetText(IntPtr owner, string text)
+    public static bool TrySetText(IntPtr owner, string text, uint expectedSequence = 0) =>
+        !string.IsNullOrEmpty(text) && TryWriteIfUnchanged(expectedSequence,
+            () => NativeMethods.OpenClipboard(owner), NativeMethods.GetClipboardSequenceNumber,
+            () => WriteOpenedText(text), () => NativeMethods.CloseClipboard());
+
+    internal static bool HasSequenceChanged(uint expected, uint current) =>
+        expected != 0 && current != 0 && expected != current;
+
+    internal static bool TryWriteIfUnchanged(uint expectedSequence, Func<bool> tryOpen, Func<uint> getSequence,
+        Func<bool> write, Action close)
     {
-        if (string.IsNullOrEmpty(text) || !NativeMethods.OpenClipboard(owner))
+        if (!tryOpen())
         {
             return false;
         }
 
-        IntPtr handle = IntPtr.Zero;
         try
         {
-            NativeMethods.EmptyClipboard();
-            char[] chars = (text + "\0").ToCharArray();
-            nuint byteCount = (nuint)(chars.Length * sizeof(char));
-            handle = NativeMethods.GlobalAlloc(NativeMethods.GMEM_MOVEABLE, new UIntPtr(byteCount));
-            if (handle == IntPtr.Zero)
-            {
-                return false;
-            }
+            return (expectedSequence == 0 || !HasSequenceChanged(expectedSequence, getSequence())) && write();
+        }
+        finally
+        {
+            close();
+        }
+    }
 
+    private static bool WriteOpenedText(string text)
+    {
+        char[] chars = (text + "\0").ToCharArray();
+        nuint byteCount = (nuint)(chars.Length * sizeof(char));
+        IntPtr handle = NativeMethods.GlobalAlloc(NativeMethods.GMEM_MOVEABLE, new UIntPtr(byteCount));
+        if (handle == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        try
+        {
             IntPtr target = NativeMethods.GlobalLock(handle);
             if (target == IntPtr.Zero)
             {
-                NativeMethods.GlobalFree(handle);
-                handle = IntPtr.Zero;
                 return false;
             }
 
             Marshal.Copy(chars, 0, target, chars.Length);
             NativeMethods.GlobalUnlock(handle);
 
-            if (NativeMethods.SetClipboardData(NativeMethods.CF_UNICODETEXT, handle) == IntPtr.Zero)
+            if (!NativeMethods.EmptyClipboard() ||
+                NativeMethods.SetClipboardData(NativeMethods.CF_UNICODETEXT, handle) == IntPtr.Zero)
             {
-                NativeMethods.GlobalFree(handle);
-                handle = IntPtr.Zero;
                 return false;
             }
 
@@ -88,8 +104,6 @@ internal static class ClipboardText
             {
                 NativeMethods.GlobalFree(handle);
             }
-
-            NativeMethods.CloseClipboard();
         }
     }
 }

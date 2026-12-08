@@ -20,6 +20,7 @@ internal static partial class Program
             Run("main projection", () => RunMainProjection(tempRoot));
             Run("memory projection", RunMemoryProjection);
             Run("memory content editing", RunMemoryContentEditing);
+        Run("document memory edit queue", RunDocumentMemoryEditQueue);
             Run("pasted text serialization", RunPastedTextSerialization);
             Run("pasted text launch failure", RunPastedTextLaunchFailure);
             Run("pasted text transfer state", RunPastedTextTransferState);

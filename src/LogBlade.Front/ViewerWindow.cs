@@ -170,8 +170,9 @@ internal sealed partial class ViewerWindow
     internal const int DefaultParserRuleSampleCharacterLimit = 64 * 1024;
     private const int DefaultParserRuleSampleLineLimit = 3;
 
-    private LogContentSource _contentSource;
-    private MemoryContentUndoPoint? _memoryEditUndo;
+    private readonly MemoryDocumentEdits _memoryEdits;
+    private LogContentSource _contentSource => _memoryEdits.Source;
+    private bool _memoryEditDrainPosted;
     private LastOpenedFileState? _lastSuccessfullyOpenedFileState;
     private LastOpenedFileState? _savedFileStateToConsumeOnInitialOpen;
     private bool _currentContentLoadedSuccessfully;
@@ -614,7 +615,8 @@ internal sealed partial class ViewerWindow
         string configuredThemeName,
         LastOpenedFileState? savedFileStateToConsumeOnInitialOpen = null)
     {
-        _contentSource = contentSource;
+        _memoryEdits = new MemoryDocumentEdits(contentSource, ScheduleMemoryEditDrain, GetMemoryEditViewportOffset,
+            OnMemoryEdited, ReportMemoryEditFailure);
         _configuredThemeName = configuredThemeName;
         _savedFileStateToConsumeOnInitialOpen = savedFileStateToConsumeOnInitialOpen;
         _startupFileSession = SavedFileSession.FromJson(savedFileStateToConsumeOnInitialOpen?.Session);
@@ -875,6 +877,13 @@ internal sealed partial class ViewerWindow
                 case NativeMethods.WM_APP_OPEN_COMPLETE:
                     self.OnOpenComplete(lParam);
                     return IntPtr.Zero;
+                case NativeMethods.WM_APP_MEMORY_EDITS:
+                    self._memoryEditDrainPosted = false;
+                    if (!self._closing)
+                    {
+                        self._memoryEdits.Drain();
+                    }
+                    return IntPtr.Zero;
                 case NativeMethods.WM_APP_SEARCH_COMPLETE:
                     self.OnSearchUpdate(lParam);
                     return IntPtr.Zero;
@@ -914,11 +923,13 @@ internal sealed partial class ViewerWindow
                     }
 
                     self._closing = true;
+                    self._memoryEdits.CancelDocument();
                     self.SaveWindowState();
                     AuxiliaryWindowRegistry.CloseAll();
                     return NativeMethods.DefWindowProcW(hwnd, msg, wParam, lParam);
                 case NativeMethods.WM_DESTROY:
                     self._closing = true;
+                    self._memoryEdits.CancelDocument();
                     NativeMethods.DragAcceptFiles(hwnd, false);
                     self.SaveWindowState();
                     self.DisposeResources();
@@ -1003,8 +1014,7 @@ internal sealed partial class ViewerWindow
             boldItalicFont: _boldItalicFont,
             onUsefulPaint: OnMainPaneUsefulPaint,
             onPasteRequested: OpenClipboardText,
-            onDeleteRowsRequested: DeleteSelectedMemoryRows,
-            onUndoMemoryEditRequested: UndoMemoryEdit);
+            reserveMemoryEdit: ReservePaneMemoryEdit);
         _mainPane.Create(_hwnd, hInstance);
         _mainPane.SetHighlightRules(_compiledHighlightRules);
         _mainPane.SetStatus("Loading file...");
@@ -1852,6 +1862,36 @@ internal sealed partial class ViewerWindow
         }
 
         bool shift = IsShiftKeyDown();
+        uint clipboardMessage = key switch
+        {
+            NativeMethods.VK_C => NativeMethods.WM_COPY,
+            NativeMethods.VK_INSERT when !shift => NativeMethods.WM_COPY,
+            NativeMethods.VK_X when !shift => NativeMethods.WM_CUT,
+            _ => 0
+        };
+        if (clipboardMessage != 0 &&
+            (NativeMethods.GetKeyState(NativeMethods.VK_MENU) & 0x8000) == 0 &&
+            message.hwnd != IntPtr.Zero && message.hwnd == NativeMethods.GetFocus() &&
+            FindSearchLevelByEdit(message.hwnd) is not null)
+        {
+            if (clipboardMessage == NativeMethods.WM_CUT)
+            {
+                if ((NativeMethods.GetWindowLongPtrW(message.hwnd, NativeMethods.GWL_STYLE).ToInt64() & NativeMethods.ES_READONLY) != 0)
+                {
+                    return false;
+                }
+
+                NativeMethods.SendMessageW(message.hwnd, NativeMethods.EM_GETSEL, out int start, out int end);
+                if (start == end)
+                {
+                    return false;
+                }
+            }
+
+            NativeMethods.SendMessageW(message.hwnd, clipboardMessage, IntPtr.Zero, IntPtr.Zero);
+            return true;
+        }
+
         if (key == NativeMethods.VK_TAB)
         {
             return TryFocusAdjacentPane(message.hwnd, moveBackward: shift);
@@ -2103,11 +2143,12 @@ internal sealed partial class ViewerWindow
             return;
         }
 
-        ViewportPaneWindow? pane = _mainPane?.Hwnd == target
-            ? _mainPane
-            : FindShortcutBranch(target)?.Levels.Find(level => level.ResultsPane?.Hwnd == target)?.ResultsPane;
-        pane?.SelectFirstVisibleRowIfUnselected();
+        FindShortcutPane(target)?.SelectFirstVisibleRowIfUnselected();
     }
+
+    private ViewportPaneWindow? FindShortcutPane(IntPtr target) => _mainPane?.Hwnd == target
+        ? _mainPane
+        : FindShortcutBranch(target)?.Levels.Find(level => level.ResultsPane?.Hwnd == target)?.ResultsPane;
 
     private bool TryGetMainWindowTabChild(IntPtr hwnd, out IntPtr child)
     {
@@ -2790,160 +2831,106 @@ internal sealed partial class ViewerWindow
             return;
         }
 
+        PasteClipboardText(text, OpenClipboardTextInNewWindow);
+    }
+
+    internal void PasteClipboardText(string text, Action<string> openInNewWindow)
+    {
         if (ShouldLoadPastedTextInCurrentWindow())
         {
             LoadContentSource(LogContentSource.FromMemory("Pasted text", CreatePastedTextBuffer(text)));
             return;
         }
 
-        OpenClipboardTextInNewWindow(text);
+        openInNewWindow(text);
     }
 
     private void AppendClipboardTextToMemory(IntPtr shortcutHwnd)
     {
-        if (_contentSource.IsFile)
+        if (_closing || _contentSource.IsFile)
         {
             return;
         }
 
-        IntPtr owner = ResolveViewerShortcutOwner(shortcutHwnd);
-        if (!TryGetClipboardText(out string text) || text.Length == 0)
+        ViewportPaneWindow? pane = FindShortcutPane(shortcutHwnd);
+        ViewportCopyRequest? copy = pane?.GetPendingCopy();
+        string? text = null;
+        if (copy is null && (!TryGetClipboardText(out text) || text.Length == 0))
         {
             NativeMethods.MessageBoxW(
-                owner,
+                ResolveViewerShortcutOwner(shortcutHwnd),
                 "Clipboard does not contain text.",
                 Program.AppTitle,
                 NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
             return;
         }
 
-        try
-        {
-            DetectedEncodingInfo detected = _detectedEncoding ??
-                LogEncodingDetector.DetectEncoding(_contentSource);
-            byte[] content = MemoryContentEditor.Append(_contentSource, detected, text);
-            string displayName = _contentSource.DisplayName;
-            if (!TryApplyMemoryEdit(content, GetMemoryEditViewportOffset(), new OpenNavigation(InitialViewportPosition.End)))
-            {
-                return;
-            }
-
-            AppLog.Instance.Info(
-                "memory.append",
-                "completed",
-                new LogField("source", displayName),
-                new LogField("characterCount", text.Length.ToString()),
-                new LogField("byteCount", content.Length.ToString()));
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
-            ArgumentException or InvalidOperationException or OverflowException or EncoderFallbackException)
-        {
-            AppLog.Instance.Error(
-                "memory.append.failed",
-                "failed",
-                new LogField("source", _contentSource.DisplayName),
-                new LogField("type", ex.GetType().FullName ?? ex.GetType().Name),
-                new LogField("reason", ex.Message));
-            NativeMethods.MessageBoxW(
-                owner,
-                "Failed to append clipboard text: " + ex.Message,
-                Program.AppTitle,
-                NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
-        }
-    }
-
-    private void DeleteSelectedMemoryRows(ViewportPaneWindow pane, bool undoAfterDelete)
-    {
-        if (_contentSource.IsFile || !pane.TryGetSelectedRowKeys(out IReadOnlyList<ViewportRowSelectionKey> selectedRows))
+        if (_memoryEdits.Reserve(MemoryEditKind.Append, shortcutHwnd, text, copy) is not MemoryDocumentEdits.Request edit)
         {
             return;
         }
 
-        IntPtr owner = ResolveDialogOwner(NativeMethods.GetParent(pane.Hwnd));
-        try
+        if (pane is not null)
         {
-            long? viewportOffset = GetMemoryEditViewportOffset();
-            DetectedEncodingInfo detected = _detectedEncoding ??
-                LogEncodingDetector.DetectEncoding(_contentSource);
-            MemoryContentEditResult edit = MemoryContentEditor.DeleteRows(
-                _contentSource,
-                detected,
-                selectedRows,
-                viewportOffset);
-            string displayName = _contentSource.DisplayName;
-            var navigation = new OpenNavigation(
-                InitialViewportPosition.Offset,
-                edit.ViewportOffset,
-                SelectRow: true,
-                SelectionOffset: edit.AnchorOffset);
-            if (!TryApplyMemoryEdit(edit.Content, viewportOffset, navigation, undoAfterEdit: undoAfterDelete))
-            {
-                return;
-            }
-
-            AppLog.Instance.Info(
-                "memory.delete_rows",
-                undoAfterDelete ? "undone" : "completed",
-                new LogField("source", displayName),
-                new LogField("selectedRowCount", selectedRows.Count.ToString()),
-                new LogField("byteCount", edit.Content.Length.ToString()));
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
-            ArgumentException or InvalidOperationException or OverflowException)
-        {
-            AppLog.Instance.Error(
-                "memory.delete_rows.failed",
-                "failed",
-                new LogField("source", _contentSource.DisplayName),
-                new LogField("type", ex.GetType().FullName ?? ex.GetType().Name),
-                new LogField("reason", ex.Message));
-            NativeMethods.MessageBoxW(
-                owner,
-                "Failed to delete selected lines: " + ex.Message,
-                Program.AppTitle,
-                NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
-        }
-    }
-
-    private long? GetMemoryEditViewportOffset() =>
-        _mainPane is not null && _mainPane.TryGetFirstVisibleSourceOffset(out long offset) ? offset : null;
-
-    private bool TryApplyMemoryEdit(byte[] content, long? viewportOffset, OpenNavigation navigation, bool undoAfterEdit = false)
-    {
-        if (MemoryContentUndoPoint.Capture(_contentSource, content, viewportOffset) is not MemoryContentUndoPoint undo)
-        {
-            return false;
-        }
-
-        if (undoAfterEdit)
-        {
-            RestoreMemoryEdit(undo);
+            pane.QueueMemoryAppend(edit);
         }
         else
         {
-            LoadContentSource(LogContentSource.FromMemory(_contentSource.DisplayName, content), navigation, undo);
+            edit.Ready();
         }
-
-        return true;
     }
 
-    private void UndoMemoryEdit()
+    private MemoryDocumentEdits.Request? ReservePaneMemoryEdit(MemoryEditKind kind, IntPtr origin) =>
+        _closing ? null : _memoryEdits.Reserve(kind, origin);
+
+    private void ScheduleMemoryEditDrain()
     {
-        if (_contentSource.IsFile || _memoryEditUndo is not MemoryContentUndoPoint undo)
+        if (!_memoryEditDrainPosted && !_closing && _hwnd != IntPtr.Zero)
         {
-            return;
+            _memoryEditDrainPosted = NativeMethods.PostMessageW(_hwnd, NativeMethods.WM_APP_MEMORY_EDITS, IntPtr.Zero, IntPtr.Zero);
         }
-
-        RestoreMemoryEdit(undo);
     }
 
-    private void RestoreMemoryEdit(MemoryContentUndoPoint undo)
+    private void OnMemoryEdited(MemoryEditKind kind, OpenNavigation navigation)
     {
-        OpenNavigation navigation = undo.ViewportOffset is long offset
-            ? new OpenNavigation(InitialViewportPosition.Offset, offset)
-            : default;
-        LoadContentSource(undo.Source, navigation);
+        AppLog.Instance.Info(
+            GetMemoryEditEvent(kind),
+            "completed",
+            new LogField("source", _contentSource.DisplayName),
+            new LogField("byteCount", _contentSource.Length.ToString()));
+        RefreshContentSource(navigation);
     }
+
+    private void ReportMemoryEditFailure(MemoryEditKind kind, IntPtr origin, Exception ex)
+    {
+        string action = kind switch
+        {
+            MemoryEditKind.Delete => "delete selected lines",
+            MemoryEditKind.Append => "append clipboard text",
+            _ => "undo the edit"
+        };
+        AppLog.Instance.Error(
+            GetMemoryEditEvent(kind) + ".failed",
+            "failed",
+            new LogField("source", _contentSource.DisplayName),
+            new LogField("type", ex.GetType().FullName ?? ex.GetType().Name),
+            new LogField("reason", ex.Message));
+        NativeMethods.MessageBoxW(
+            ResolveViewerShortcutOwner(origin),
+            "Failed to " + action + ": " + ex.Message,
+            Program.AppTitle,
+            NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
+    }
+
+    private static string GetMemoryEditEvent(MemoryEditKind kind) => kind switch
+    {
+        MemoryEditKind.Delete => "memory.delete_rows",
+        MemoryEditKind.Append => "memory.append",
+        _ => "memory.undo"
+    };
+
+    private long? GetMemoryEditViewportOffset() =>
+        _mainPane is not null && _mainPane.TryGetFirstVisibleSourceOffset(out long offset) ? offset : null;
 
     private IntPtr ResolveViewerShortcutOwner(IntPtr shortcutHwnd)
     {
@@ -3410,8 +3397,7 @@ internal sealed partial class ViewerWindow
             onStale: OnFilteredPaneStale,
             onRowActivated: OnFilteredRowActivated,
             onPasteRequested: OpenClipboardText,
-            onDeleteRowsRequested: DeleteSelectedMemoryRows,
-            onUndoMemoryEditRequested: UndoMemoryEdit,
+            reserveMemoryEdit: ReservePaneMemoryEdit,
             onHostVerticalResizeHit: OnResultsPaneResizeHit,
             onHostVerticalResizeBegin: OnResultsPaneResizeBegin);
         level.ResultsPane.Create(_hwnd, hInstance);
@@ -3424,23 +3410,26 @@ internal sealed partial class ViewerWindow
 
     private void LoadContentSource(
         LogContentSource contentSource,
-        OpenNavigation navigation = default,
-        MemoryContentUndoPoint? memoryEditUndo = null)
+        OpenNavigation navigation = default)
     {
         CaptureCurrentSuccessfulFileState();
+        _memoryEdits.ReplaceSource(contentSource);
+        RefreshContentSource(navigation);
+    }
+
+    private void RefreshContentSource(OpenNavigation navigation)
+    {
         DiscardPendingSessionViews(_rootSearchBranch);
         _currentContentLoadedSuccessfully = false;
-        _contentSource = contentSource;
-        _memoryEditUndo = memoryEditUndo;
-        _contentFileSize = contentSource.IsFile
+        _contentFileSize = _contentSource.IsFile
             ? default
-            : ContentFileSizeState.Known(contentSource.Length);
+            : ContentFileSizeState.Known(_contentSource.Length);
         if (_hwnd != IntPtr.Zero)
         {
             NativeMethods.SetWindowTextW(_hwnd, ComposeWindowTitle());
         }
 
-        if (contentSource.FilePath is string path)
+        if (_contentSource.FilePath is string path)
         {
             SelectParserForFile(path, reloadRules: true);
         }

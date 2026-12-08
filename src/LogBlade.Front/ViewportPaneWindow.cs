@@ -53,7 +53,8 @@ internal sealed class ViewportPaneWindow : IDisposable
         RevealGridColumnEnd
     }
 
-    private readonly record struct KeyboardCommand(int Key, bool Control, bool Shift, bool Alt, long CopyRequestId = 0, long InteractionOrder = 0);
+    private readonly record struct KeyboardCommand(int Key, bool Control, bool Shift, bool Alt, long InteractionOrder = 0,
+        ViewportCopyRequest? Copy = null, MemoryDocumentEdits.Request? Edit = null);
 
     private enum GridAxisSelectionKind
     {
@@ -91,7 +92,7 @@ internal sealed class ViewportPaneWindow : IDisposable
 
     private static readonly object s_registrationSync = new();
     private static bool s_registered;
-    private static long s_latestCopyRequestId;
+    private static ViewportCopyRequest? s_pendingCopy;
     private static long s_nextInteractionOrder;
     private static readonly NativeMethods.WindowProc s_wndProc = WindowProc;
     private static readonly string[] s_textOnlyGridHeaders = ["Text"];
@@ -105,9 +106,9 @@ internal sealed class ViewportPaneWindow : IDisposable
     private readonly Action<ViewportPaneWindow>? _onStale;
     private readonly Action<ViewportPaneWindow, ViewportRowSelectionKey, long>? _onRowActivated;
     private readonly Action? _onPasteRequested;
-    private readonly Action<ViewportPaneWindow, bool>? _onDeleteRowsRequested;
-    private readonly Action? _onUndoMemoryEditRequested;
-    private readonly Func<string, bool>? _clipboardWriter;
+    private readonly Func<MemoryEditKind, IntPtr, MemoryDocumentEdits.Request?>? _reserveMemoryEdit;
+    private readonly Func<string, uint, bool>? _clipboardWriter;
+    private readonly Func<uint> _getClipboardSequence;
     private readonly Func<ViewportPaneWindow, int, bool>? _onHostVerticalResizeHit;
     private readonly Func<ViewportPaneWindow, int, bool>? _onHostVerticalResizeBegin;
 
@@ -158,6 +159,8 @@ internal sealed class ViewportPaneWindow : IDisposable
     private bool _selectionMouseStartedWithControl;
     private bool _selectionMouseStartedWithShift;
     private readonly Queue<KeyboardCommand> _queuedKeyboardCommands = new();
+    private ViewportCopyRequest? _pendingCopy;
+    private MemoryDocumentEdits.Request? _waitingMemoryEdit;
     private bool _dispatchingKeyboardCommands;
     private bool _keepKeyboardHorizontalOffset;
     private PendingSearchKeyboardSelection _pendingSearchKeyboardSelection;
@@ -221,11 +224,11 @@ internal sealed class ViewportPaneWindow : IDisposable
         Action<ViewportPaneWindow>? onStale = null,
         Action<ViewportPaneWindow, ViewportRowSelectionKey, long>? onRowActivated = null,
         Action? onPasteRequested = null,
-        Action<ViewportPaneWindow, bool>? onDeleteRowsRequested = null,
-        Action? onUndoMemoryEditRequested = null,
+        Func<MemoryEditKind, IntPtr, MemoryDocumentEdits.Request?>? reserveMemoryEdit = null,
         Func<ViewportPaneWindow, int, bool>? onHostVerticalResizeHit = null,
         Func<ViewportPaneWindow, int, bool>? onHostVerticalResizeBegin = null,
-        Func<string, bool>? clipboardWriter = null)
+        Func<string, uint, bool>? clipboardWriter = null,
+        Func<uint>? getClipboardSequence = null)
     {
         _font = font;
         _boldFont = boldFont != IntPtr.Zero ? boldFont : font;
@@ -237,9 +240,9 @@ internal sealed class ViewportPaneWindow : IDisposable
         _onStale = onStale;
         _onRowActivated = onRowActivated;
         _onPasteRequested = onPasteRequested;
-        _onDeleteRowsRequested = onDeleteRowsRequested;
-        _onUndoMemoryEditRequested = onUndoMemoryEditRequested;
+        _reserveMemoryEdit = reserveMemoryEdit;
         _clipboardWriter = clipboardWriter;
+        _getClipboardSequence = getClipboardSequence ?? NativeMethods.GetClipboardSequenceNumber;
         _onHostVerticalResizeHit = onHostVerticalResizeHit;
         _onHostVerticalResizeBegin = onHostVerticalResizeBegin;
     }
@@ -3808,11 +3811,46 @@ internal sealed class ViewportPaneWindow : IDisposable
         command = command with { InteractionOrder = RecordDirectInteraction() };
         if (command.Key == NativeMethods.VK_C)
         {
-            command = command with { CopyRequestId = Interlocked.Increment(ref s_latestCopyRequestId) };
+            var copy = new ViewportCopyRequest(_getClipboardSequence());
+            ViewportCopyRequest? previous = s_pendingCopy;
+            s_pendingCopy = _pendingCopy = copy;
+            previous?.Complete();
+            command = command with { Copy = copy };
+        }
+        else if (command.Key is NativeMethods.VK_DELETE or NativeMethods.VK_Z)
+        {
+            MemoryEditKind kind = command.Key == NativeMethods.VK_DELETE ? MemoryEditKind.Delete : MemoryEditKind.Undo;
+            if (_reserveMemoryEdit?.Invoke(kind, _hwnd) is not MemoryDocumentEdits.Request edit)
+            {
+                return;
+            }
+
+            command = command with { Edit = edit };
         }
 
         _queuedKeyboardCommands.Enqueue(command);
         DispatchKeyboardCommands();
+    }
+
+    public ViewportCopyRequest? GetPendingCopy()
+    {
+        if (_pendingCopy is not { IsPending: true } copy || !ReferenceEquals(copy, s_pendingCopy))
+        {
+            return null;
+        }
+
+        if (copy.ClipboardSequence != 0 && ClipboardText.HasSequenceChanged(copy.ClipboardSequence, _getClipboardSequence()))
+        {
+            CompleteCopy(copy);
+            return null;
+        }
+
+        return copy;
+    }
+
+    public void QueueMemoryAppend(MemoryDocumentEdits.Request edit)
+    {
+        QueueKeyboardCommand(new(NativeMethods.VK_V, Control: true, Shift: true, Alt: false, Edit: edit));
     }
 
     private long RecordDirectInteraction() => _latestInteractionOrder = Interlocked.Increment(ref s_nextInteractionOrder);
@@ -3828,7 +3866,7 @@ internal sealed class ViewportPaneWindow : IDisposable
         long previousOrder = _keyboardActivationOrder;
         try
         {
-            while (_keyboardViewportRequestId == 0 && _queuedKeyboardCommands.TryDequeue(out var command))
+            while (_keyboardViewportRequestId == 0 && _waitingMemoryEdit is null && _queuedKeyboardCommands.TryDequeue(out var command))
             {
                 _keyboardActivationOrder = command.InteractionOrder;
                 ExecuteKeyboardCommand(command);
@@ -3847,7 +3885,26 @@ internal sealed class ViewportPaneWindow : IDisposable
 
     private void ExecuteKeyboardCommand(KeyboardCommand command)
     {
-        var (key, control, shift, alt, copyRequestId, _) = command;
+        if (command.Edit is MemoryDocumentEdits.Request edit)
+        {
+            if (!edit.Finished)
+            {
+                _waitingMemoryEdit = edit;
+                edit.Completed += ResumeAfterMemoryEdit;
+                if (edit.Kind == MemoryEditKind.Delete)
+                {
+                    edit.Ready(TryGetSelectedRowKeys(out var rows) ? rows : null);
+                }
+                else
+                {
+                    edit.Ready();
+                }
+            }
+
+            return;
+        }
+
+        var (key, control, shift, alt, _, copy, _) = command;
         bool homeEndKey = key is NativeMethods.VK_HOME or NativeMethods.VK_END;
         if ((key is NativeMethods.VK_LEFT or NativeMethods.VK_RIGHT || (homeEndKey && !control)) &&
             (!shift || IsSearchCellSelectionMode))
@@ -3887,22 +3944,16 @@ internal sealed class ViewportPaneWindow : IDisposable
             return;
         }
 
-        if (key == NativeMethods.VK_C)
+        if (copy is not null)
         {
-            CopySelectionToClipboard(includeHeaders: shift, copyRequestId);
-            return;
-        }
-
-        if (key == NativeMethods.VK_DELETE)
-        {
-            bool undoAfterDelete = TakeQueuedUndoAfterCopies();
-            _onDeleteRowsRequested?.Invoke(this, undoAfterDelete);
-            return;
-        }
-
-        if (key == NativeMethods.VK_Z)
-        {
-            _onUndoMemoryEditRequested?.Invoke();
+            try
+            {
+                CopySelectionToClipboard(includeHeaders: shift, copy);
+            }
+            finally
+            {
+                CompleteCopy(copy);
+            }
             return;
         }
 
@@ -3931,38 +3982,10 @@ internal sealed class ViewportPaneWindow : IDisposable
         }
     }
 
-    private bool TakeQueuedUndoAfterCopies()
+    private void ResumeAfterMemoryEdit()
     {
-        int copyCount = 0;
-        bool foundUndo = false;
-        foreach (KeyboardCommand pending in _queuedKeyboardCommands)
-        {
-            if (pending.Key != NativeMethods.VK_C)
-            {
-                foundUndo = pending.Key == NativeMethods.VK_Z;
-                break;
-            }
-
-            copyCount++;
-        }
-
-        if (!foundUndo)
-        {
-            return false;
-        }
-
-        // Remove the paired undo while preserving copy requests if the deletion does not reload the reader.
-        int queuedCount = _queuedKeyboardCommands.Count;
-        for (int i = 0; i < queuedCount; i++)
-        {
-            KeyboardCommand next = _queuedKeyboardCommands.Dequeue();
-            if (i != copyCount)
-            {
-                _queuedKeyboardCommands.Enqueue(next);
-            }
-        }
-
-        return true;
+        _waitingMemoryEdit = null;
+        DispatchKeyboardCommands();
     }
 
     private void StartPageSelection(int direction, bool extendSelection)
@@ -4765,7 +4788,21 @@ internal sealed class ViewportPaneWindow : IDisposable
 
         _keyboardViewportRequestId = 0;
         _keepKeyboardHorizontalOffset = false;
-        _queuedKeyboardCommands.Clear();
+        if (_waitingMemoryEdit is MemoryDocumentEdits.Request waiting)
+        {
+            _waitingMemoryEdit = null;
+            waiting.Completed -= ResumeAfterMemoryEdit;
+            waiting.OnPaneCommandsCanceled();
+        }
+
+        while (_queuedKeyboardCommands.TryDequeue(out var command))
+        {
+            command.Edit?.OnPaneCommandsCanceled();
+            if (command.Copy is not null)
+            {
+                CompleteCopy(command.Copy);
+            }
+        }
         ClearPendingSearchKeyboardSelection();
     }
 
@@ -5149,17 +5186,17 @@ internal sealed class ViewportPaneWindow : IDisposable
         }
     }
 
-    private void CopySelectionToClipboard(bool includeHeaders, long copyRequestId)
+    private void CopySelectionToClipboard(bool includeHeaders, ViewportCopyRequest copy)
     {
-        if (!IsCurrentCopyRequest(copyRequestId) || TryCopyTextSelectionToClipboard(includeHeaders, copyRequestId) ||
-            !IsCurrentCopyRequest(copyRequestId))
+        if (!ReferenceEquals(s_pendingCopy, copy) || TryCopyTextSelectionToClipboard(includeHeaders, copy) ||
+            !ReferenceEquals(s_pendingCopy, copy))
         {
             return;
         }
 
         if (IsSearchCellSelectionMode)
         {
-            CopyCellSelectionToClipboard(includeHeaders, copyRequestId);
+            CopyCellSelectionToClipboard(includeHeaders, copy);
             return;
         }
 
@@ -5205,11 +5242,11 @@ internal sealed class ViewportPaneWindow : IDisposable
             AppendClipboardRow(clipboard, selected[i]);
         }
 
-        SetClipboardText(clipboard.ToString(), copyRequestId);
+        SetClipboardText(clipboard.ToString(), copy);
     }
 
-    private bool TryCopyTextSelectionToClipboard(bool includeHeaders, long copyRequestId) =>
-        TryGetTextSelectionForClipboard(includeHeaders, out string text) && SetClipboardText(text, copyRequestId);
+    private bool TryCopyTextSelectionToClipboard(bool includeHeaders, ViewportCopyRequest copy) =>
+        TryGetTextSelectionForClipboard(includeHeaders, out string text) && SetClipboardText(text, copy);
 
     internal bool TryGetTextSelectionForClipboard(bool includeHeaders, out string text)
     {
@@ -5254,7 +5291,7 @@ internal sealed class ViewportPaneWindow : IDisposable
         return true;
     }
 
-    private void CopyCellSelectionToClipboard(bool includeHeaders, long copyRequestId)
+    private void CopyCellSelectionToClipboard(bool includeHeaders, ViewportCopyRequest copy)
     {
         if (_reader is not IColumnViewportReader columnReader ||
             _reader is not ISelectableViewportReader selectableReader ||
@@ -5368,7 +5405,7 @@ internal sealed class ViewportPaneWindow : IDisposable
             }
         }
 
-        SetClipboardText(clipboard.ToString(), copyRequestId);
+        SetClipboardText(clipboard.ToString(), copy);
     }
 
     private string AddTextSelectionHeader(string text, bool includeHeaders)
@@ -5478,13 +5515,33 @@ internal sealed class ViewportPaneWindow : IDisposable
     private static string NormalizeClipboardCell(string value) =>
         value.Replace('\t', ' ');
 
-    private static bool IsCurrentCopyRequest(long copyRequestId) =>
-        copyRequestId == Volatile.Read(ref s_latestCopyRequestId);
-
-    private bool SetClipboardText(string text, long copyRequestId)
+    private bool SetClipboardText(string text, ViewportCopyRequest copy)
     {
-        return IsCurrentCopyRequest(copyRequestId) &&
-            (_clipboardWriter is not null ? _clipboardWriter(text) : ClipboardText.TrySetText(_hwnd, text));
+        if (!ReferenceEquals(s_pendingCopy, copy) || text.Length == 0 ||
+            !(_clipboardWriter is not null
+                ? _clipboardWriter(text, copy.ClipboardSequence)
+                : ClipboardText.TrySetText(_hwnd, text, copy.ClipboardSequence)))
+        {
+            return false;
+        }
+
+        CompleteCopy(copy, text);
+        return true;
+    }
+
+    private void CompleteCopy(ViewportCopyRequest copy, string? text = null)
+    {
+        if (ReferenceEquals(s_pendingCopy, copy))
+        {
+            s_pendingCopy = null;
+        }
+
+        if (ReferenceEquals(_pendingCopy, copy))
+        {
+            _pendingCopy = null;
+        }
+
+        copy.Complete(text);
     }
 
     private static bool IsControlKeyDown() =>
@@ -6229,12 +6286,15 @@ internal sealed class ViewportPaneWindow : IDisposable
 
     private void ScrollHorizontally(int requestedOffset, bool preserveTextSelection = false)
     {
-        RecordDirectInteraction();
         int previousOffset = _xOffsetChars;
         SetHorizontalOffset(requestedOffset, preserveTextSelection);
-        if (previousOffset != _xOffsetChars && _keyboardViewportRequestId != 0)
+        if (previousOffset != _xOffsetChars)
         {
-            _keepKeyboardHorizontalOffset = true;
+            RecordDirectInteraction();
+            if (_keyboardViewportRequestId != 0)
+            {
+                _keepKeyboardHorizontalOffset = true;
+            }
         }
     }
 
