@@ -1862,6 +1862,18 @@ internal sealed partial class ViewerWindow
         }
 
         bool shift = IsShiftKeyDown();
+        if (key == NativeMethods.VK_W && !shift &&
+            (NativeMethods.GetKeyState(NativeMethods.VK_MENU) & 0x8000) == 0 &&
+            IsViewerShortcutTarget(message.hwnd))
+        {
+            if ((message.lParam.ToInt64() & NativeMethods.KEYDOWN_PREVIOUS_STATE) == 0)
+            {
+                NativeMethods.PostMessageW(_hwnd, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+            }
+
+            return true;
+        }
+
         uint clipboardMessage = key switch
         {
             NativeMethods.VK_C => NativeMethods.WM_COPY,

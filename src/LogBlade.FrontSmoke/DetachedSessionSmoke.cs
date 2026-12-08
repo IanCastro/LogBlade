@@ -141,6 +141,7 @@ internal static partial class Program
                 if (checkPaneCycle)
                 {
                     AssertPaneCycleAcrossWindows(rootBranch, activeBranches, mainPane);
+                    AssertCloseDocumentShortcut(mainPane.Hwnd, GetControl(GetFirstLevel(activeBranches[0]!), "SearchEdit"));
                 }
 
                 return captured;
@@ -562,6 +563,45 @@ internal static partial class Program
                         new SearchOptions("event", UseRegex: false, IgnoreCase: false)));
                     reader.ReadFromRowOrdinal(5, pane.VisibleDataLineCount);
                     pane.SetReader(reader, pane.VisibleDataLineCount);
+                }
+            }
+
+            void AssertCloseDocumentShortcut(IntPtr mainControl, IntPtr detachedControl)
+            {
+                IntPtr detachedHost = NativeMethods.GetParent(detachedControl);
+                IntPtr auxiliary = NativeMethods.CreateWindowExW(
+                    0, "STATIC", string.Empty, NativeMethods.WS_OVERLAPPEDWINDOW, -10000, -10000, 400, 240,
+                    host, IntPtr.Zero, NativeMethods.GetModuleHandleW(null), IntPtr.Zero);
+                AssertEqual("close shortcut fixture creates an owned auxiliary window", auxiliary != IntPtr.Zero, true);
+                var previous = new byte[256];
+                AssertEqual("read keyboard state for Ctrl+W", GetKeyboardState(previous), true);
+                var keys = (byte[])previous.Clone();
+                keys[NativeMethods.VK_CONTROL] = 0x80;
+                keys[NativeMethods.VK_SHIFT] = keys[NativeMethods.VK_MENU] = 0;
+                const uint Close = NativeMethods.WM_CLOSE;
+                try
+                {
+                    AssertEqual("set Ctrl for the close shortcut", SetKeyboardState(keys), true);
+                    foreach (IntPtr control in new[] { mainControl, detachedControl })
+                    {
+                        AssertEqual("Ctrl+W handles input from the document", PressKey(control, NativeMethods.VK_W), true);
+                        AssertEqual("a repeated Ctrl+W is consumed", PressKey(control, NativeMethods.VK_W, repeated: true), true);
+                        AssertEqual("Ctrl+W posts WM_CLOSE to the main window",
+                            PeekMessageW(out var message, host, Close, Close, 1) && message.hwnd == host, true);
+                        AssertEqual("holding Ctrl+W does not post a second request", PeekMessageW(out _, host, Close, Close, 1), false);
+                        AssertEqual("Ctrl+W does not post a branch close", PeekMessageW(out _, detachedHost, Close, Close, 1), false);
+                    }
+
+                    AssertEqual("the shortcut does not apply to an auxiliary window", PressKey(auxiliary, NativeMethods.VK_W), false);
+                    keys[NativeMethods.VK_SHIFT] = 0x80;
+                    AssertEqual("set Ctrl+Shift for the close shortcut", SetKeyboardState(keys), true);
+                    AssertEqual("Ctrl+Shift+W is not a document close shortcut", PressKey(detachedControl, NativeMethods.VK_W), false);
+                    AssertEqual("neither excluded shortcut posts WM_CLOSE", PeekMessageW(out _, host, Close, Close, 1), false);
+                }
+                finally
+                {
+                    SetKeyboardState(previous);
+                    NativeMethods.DestroyWindow(auxiliary);
                 }
             }
 

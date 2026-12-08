@@ -326,6 +326,7 @@ internal static class NativeMethods
     public const int VK_O = 0x4F;
     public const int VK_S = 0x53;
     public const int VK_V = 0x56;
+    public const int VK_W = 0x57;
     public const int VK_X = 0x58;
     public const int VK_Z = 0x5A;
     public const int VK_CONTROL = 0x11;

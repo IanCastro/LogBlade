@@ -47,6 +47,7 @@ The detach button moves a temporary Filter and every Filter below it to another 
 
 The first branch button uses Reattach when the parent has no continuation. When both sides contain Filters, it changes to Swap with main or Swap with parent.
 Closing a branch also closes its branches below it after confirmation.
+Ctrl+W closes the entire document, even from a Detached window. Use the X or Alt+F4 on a Detached to close only that branch.
 """),
         new(
             "Navigate large and changing logs",
@@ -131,6 +132,7 @@ OPENING DATA
 Open... loads a log file in the current window.
 Paste loads clipboard text into memory without creating a temporary file.
 For content kept in memory, Ctrl+Shift+V appends clipboard lines. Files remain read-only.
+Ctrl+W closes the current document and its Detached windows, even when focus is in a Detached.
 
 PARSERS
 

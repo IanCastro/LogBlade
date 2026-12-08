@@ -20,6 +20,7 @@ Navegacao entre registros consulta o source do backend. Navegacao entre segmento
 ## Inicializacao sem argumentos
 
 - Ao fechar uma janela que abriu um arquivo com sucesso, seu caminho, parser e sessao passam a ser o candidato global de restauracao. A ultima janela com arquivo fechada vence; janelas somente em memoria preservam o candidato existente, sem gravar conteudo colado.
+- `Ctrl+W` aciona o fechamento normal da janela principal do documento, inclusive a partir de uma Detached. O atalho fecha as Detached do documento sem afetar outros documentos abertos.
 - Uma inicializacao sem argumentos restaura esse arquivo e exatamente a selecao de parser salva, inclusive `Choose a parser...`. Essa restauracao nao aplica `File name Regex`; se a regra salva nao existir mais, o arquivo abre sem parser.
 - O candidato e consumido somente depois que a abertura inicial termina com sucesso. Enquanto a janela restaurada permanece aberta, outra inicializacao sem argumentos abre como `Untitled`. Ao fechar, a janela restaurada grava novamente a sessao atual.
 - Sao restaurados os Filters manuais e suas opcoes, as Detached e seus pontos de separacao, o layout, as larguras de colunas compativeis e as posicoes de leitura. Os Filters bloqueados vem do parser atual. Os resultados sao recalculados; texto do log, selecao, foco e progresso nao sao gravados. Se um registro salvo sumir do resultado, o pane abre no topo.

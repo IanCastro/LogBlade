@@ -111,6 +111,13 @@ internal static partial class Program
             AssertEqual("native Down and Enter select the next parser",
                 NativeMethods.SendMessageW(combo, NativeMethods.CB_GETCURSEL, IntPtr.Zero, IntPtr.Zero).ToInt32(), 1);
 
+            keys[NativeMethods.VK_CONTROL] = 0x80;
+            AssertEqual("set Ctrl for the Untitled document", SetKeyboardState(keys), true);
+            AssertEqual("Untitled also handles Ctrl+W", Press(NativeMethods.VK_W), true);
+            const uint Close = NativeMethods.WM_CLOSE;
+            AssertEqual("Ctrl+W closes Untitled through the normal window message",
+                PeekMessageW(out var close, host, Close, Close, 1) && close.hwnd == host, true);
+
             bool IsDropped() => NativeMethods.SendMessageW(
                 combo, NativeMethods.CB_GETDROPPEDSTATE, IntPtr.Zero, IntPtr.Zero) != IntPtr.Zero;
         }
