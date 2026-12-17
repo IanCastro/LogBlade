@@ -22,10 +22,20 @@ internal static partial class Program
         Directory.CreateDirectory(tempRoot);
         try
         {
-            if (args is ["--parser-identity"])
+            switch (args)
             {
-                Run("parser identity", () => RunParserIdentity(tempRoot));
-                return 0;
+                case ["--parser-identity"]:
+                    Run("parser identity", () => RunParserIdentity(tempRoot));
+                    return 0;
+                case ["--guide"]:
+                    RunGuideTests();
+                    return 0;
+                case ["--viewport-arrows"]:
+                    Run("viewport arrow navigation", RunViewportArrowNavigation);
+                    return 0;
+                case ["--window-state"]:
+                    RunWindowStateTests(tempRoot);
+                    return 0;
             }
 
             Run("main projection", () => RunMainProjection(tempRoot));
@@ -78,7 +88,7 @@ internal static partial class Program
             Run("viewport minimum height", RunViewportMinimumHeight);
             Run("undersized virtual layout", RunUndersizedVirtualLayout);
             Run("output export", () => RunOutputExport(tempRoot));
-            Run("window state store", () => RunWindowStateStore(tempRoot));
+            RunWindowStateTests(tempRoot);
             Run("saved file session", () => RunSavedFileSession(tempRoot));
             Run("restored Detached filter controls", () => RunRestoredDetachedFilterControls(tempRoot));
             Run("startup content selection", RunStartupContentSelection);
@@ -93,8 +103,7 @@ internal static partial class Program
             Run("configuration rule stores", () => RunConfigurationRuleStores(tempRoot));
             Run("portable configuration paths", () => RunPortableConfigurationPaths(tempRoot));
             Run("regex reference content", RunRegexReferenceContent);
-            Run("LogBlade guide content", RunLogBladeGuideContent);
-            Run("LogBlade guide keyboard navigation", RunLogBladeGuideKeyboardNavigation);
+            RunGuideTests();
             Console.WriteLine("Front smoke tests passed.");
             return 0;
         }
@@ -120,6 +129,14 @@ internal static partial class Program
     {
         Console.WriteLine("Running " + name + "...");
         action();
+    }
+
+    private static void RunGuideTests()
+    {
+        Run("LogBlade guide content", RunLogBladeGuideContent);
+        // Keep activation messages from earlier windows out of the Guide's input queue.
+        Run("LogBlade guide keyboard navigation", () => Task.Factory.StartNew(
+            RunLogBladeGuideKeyboardNavigation, TaskCreationOptions.LongRunning).GetAwaiter().GetResult());
     }
 
     private static void RunRegexReferenceContent()
@@ -3673,6 +3690,56 @@ internal static partial class Program
             "clipboard normalizes header tabs",
             ViewportPaneWindow.FormatClipboardHeader(["Header\tName"]),
             "Header Name");
+    }
+
+    private static void RunWindowStateTests(string tempRoot)
+    {
+        Run("window state replacement under a file lock", () => RunWindowStateReplacement(tempRoot));
+        Run("window state store", () => RunWindowStateStore(tempRoot));
+    }
+
+    private static void RunWindowStateReplacement(string tempRoot)
+    {
+        string path = Path.Combine(tempRoot, "locked-window-state.json");
+        WindowStateStore.Save(path, new WindowStateSettings { LastOpenedFilePath = "before.log" });
+        byte[] original = File.ReadAllBytes(path);
+        var updated = new WindowStateSettings { LastOpenedFilePath = "after.log" };
+        using var blocker = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var delays = new List<int>();
+        string pattern = Path.GetFileName(path) + ".tmp-*";
+        string? temporary = null;
+        try
+        {
+            WindowStateStore.Save(path, updated, delay =>
+            {
+                delays.Add(delay);
+                string current = Directory.GetFiles(tempRoot, pattern).Single();
+                temporary ??= current;
+                AssertEqual("window state retries the same temporary file", current, temporary);
+            });
+            throw new InvalidOperationException("Window state replacement succeeded despite a persistent lock.");
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+        {
+            AssertEqual("window state delay sequence before reporting a persistent lock",
+                string.Join(",", delays), "10,20,40,80");
+        }
+
+        AssertEqual("persistent lock preserves original bytes", File.ReadAllBytes(path).SequenceEqual(original), true);
+        AssertEqual("failed replacement removes the temporary file", Directory.GetFiles(tempRoot, pattern).Length, 0);
+
+        // Release only after a real failed move, without racing the test thread against a timer.
+        delays.Clear();
+        WindowStateStore.Save(path, updated, delay =>
+        {
+            delays.Add(delay);
+            blocker.Dispose();
+            Thread.Sleep(delay);
+        });
+        AssertEqual("transient lock triggers a retry", delays.First(), 10);
+        AssertEqual("window state replaced after releasing lock",
+            WindowStateStore.LoadLastOpenedFileState(path)?.FilePath, "after.log");
+        AssertEqual("successful replacement leaves no temporary file", Directory.GetFiles(tempRoot, pattern).Length, 0);
     }
 
     private static void RunWindowStateStore(string tempRoot)

@@ -13,12 +13,16 @@ internal static partial class Program
     {
         string[] rows = Enumerable.Range(0, 24).Select(i => $"match tag {i} " + new string('x', 180)).ToArray();
         LogContentSource source = LogContentSource.FromMemory("arrows", Encoding.UTF8.GetBytes(string.Join("\r\n", rows)));
-        TestPane(grid: false);
-        TestPane(grid: true);
+        WithModifiers(control: false, alt: false, shift: false, () =>
+        {
+            TestPane(grid: false);
+            TestPane(grid: true);
+        });
 
         void TestPane(bool grid)
         {
             string label = grid ? "results" : "main viewer";
+            string lastInput = "initial load";
             IntPtr instance = NativeMethods.GetModuleHandleW(null);
             IntPtr host = NativeMethods.CreateWindowExW(
                 0, "STATIC", string.Empty, NativeMethods.WS_OVERLAPPEDWINDOW, -10000, -10000, 400, 240,
@@ -61,7 +65,15 @@ internal static partial class Program
                 AssertEqual($"{label} has horizontal scrolling", rightEdge > 1, true);
                 Press(NativeMethods.VK_HOME, alt: true);
 
-                Press(NativeMethods.VK_DOWN);
+                WithModifiers(control: true, alt: true, shift: true, () =>
+                {
+                    Press(NativeMethods.VK_DOWN);
+                    foreach (int key in new[] { NativeMethods.VK_CONTROL, NativeMethods.VK_MENU, NativeMethods.VK_SHIFT })
+                    {
+                        AssertEqual($"{label} restores modifier 0x{key:X2} after a plain arrow",
+                            NativeMethods.GetKeyState(key) < 0, true);
+                    }
+                });
                 AssertEqual($"{label} first arrow selects first row", SelectedKey(), first);
                 Press(NativeMethods.VK_DOWN);
                 ViewportRowSelectionKey second = ((ISelectableViewportReader)pane.Reader!).CurrentRowSelectionKeys[1];
@@ -1240,20 +1252,7 @@ internal static partial class Program
                     void WaitWithControl()
                     {
                         AssertEqual("the Shift arrow is still loading", IsViewportWorkerRunning(), true);
-                        var state = new byte[256];
-                        AssertEqual("read modifier state before worker completion", GetKeyboardState(state), true);
-                        byte previousControl = state[NativeMethods.VK_CONTROL];
-                        try
-                        {
-                            state[NativeMethods.VK_CONTROL] |= 0x80;
-                            AssertEqual("press Ctrl before dispatching worker completion", SetKeyboardState(state), true);
-                            WaitForViewportIdle();
-                        }
-                        finally
-                        {
-                            state[NativeMethods.VK_CONTROL] = previousControl;
-                            SetKeyboardState(state);
-                        }
+                        WithModifiers(control: true, alt: false, shift: false, () => WaitForViewportIdle());
                     }
                 }
 
@@ -1798,54 +1797,22 @@ internal static partial class Program
                     .GetField("_cellSelectionColumns", BindingFlags.Instance | BindingFlags.NonPublic)!
                     .GetValue(pane)!;
 
-                void Wheel(int delta, bool control) => NativeMethods.SendMessageW(pane.Hwnd, NativeMethods.WM_MOUSEWHEEL,
-                    new IntPtr((delta << 16) | (control ? NativeMethods.MK_CONTROL : 0)), IntPtr.Zero);
+                void Wheel(int delta, bool control)
+                {
+                    lastInput = $"wheel {delta}, Ctrl={control}";
+                    NativeMethods.SendMessageW(pane.Hwnd, NativeMethods.WM_MOUSEWHEEL,
+                        new IntPtr((delta << 16) | (control ? NativeMethods.MK_CONTROL : 0)), IntPtr.Zero);
+                }
 
                 void Press(int key, bool alt = false, bool control = false, bool altAsKeyDown = false, bool shift = false,
                     bool systemKeyWithoutAlt = false, bool waitForViewportWithModifiers = false, IntPtr? targetHwnd = null)
                 {
-                    if (!control && !altAsKeyDown && !shift)
+                    bool systemKey = systemKeyWithoutAlt || (alt && !altAsKeyDown);
+                    lastInput = $"{(systemKey ? "WM_SYSKEYDOWN" : "WM_KEYDOWN")} 0x{key:X2}, " +
+                        $"Ctrl={control}, Alt={alt || altAsKeyDown}, Shift={shift}";
+                    // WM_SYSKEYDOWN supplies Alt in lParam; WM_KEYDOWN reads it from the keyboard.
+                    WithModifiers(control, altAsKeyDown, shift, () =>
                     {
-                        SendKey();
-                        return;
-                    }
-
-                    var keyboardState = new byte[256];
-                    AssertEqual("read thread keyboard state", GetKeyboardState(keyboardState), true);
-                    byte previousControl = keyboardState[NativeMethods.VK_CONTROL];
-                    byte previousAlt = keyboardState[NativeMethods.VK_MENU];
-                    byte previousShift = keyboardState[NativeMethods.VK_SHIFT];
-                    try
-                    {
-                        if (control)
-                        {
-                            keyboardState[NativeMethods.VK_CONTROL] |= 0x80;
-                        }
-
-                        if (altAsKeyDown)
-                        {
-                            keyboardState[NativeMethods.VK_MENU] |= 0x80;
-                        }
-
-                        if (shift)
-                        {
-                            keyboardState[NativeMethods.VK_SHIFT] |= 0x80;
-                        }
-
-                        AssertEqual("set thread modifier state", SetKeyboardState(keyboardState), true);
-                        SendKey();
-                    }
-                    finally
-                    {
-                        keyboardState[NativeMethods.VK_CONTROL] = previousControl;
-                        keyboardState[NativeMethods.VK_MENU] = previousAlt;
-                        keyboardState[NativeMethods.VK_SHIFT] = previousShift;
-                        SetKeyboardState(keyboardState);
-                    }
-
-                    void SendKey()
-                    {
-                        bool systemKey = systemKeyWithoutAlt || (alt && !altAsKeyDown);
                         NativeMethods.SendMessageW(
                             targetHwnd ?? pane.Hwnd, (uint)(systemKey ? NativeMethods.WM_SYSKEYDOWN : NativeMethods.WM_KEYDOWN), new IntPtr(key),
                             new IntPtr(systemKey && alt ? NativeMethods.KEYDOWN_ALT_CONTEXT : 0));
@@ -1853,7 +1820,7 @@ internal static partial class Program
                         {
                             WaitForViewportIdle();
                         }
-                    }
+                    });
                 }
 
                 bool IsViewportWorkerRunning(ViewportPaneWindow? target = null) => (bool)typeof(ViewportPaneWindow)
@@ -1863,7 +1830,7 @@ internal static partial class Program
                 void WaitForTop(ViewportRowSelectionKey expected)
                 {
                     WaitForViewportIdle();
-                    AssertEqual($"{label} viewport scroll position", FirstKey(), expected);
+                    AssertEqual($"{label} viewport scroll position after {lastInput}", FirstKey(), expected);
                 }
 
                 void WaitForViewportIdle(ViewportPaneWindow? target = null)
@@ -1883,13 +1850,32 @@ internal static partial class Program
                         }
                     }
 
-                    AssertEqual($"{label} viewport finished scrolling", IsViewportWorkerRunning(target), false);
+                    AssertEqual($"{label} viewport {target.Hwnd} finished scrolling after {lastInput}", IsViewportWorkerRunning(target), false);
                 }
             }
             finally
             {
                 NativeMethods.DestroyWindow(host);
             }
+        }
+    }
+
+    private static void WithModifiers(bool control, bool alt, bool shift, Action action)
+    {
+        var original = new byte[256];
+        AssertEqual("read thread keyboard state", GetKeyboardState(original), true);
+        var keys = (byte[])original.Clone();
+        keys[NativeMethods.VK_CONTROL] = control ? (byte)0x80 : (byte)0;
+        keys[NativeMethods.VK_MENU] = alt ? (byte)0x80 : (byte)0;
+        keys[NativeMethods.VK_SHIFT] = shift ? (byte)0x80 : (byte)0;
+        AssertEqual("set thread modifier state", SetKeyboardState(keys), true);
+        try
+        {
+            action();
+        }
+        finally
+        {
+            AssertEqual("restore thread keyboard state", SetKeyboardState(original), true);
         }
     }
 

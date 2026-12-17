@@ -313,7 +313,23 @@ internal static partial class Program
             void FocusWith(int key, IntPtr expected)
             {
                 Press(key);
-                AssertEqual($"guide key {key:X} focuses the expected control", NativeMethods.GetFocus(), expected);
+                IntPtr actual = NativeMethods.GetFocus();
+                if (actual != expected)
+                {
+                    AssertEqual($"Guide '{PageTitle()}', key 0x{key:X2}: expected {ControlName(expected)}, " +
+                        $"got {ControlName(actual)} (active window: {NativeMethods.GetActiveWindow()})", actual, expected);
+                }
+            }
+
+            string ControlName(IntPtr control)
+            {
+                if (control == IntPtr.Zero) return "no focus";
+                if (control == content) return "text";
+                if (control == fullGuide) return "Open full guide";
+                if (control == back) return "Back";
+                if (control == close) return "Close";
+                int index = links.IndexOf(control);
+                return index >= 0 ? LogBladeGuideContent.Features[index].Title : "other control";
             }
 
             void Press(int key, bool repeated = false, bool control = false, bool shift = false)

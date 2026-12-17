@@ -66,14 +66,14 @@ internal static class WindowStateStore
         return IsValidForRestore(settings, rectValidator) ? settings : null;
     }
 
-    internal static void Save(string path, WindowStateSettings settings)
+    internal static void Save(string path, WindowStateSettings settings, Action<int>? waitBeforeRetry = null)
         => WithWriteLock(path, () =>
         {
-            Write(path, settings);
+            Write(path, settings, waitBeforeRetry);
             return true;
         });
 
-    private static void Write(string path, WindowStateSettings settings)
+    private static void Write(string path, WindowStateSettings settings, Action<int>? waitBeforeRetry = null)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path) ?? ".");
         string json = JsonSerializer.Serialize(settings, LogBladeJsonSerializerContext.Default.WindowStateSettings);
@@ -81,7 +81,7 @@ internal static class WindowStateStore
         try
         {
             File.WriteAllText(temporaryPath, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-            File.Move(temporaryPath, path, overwrite: true);
+            ReplaceStateFile(temporaryPath, path, waitBeforeRetry ?? Thread.Sleep);
         }
         finally
         {
@@ -91,6 +91,26 @@ internal static class WindowStateStore
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
+            }
+        }
+    }
+
+    private static void ReplaceStateFile(string temporaryPath, string path, Action<int> waitBeforeRetry)
+    {
+        // A reader without delete sharing can briefly block the rename. Keep the same snapshot and lock.
+        const int SharingViolation = unchecked((int)0x80070020);
+        const int LockViolation = unchecked((int)0x80070021);
+        for (int delay = 10; ; delay *= 2)
+        {
+            try
+            {
+                File.Move(temporaryPath, path, overwrite: true);
+                return;
+            }
+            catch (Exception ex) when (delay <= 80 &&
+                (ex is UnauthorizedAccessException || ex is IOException { HResult: SharingViolation or LockViolation }))
+            {
+                waitBeforeRetry(delay);
             }
         }
     }
