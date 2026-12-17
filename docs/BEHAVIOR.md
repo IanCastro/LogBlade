@@ -61,8 +61,8 @@ O preview em tempo real so recria readers e reinicia searches quando o pipeline 
 ## Configuracoes nao salvas
 
 - `Configure Highlighting`, `Add/Edit Parser Rule` e `Add/Edit Parser Stage` comparam seu estado atual com o estado exibido inicialmente. Alterar e restaurar exatamente os valores, a ordem, os estilos ou as cores nao deixa a configuracao pendente.
-- Fechar uma configuracao pendente pelo `X`, `Alt+F4` ou `Esc` oferece `Yes` para salvar, `No` para descartar e `Cancel` para continuar editando. `Cancel` e a opcao padrao. Erro de validacao ou gravacao durante `Yes` mantem o editor aberto.
-- O botao visivel `Cancel` descarta diretamente, sem alerta. Campos usados apenas pelo preview e que nao fazem parte da configuracao persistida nao contam como alteracao.
+- Fechar uma configuracao pendente pelo `X`, `Alt+F4` ou `Esc` oferece `Save` para salvar, `Discard` para descartar e `Cancel` para continuar editando. O aviso usa o tema atual, abre com foco em `Cancel` e permite navegar com `Tab` e `Shift+Tab`. No aviso, `Esc` e `X` equivalem a `Cancel`. Falhas ao abrir o aviso, validar ou gravar mantem o editor aberto.
+- O botao `Cancel` do proprio editor descarta diretamente, sem alerta. Campos usados apenas pelo preview e que nao fazem parte da configuracao persistida nao contam como alteracao.
 - Ao encerrar o LogBlade, editores aninhados sao resolvidos do mais interno para o externo. Cancelar um alerta ou falhar ao salvar interrompe o encerramento da aplicacao.
 - `Configure Parser Rules` nao mostra esse alerta porque suas operacoes sao persistidas imediatamente.
 

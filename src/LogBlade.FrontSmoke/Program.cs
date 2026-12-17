@@ -36,6 +36,9 @@ internal static partial class Program
                 case ["--window-state"]:
                     RunWindowStateTests(tempRoot);
                     return 0;
+                case ["--unsaved-changes"]:
+                    RunUnsavedConfigurationTests();
+                    return 0;
             }
 
             Run("main projection", () => RunMainProjection(tempRoot));
@@ -74,7 +77,7 @@ internal static partial class Program
             Run("parser rule sample bounds", RunParserRuleSampleBounds);
             Run("parser stage sample preservation", RunParserStageSamplePreservation);
             Run("parser processing equivalence", RunParserProcessingEquivalence);
-            Run("unsaved configuration tracking", RunUnsavedConfigurationTracking);
+            RunUnsavedConfigurationTests();
             Run("automatic parser selection", RunAutomaticParserSelection);
             Run("parser identity", () => RunParserIdentity(tempRoot));
             Run("search input visibility", RunSearchInputVisibility);
@@ -214,6 +217,7 @@ internal static partial class Program
         AssertContentContains("LogBlade full guide", guide, "OPENING DATA");
         AssertContentContains("LogBlade full guide", guide, "Open... loads a log file");
         AssertContentContains("LogBlade full guide", guide, "Ctrl+Shift+V appends clipboard lines");
+        AssertContentContains("LogBlade full guide", guide, "Save, Discard or Cancel");
         AssertContentContains("LogBlade full guide", guide, "Configure parsers...");
         AssertContentContains("LogBlade full guide", guide, "first matching parser");
         AssertContentContains("LogBlade full guide", guide, "FILTERING IN STAGES");
@@ -850,14 +854,21 @@ internal static partial class Program
             true);
     }
 
+    private static void RunUnsavedConfigurationTests()
+    {
+        Run("unsaved configuration tracking", RunUnsavedConfigurationTracking);
+        Run("unsaved configuration dialog", () => Task.Factory.StartNew(
+            RunConfigurationChangesDialog, TaskCreationOptions.LongRunning).GetAwaiter().GetResult());
+    }
+
     private static void RunUnsavedConfigurationTracking()
     {
         AssertEqual(
-            "unsaved prompt maps Yes to save",
+            "unsaved prompt maps Save to save",
             UnsavedConfigurationPrompt.ResolveChoice(NativeMethods.IDYES),
             UnsavedConfigurationChoice.Save);
         AssertEqual(
-            "unsaved prompt maps No to discard",
+            "unsaved prompt maps Discard to discard",
             UnsavedConfigurationPrompt.ResolveChoice(NativeMethods.IDNO),
             UnsavedConfigurationChoice.Discard);
         AssertEqual(
@@ -867,6 +878,10 @@ internal static partial class Program
         AssertEqual(
             "unsaved prompt keeps editing when the dialog fails",
             UnsavedConfigurationPrompt.ResolveChoice(0),
+            UnsavedConfigurationChoice.KeepEditing);
+        AssertEqual(
+            "unsaved prompt keeps editing on a dialog creation error",
+            UnsavedConfigurationPrompt.ResolveChoice(-1),
             UnsavedConfigurationChoice.KeepEditing);
 
         var originalHighlights = new List<HighlightRule>

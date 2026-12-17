@@ -134,6 +134,8 @@ Paste loads clipboard text into memory without creating a temporary file.
 For content kept in memory, Ctrl+Shift+V appends clipboard lines. Files remain read-only.
 Ctrl+W closes the current document and its Detached windows, even when focus is in a Detached.
 
+When you close an editor with unsaved changes, choose Save, Discard or Cancel. Cancel keeps the editor open and is the default. The Cancel button in the editor itself discards changes without asking.
+
 PARSERS
 
 Choose a saved parser from the top bar. Use Configure parsers... to create, edit, reorder, import or export parser rules.

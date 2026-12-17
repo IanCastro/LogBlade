@@ -10,23 +10,11 @@ internal enum UnsavedConfigurationChoice
 
 internal static class UnsavedConfigurationPrompt
 {
-    public static UnsavedConfigurationChoice Show(IntPtr owner, string configurationName)
-    {
-        int result = NativeMethods.MessageBoxW(
-            owner,
-            $"The {configurationName} has unsaved changes.\r\n\r\n" +
-            "Yes: Save changes\r\n" +
-            "No: Discard changes\r\n" +
-            "Cancel: Keep editing",
-            Program.AppTitle,
-            NativeMethods.MB_YESNOCANCEL |
-            NativeMethods.MB_ICONWARNING |
-            NativeMethods.MB_DEFBUTTON3);
-        return ResolveChoice(result);
-    }
+    public static UnsavedConfigurationChoice Show(IntPtr owner, string configurationName) =>
+        ResolveChoice(ConfigurationChangesDialog.Show(owner, $"The {configurationName} has unsaved changes."));
 
-    internal static UnsavedConfigurationChoice ResolveChoice(int messageBoxResult) =>
-        messageBoxResult switch
+    internal static UnsavedConfigurationChoice ResolveChoice(int result) =>
+        result switch
         {
             NativeMethods.IDYES => UnsavedConfigurationChoice.Save,
             NativeMethods.IDNO => UnsavedConfigurationChoice.Discard,

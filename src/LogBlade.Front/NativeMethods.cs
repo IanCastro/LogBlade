@@ -10,6 +10,8 @@ internal static class NativeMethods
     public const int WS_POPUP = unchecked((int)0x80000000);
     public const int WS_VISIBLE = 0x10000000;
     public const int WS_TABSTOP = 0x00010000;
+    public const int WS_CAPTION = 0x00C00000;
+    public const int WS_SYSMENU = 0x00080000;
     public const int WS_BORDER = 0x00800000;
     public const int WS_CLIPCHILDREN = 0x02000000;
     public const int WS_OVERLAPPEDWINDOW = 0x00CF0000;
@@ -109,12 +111,14 @@ internal static class NativeMethods
     public const int WM_SHOWWINDOW = 0x0018;
     public const int WM_ACTIVATEAPP = 0x001C;
     public const int WM_CLOSE = 0x0010;
+    public const int WM_INITDIALOG = 0x0110;
     public const int WM_COMMAND = 0x0111;
     public const int WM_SYSCOMMAND = 0x0112;
     public const int WM_DRAWITEM = 0x002B;
     public const int WM_CTLCOLOREDIT = 0x0133;
     public const int WM_CTLCOLORLISTBOX = 0x0134;
     public const int WM_CTLCOLORBTN = 0x0135;
+    public const int WM_CTLCOLORDLG = 0x0136;
     public const int WM_CTLCOLORSTATIC = 0x0138;
     public const int WM_SIZE = 0x0005;
     public const int WM_ACTIVATE = 0x0006;
@@ -260,13 +264,11 @@ internal static class NativeMethods
     public const int MK_CONTROL = 0x0008;
     public const int MB_OK = 0x00000000;
     public const int MB_YESNO = 0x00000004;
-    public const int MB_YESNOCANCEL = 0x00000003;
     public const int MB_ICONERROR = 0x00000010;
     public const int MB_ICONWARNING = 0x00000030;
     public const int MB_ICONQUESTION = 0x00000020;
     public const int MB_ICONINFORMATION = 0x00000040;
     public const int MB_DEFBUTTON2 = 0x00000100;
-    public const int MB_DEFBUTTON3 = 0x00000200;
     public const int IDYES = 6;
     public const int IDNO = 7;
     public const int EN_CHANGE = 0x0300;
@@ -797,6 +799,17 @@ internal static class NativeMethods
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool IsDialogMessageW(IntPtr hDlg, ref MSG lpMsg);
+
+    [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)]
+    public static extern IntPtr DialogBoxIndirectParamW(IntPtr instance, [In] byte[] template, IntPtr owner,
+        WindowProc dialogProc, IntPtr parameter);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool EndDialog(IntPtr hwnd, IntPtr result);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetDlgItem(IntPtr hwnd, int id);
 
     [DllImport("user32.dll")]
     public static extern IntPtr DispatchMessageW([In] ref MSG lpmsg);
