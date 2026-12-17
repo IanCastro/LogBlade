@@ -214,7 +214,9 @@ internal sealed partial class ViewerWindow
     private bool _systemThemeRefreshPending;
     private long _nextOpenRequestId;
     private long _latestOpenRequestId;
+    private readonly string _parserRulesPath;
     private List<DisplayParserRule> _parserRules = new();
+    private RuleManagerWindow? _openRuleManager;
     private DisplayParserRule? _previewParserRule;
     private bool _parserPreviewActive;
     private List<HighlightRule> _highlightRules = new();
@@ -613,11 +615,13 @@ internal sealed partial class ViewerWindow
     internal ViewerWindow(
         LogContentSource contentSource,
         string configuredThemeName,
-        LastOpenedFileState? savedFileStateToConsumeOnInitialOpen = null)
+        LastOpenedFileState? savedFileStateToConsumeOnInitialOpen = null,
+        string? parserRulesPath = null)
     {
         _memoryEdits = new MemoryDocumentEdits(contentSource, ScheduleMemoryEditDrain, GetMemoryEditViewportOffset,
             OnMemoryEdited, ReportMemoryEditFailure);
         _configuredThemeName = configuredThemeName;
+        _parserRulesPath = parserRulesPath ?? DisplayParserRuleStore.StorePath;
         _savedFileStateToConsumeOnInitialOpen = savedFileStateToConsumeOnInitialOpen;
         _startupFileSession = SavedFileSession.FromJson(savedFileStateToConsumeOnInitialOpen?.Session);
         _contentFileSize = contentSource.IsFile
@@ -990,18 +994,7 @@ internal sealed partial class ViewerWindow
         _themeTooltipText = AddButtonTooltip(_themeButton, "Themes");
         _regexReferenceTooltipText = AddButtonTooltip(_regexReferenceButton, "Regex reference");
         _guideTooltipText = AddButtonTooltip(_guideButton, "LogBlade guide");
-        ReloadParserRules(selectRuleName: null);
-        if (_contentSource.FilePath is string initialFilePath)
-        {
-            if (_savedFileStateToConsumeOnInitialOpen is LastOpenedFileState restoredState)
-            {
-                SelectRestoredParser(restoredState.ParserRuleName);
-            }
-            else
-            {
-                SelectParserForFile(initialFilePath, reloadRules: false);
-            }
-        }
+        LoadInitialParser();
 
         ReloadHighlightRules();
 
@@ -1467,17 +1460,36 @@ internal sealed partial class ViewerWindow
         ApplyHighlightRulesToPanes();
     }
 
-    private bool ReloadParserRules(string? selectRuleName)
+    private void LoadInitialParser()
+    {
+        ReloadParserRules(_savedFileStateToConsumeOnInitialOpen?.Parser ?? default);
+        if (_savedFileStateToConsumeOnInitialOpen is not null)
+        {
+            _resetParserFilterInputVisibilityOnNextApply = true;
+        }
+        else if (_contentSource.FilePath is string initialFilePath)
+        {
+            SelectParserForFile(initialFilePath, reloadRules: false);
+        }
+    }
+
+    private bool ReloadParserRules(ParserSelection selection)
     {
         if (_parserCombo == IntPtr.Zero)
         {
             return false;
         }
 
-        if (!DisplayParserRuleStore.TryLoad(out List<DisplayParserRule> rules, out Exception? error))
+        if (!DisplayParserRuleStore.TryLoad(_parserRulesPath, out List<DisplayParserRule> rules, out Exception? error))
         {
-            LogConfigurationReloadFailure("parser", DisplayParserRuleStore.StorePath, error);
-            return false;
+            LogConfigurationReloadFailure("parser", _parserRulesPath, error);
+            if (_openRuleManager is null)
+            {
+                return false;
+            }
+
+            // The manager may have saved rules that are not in the old combo yet.
+            rules = [.. _openRuleManager.SavedRules];
         }
 
         _parserRules = rules;
@@ -1490,7 +1502,7 @@ internal sealed partial class ViewerWindow
         }
 
         NativeMethods.SendMessageW(_parserCombo, NativeMethods.CB_ADDSTRING, IntPtr.Zero, ConfigureParserText);
-        _selectedParserRuleIndex = FindParserRuleIndex(selectRuleName);
+        _selectedParserRuleIndex = selection.ResolveIndex(_parserRules);
         SetParserComboSelection(_selectedParserRuleIndex);
         _updatingParserCombo = false;
         return true;
@@ -1515,13 +1527,13 @@ internal sealed partial class ViewerWindow
         }
 
         DisplayParserRule? previousRule = GetValidEffectiveParserRule();
-        string? selectedRuleName = GetSelectedParserRule()?.Name;
-        if (!ReloadParserRules(selectedRuleName))
+        ParserSelection selection = SelectedParser;
+        if (!ReloadParserRules(selection))
         {
             return;
         }
 
-        if (selectedRuleName is not null && _selectedParserRuleIndex < 0)
+        if (selection.Name is not null && _selectedParserRuleIndex < 0)
         {
             _resetParserFilterInputVisibilityOnNextApply = true;
         }
@@ -1538,36 +1550,6 @@ internal sealed partial class ViewerWindow
     private void SetParserComboIndex(int comboIndex)
     {
         NativeMethods.SendMessageW(_parserCombo, NativeMethods.CB_SETCURSEL, new IntPtr(comboIndex), IntPtr.Zero);
-    }
-
-    private int FindParserRuleIndex(string? name)
-        => ResolveParserRuleIndexByName(_parserRules, name);
-
-    internal static int ResolveParserRuleIndexByName(
-        IReadOnlyList<DisplayParserRule> rules,
-        string? name)
-    {
-        if (string.IsNullOrEmpty(name))
-        {
-            return -1;
-        }
-
-        for (int i = 0; i < rules.Count; i++)
-        {
-            if (string.Equals(rules[i].Name, name, StringComparison.OrdinalIgnoreCase))
-            {
-                return i;
-            }
-        }
-
-        return -1;
-    }
-
-    private void SelectRestoredParser(string? parserRuleName)
-    {
-        _selectedParserRuleIndex = ResolveParserRuleIndexByName(_parserRules, parserRuleName);
-        _resetParserFilterInputVisibilityOnNextApply = true;
-        SetParserComboSelection(_selectedParserRuleIndex);
     }
 
     internal static int ResolveParserRuleIndexForFile(
@@ -1605,8 +1587,7 @@ internal sealed partial class ViewerWindow
     {
         if (reloadRules)
         {
-            string? selectedRuleName = GetSelectedParserRule()?.Name;
-            _ = ReloadParserRules(selectedRuleName);
+            _ = ReloadParserRules(ActiveParserSelection);
         }
 
         int nextRuleIndex = ResolveParserRuleIndexForFile(
@@ -1627,6 +1608,14 @@ internal sealed partial class ViewerWindow
             SetParserComboSelection(_selectedParserRuleIndex);
         }
 
+        if (_openRuleManager is not null)
+        {
+            // The new file uses the saved rule, not a preview from the previous document.
+            _openRuleManager.SynchronizeForFile(_parserRules, SelectedParser);
+            _parserPreviewActive = false;
+            _previewParserRule = null;
+        }
+
         if (_searchLevels.Count > 0)
         {
             ApplyParserFilterSearchLevels(GetValidEffectiveParserRule());
@@ -1634,18 +1623,20 @@ internal sealed partial class ViewerWindow
         }
     }
 
-    private DisplayParserRule? GetSelectedParserRule()
-    {
-        return _selectedParserRuleIndex >= 0 && _selectedParserRuleIndex < _parserRules.Count
-            ? _parserRules[_selectedParserRuleIndex].Clone()
+    private DisplayParserRule? SelectedParserRule =>
+        _selectedParserRuleIndex >= 0 && _selectedParserRuleIndex < _parserRules.Count
+            ? _parserRules[_selectedParserRuleIndex]
             : null;
-    }
+
+    private ParserSelection SelectedParser => ParserSelection.From(SelectedParserRule);
+
+    private ParserSelection ActiveParserSelection => _openRuleManager?.ActiveSelection ?? SelectedParser;
 
     private DisplayParserRule? GetEffectiveParserRule()
     {
         return _parserPreviewActive
             ? _previewParserRule?.Clone()
-            : GetSelectedParserRule();
+            : SelectedParserRule?.Clone();
     }
 
     private DisplayParserRule? GetEffectiveMainParserRule() =>
@@ -1681,28 +1672,29 @@ internal sealed partial class ViewerWindow
         }
 
         DisplayParserRule? ruleBeforeReload = GetValidEffectiveParserRule();
-        string? ruleNameBeforeReload = GetSelectedParserRule()?.Name;
-        if (ReloadParserRules(ruleNameBeforeReload))
+        if (ReloadParserRules(SelectedParser))
         {
             ApplyParserRuleChangeIfNeeded(ruleBeforeReload);
         }
 
-        string? activeRuleName = GetSelectedParserRule()?.Name;
+        ParserSelection active = SelectedParser;
         RuleManagerWindow manager = new(
             _parserRules,
-            activeRuleName,
+            active.Name,
             CreateDefaultParserRuleSample(),
             ApplyParserPreview,
-            ResetParserFilterInputVisibilityForRuleSelection);
-        string? selectedRuleName;
+            ResetParserFilterInputVisibilityForRuleSelection,
+            _parserRulesPath);
+        ParserSelection selection;
         SetParserComboIndex(_parserRules.Count + 1);
         NativeMethods.EnableWindow(_parserCombo, false);
         NativeMethods.EnableWindow(_highlightingButton, false);
         _configurationWindowOpen = true;
         DisplayParserRule? effectiveRuleBeforeClose = null;
+        _openRuleManager = manager;
         try
         {
-            selectedRuleName = manager.ShowModal(_hwnd);
+            selection = manager.ShowModal(_hwnd);
             if (!_closing)
             {
                 effectiveRuleBeforeClose = GetValidEffectiveParserRule();
@@ -1710,6 +1702,7 @@ internal sealed partial class ViewerWindow
         }
         finally
         {
+            _openRuleManager = null;
             _configurationWindowOpen = false;
             if (!_closing)
             {
@@ -1726,12 +1719,12 @@ internal sealed partial class ViewerWindow
             return;
         }
 
-        if (!string.Equals(activeRuleName, selectedRuleName, StringComparison.OrdinalIgnoreCase))
+        if (!SelectedParser.HasSameIdentity(selection))
         {
             _resetParserFilterInputVisibilityOnNextApply = true;
         }
 
-        ReloadParserRules(selectedRuleName);
+        ReloadParserRules(selection);
         ApplyParserRuleChangeIfNeeded(effectiveRuleBeforeClose);
     }
 
@@ -3646,9 +3639,8 @@ internal sealed partial class ViewerWindow
         {
             if (_contentSource.FilePath is string openedFilePath)
             {
-                _lastSuccessfullyOpenedFileState = new LastOpenedFileState(
-                    openedFilePath,
-                    GetSelectedParserRule()?.Name);
+                _lastSuccessfullyOpenedFileState = ResolveLastOpenedFileStateToSave(
+                    null, openedFilePath, true, ActiveParserSelection);
                 _currentContentLoadedSuccessfully = true;
             }
 
@@ -3750,7 +3742,7 @@ internal sealed partial class ViewerWindow
             _lastSuccessfullyOpenedFileState,
             _contentSource.FilePath,
             _currentContentLoadedSuccessfully,
-            GetSelectedParserRule()?.Name,
+            ActiveParserSelection,
             session);
     }
 
@@ -3758,14 +3750,15 @@ internal sealed partial class ViewerWindow
         LastOpenedFileState? previousState,
         string? currentFilePath,
         bool currentContentLoadedSuccessfully,
-        string? selectedParserRuleName,
+        ParserSelection selectedParser,
         SavedFileSession? session = null) =>
         currentContentLoadedSuccessfully && currentFilePath is not null
             ? new LastOpenedFileState(
                 currentFilePath,
-                selectedParserRuleName,
+                selectedParser.Name,
                 session is null ? null : Guid.NewGuid().ToString("N"),
-                session?.ToJson())
+                session?.ToJson(),
+                selectedParser.Id)
             : previousState;
 
     private void StartFileWatcher()

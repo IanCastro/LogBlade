@@ -21,6 +21,7 @@ internal sealed class RuleManagerWindow
     private const string ExportAppName = "LogBlade";
 
     private readonly List<DisplayParserRule> _rules;
+    private readonly string _rulesPath;
     private readonly string _defaultRuleSample;
     private readonly Action<DisplayParserRule?>? _onPreviewChanged;
     private readonly Action? _onActiveRuleSelectionChanged;
@@ -62,16 +63,30 @@ internal sealed class RuleManagerWindow
         string? activeRuleName,
         string defaultRuleSample,
         Action<DisplayParserRule?>? onPreviewChanged,
-        Action? onActiveRuleSelectionChanged = null)
+        Action? onActiveRuleSelectionChanged = null,
+        string? rulesPath = null)
     {
         _rules = new List<DisplayParserRule>(rules);
+        _rulesPath = rulesPath ?? DisplayParserRuleStore.StorePath;
         _activeRuleName = activeRuleName;
         _defaultRuleSample = defaultRuleSample;
         _onPreviewChanged = onPreviewChanged;
         _onActiveRuleSelectionChanged = onActiveRuleSelectionChanged;
     }
 
-    public string? ShowModal(IntPtr owner)
+    internal ParserSelection ActiveSelection => ParserSelection.From(GetActiveRule());
+    internal IReadOnlyList<DisplayParserRule> SavedRules => _rules;
+
+    internal void SynchronizeForFile(IReadOnlyList<DisplayParserRule> rules, ParserSelection selection)
+    {
+        _rules.Clear();
+        _rules.AddRange(rules);
+        int index = selection.ResolveIndex(_rules);
+        _activeRuleName = index >= 0 ? _rules[index].Name : null;
+        ReloadList(_activeRuleName);
+    }
+
+    public ParserSelection ShowModal(IntPtr owner)
     {
         _owner = owner;
         RegisterClass();
@@ -111,7 +126,7 @@ internal sealed class RuleManagerWindow
             NativeMethods.SetActiveWindow(_owner);
         }
 
-        return _activeRuleName;
+        return ActiveSelection;
     }
 
     private void RegisterClass()
@@ -393,7 +408,7 @@ internal sealed class RuleManagerWindow
 
         RuleEditorWindow editor = new(
             _rules,
-            CopyRule(target),
+            target,
             _onPreviewChanged,
             savedRule => TrySaveEditedRule(target, savedRule));
         DisplayParserRule? saved;
@@ -415,7 +430,7 @@ internal sealed class RuleManagerWindow
             return;
         }
 
-        ReloadList(saved.Name);
+        ReloadList(_activeRuleName);
         PublishActiveRulePreview();
     }
 
@@ -423,7 +438,7 @@ internal sealed class RuleManagerWindow
     {
         ParserStageEditorWindow editor = new(
             _rules,
-            CopyRule(target),
+            target,
             _onPreviewChanged,
             savedRule => TrySaveEditedRule(target, savedRule));
         DisplayParserRule? saved;
@@ -446,7 +461,7 @@ internal sealed class RuleManagerWindow
             return;
         }
 
-        ReloadList(saved.Name);
+        ReloadList(_activeRuleName);
         PublishActiveRulePreview();
     }
 
@@ -459,35 +474,49 @@ internal sealed class RuleManagerWindow
             return;
         }
 
-        if (ReferenceEquals(_rules[index], _openRuleEditorTarget))
+        var target = new ParserRuleTarget(_rules[index]);
+        if (target.Matches(_openRuleEditorTarget))
         {
             ShowError("Close the editor before removing this rule.");
             return;
         }
 
-        string removedName = _rules[index].Name;
         int result = NativeMethods.MessageBoxW(
             _hwnd,
-            "Remove rule '" + removedName + "'?",
+            "Remove rule '" + target.Name + "'?",
             Program.AppTitle,
             NativeMethods.MB_YESNO | NativeMethods.MB_ICONQUESTION);
-        if (result != NativeMethods.IDYES)
+        if (result == NativeMethods.IDYES && TryRemoveConfirmedRule(target) is string error)
         {
-            return;
+            ShowError(error);
+        }
+    }
+
+    internal string? TryRemoveConfirmedRule(ParserRuleTarget target)
+    {
+        // The confirmation pumps messages: opening another file can reload and reorder the rules.
+        int index = _rules.FindIndex(target.Matches);
+        if (index < 0)
+        {
+            return "The rule was removed or replaced. Nothing was deleted.";
         }
 
-        string? nextActiveRuleName = _activeRuleName;
-        if (nextActiveRuleName is not null &&
-            string.Equals(nextActiveRuleName, removedName, StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(_rules[index].Name, target.Name, StringComparison.Ordinal))
         {
-            nextActiveRuleName = null;
+            return "The rule was renamed. Confirm removal using its new name.";
         }
 
+        if (target.Matches(_openRuleEditorTarget))
+        {
+            return "Close the editor before removing this rule.";
+        }
+
+        string? nextActiveRuleName = target.Matches(GetActiveRule()) ? null : _activeRuleName;
         List<DisplayParserRule> nextRules = new(_rules);
         nextRules.RemoveAt(index);
-        if (!TrySaveRules(nextRules))
+        if (SaveRules(nextRules) is string error)
         {
-            return;
+            return error;
         }
 
         _rules.Clear();
@@ -496,6 +525,7 @@ internal sealed class RuleManagerWindow
         string? nextSelection = index < _rules.Count ? _rules[index].Name : _activeRuleName;
         ReloadList(nextSelection);
         PublishActiveRulePreview();
+        return null;
     }
 
     private void DuplicateSelectedRule()
@@ -507,7 +537,7 @@ internal sealed class RuleManagerWindow
             return;
         }
 
-        DisplayParserRule duplicate = CopyRule(_rules[index]);
+        DisplayParserRule duplicate = CopyAsNewRule(_rules[index]);
         duplicate.Name = CreateDuplicateName(duplicate.Name);
 
         List<DisplayParserRule> nextRules = new(_rules) { duplicate };
@@ -587,6 +617,11 @@ internal sealed class RuleManagerWindow
             return;
         }
 
+        ImportRulesFromFile(path);
+    }
+
+    private void ImportRulesFromFile(string path)
+    {
         DisplayParserRulesExportPackage? package;
         try
         {
@@ -605,7 +640,7 @@ internal sealed class RuleManagerWindow
             return;
         }
 
-        List<DisplayParserRule> importedRules = CloneRules(package!.ParserRules);
+        List<DisplayParserRule> importedRules = package!.ParserRules.ConvertAll(CopyAsNewRule);
         if (!TrySaveRules(importedRules))
         {
             return;
@@ -705,7 +740,7 @@ internal sealed class RuleManagerWindow
         string? firstPastedName = null;
         for (int i = 0; i < pastedRules.Count; i++)
         {
-            DisplayParserRule rule = pastedRules[i].Clone();
+            DisplayParserRule rule = CopyAsNewRule(pastedRules[i]);
             rule.Name = CreateUniquePastedName(rule.Name, usedNames);
             firstPastedName ??= rule.Name;
             nextRules.Add(rule);
@@ -736,11 +771,13 @@ internal sealed class RuleManagerWindow
         PublishActiveRulePreview();
     }
 
-    private void PublishActiveRulePreview()
+    private DisplayParserRule? GetActiveRule()
     {
         int index = FindRuleIndex(_activeRuleName);
-        _onPreviewChanged?.Invoke(index >= 0 ? _rules[index].Clone() : null);
+        return index >= 0 ? _rules[index] : null;
     }
+
+    private void PublishActiveRulePreview() => _onPreviewChanged?.Invoke(GetActiveRule()?.Clone());
 
     private void ReloadList(string? selectRuleName)
     {
@@ -762,44 +799,25 @@ internal sealed class RuleManagerWindow
         return index >= 0 && index < _rules.Count ? index : -1;
     }
 
-    private int FindRuleIndex(string? name)
-    {
-        if (string.IsNullOrEmpty(name))
-        {
-            return -1;
-        }
-
-        for (int i = 0; i < _rules.Count; i++)
-        {
-            if (string.Equals(_rules[i].Name, name, StringComparison.OrdinalIgnoreCase))
-            {
-                return i;
-            }
-        }
-
-        return -1;
-    }
+    private int FindRuleIndex(string? name) => new ParserSelection(name).ResolveIndex(_rules);
 
     private bool TrySaveRules(IReadOnlyList<DisplayParserRule> rules)
     {
-        try
+        if (SaveRules(rules) is string error)
         {
-            DisplayParserRuleStore.Save(rules);
-            return true;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException or ArgumentException)
-        {
-            ShowError("Failed to save parser rules: " + ex.Message);
+            ShowError(error);
             return false;
         }
+
+        return true;
     }
 
-    private string? TrySaveNewRule(DisplayParserRule rule)
+    private string? SaveRules(IReadOnlyList<DisplayParserRule> rules,
+        (DisplayParserRule Rule, string OriginalName)? legacyEdit = null)
     {
-        List<DisplayParserRule> nextRules = new(_rules) { rule };
         try
         {
-            DisplayParserRuleStore.Save(nextRules);
+            DisplayParserRuleStore.Save(_rulesPath, rules, legacyEdit);
             return null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException or ArgumentException)
@@ -808,28 +826,44 @@ internal sealed class RuleManagerWindow
         }
     }
 
+    private string? TrySaveNewRule(DisplayParserRule rule)
+    {
+        if (DisplayParserRuleConfigurationValidator.GetNameError(rule.Name, _rules) is string nameError)
+        {
+            return nameError;
+        }
+
+        DisplayParserRuleStore.AssignNewIdentity(rule);
+        return SaveRules(new List<DisplayParserRule>(_rules) { rule });
+    }
+
     private string? TrySaveEditedRule(DisplayParserRule target, DisplayParserRule rule)
     {
-        int currentIndex = _rules.IndexOf(target);
+        // Opening another file reloads the list while an editor can still hold its original rule.
+        var original = new ParserRuleTarget(target);
+        int currentIndex = _rules.FindIndex(original.Matches);
         if (currentIndex < 0)
         {
             return "The edited rule is no longer available.";
         }
 
+        if (DisplayParserRuleConfigurationValidator.GetNameError(rule.Name, _rules, original) is string nameError)
+        {
+            return nameError;
+        }
+
+        target = _rules[currentIndex];
         bool editedActiveRule = _activeRuleName is not null &&
             string.Equals(target.Name, _activeRuleName, StringComparison.OrdinalIgnoreCase);
         string? nextActiveRuleName = editedActiveRule || _activeRuleName is null
             ? rule.Name
             : _activeRuleName;
+        rule.Id = target.Id;
         List<DisplayParserRule> nextRules = new(_rules);
         nextRules[currentIndex] = rule;
-        try
+        if (SaveRules(nextRules, (rule, target.Name)) is string error)
         {
-            DisplayParserRuleStore.Save(nextRules);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException or ArgumentException)
-        {
-            return "Failed to save parser rules: " + ex.Message;
+            return error;
         }
 
         _rules.Clear();
@@ -1039,9 +1073,11 @@ internal sealed class RuleManagerWindow
     private static bool IsControlKeyDown() =>
         (NativeMethods.GetKeyState(NativeMethods.VK_CONTROL) & unchecked((short)0x8000)) != 0;
 
-    private static DisplayParserRule CopyRule(DisplayParserRule source)
+    private static DisplayParserRule CopyAsNewRule(DisplayParserRule source)
     {
-        return source.Clone();
+        DisplayParserRule copy = source.Clone();
+        DisplayParserRuleStore.AssignNewIdentity(copy);
+        return copy;
     }
 
     private static List<DisplayParserRule> CloneRules(IReadOnlyList<DisplayParserRule> rules)

@@ -20,7 +20,7 @@ internal sealed class RuleEditorWindow
 
     private readonly IReadOnlyList<DisplayParserRule> _existingRules;
     private readonly DisplayParserRule? _initialRule;
-    private readonly string? _originalName;
+    private readonly ParserRuleTarget _target;
     private readonly string _defaultSample;
     private readonly List<DisplayParserStage> _stages;
     private readonly Action<DisplayParserRule?>? _onPreviewChanged;
@@ -110,7 +110,7 @@ internal sealed class RuleEditorWindow
     {
         _existingRules = existingRules;
         _initialRule = initialRule;
-        _originalName = initialRule?.Name;
+        _target = new ParserRuleTarget(initialRule);
         _defaultSample = defaultSample;
         _onPreviewChanged = onPreviewChanged;
         _saveRule = saveRule;
@@ -524,6 +524,9 @@ internal sealed class RuleEditorWindow
         PublishLivePreview();
     }
 
+    internal string? GetRuleNameError(string name) =>
+        DisplayParserRuleConfigurationValidator.GetNameError(name, _existingRules, _target);
+
     private void SaveRule()
     {
         if (_stageEditorOpen)
@@ -534,21 +537,10 @@ internal sealed class RuleEditorWindow
         string name = GetWindowText(_nameEdit).Trim();
         string sample = GetWindowText(_sampleEdit);
 
-        if (name.Length == 0)
+        if (GetRuleNameError(name) is string nameError)
         {
-            ShowError("Name is required.");
+            ShowError(nameError);
             return;
-        }
-
-        for (int i = 0; i < _existingRules.Count; i++)
-        {
-            bool isCurrentRule = _originalName is not null &&
-                string.Equals(_existingRules[i].Name, _originalName, StringComparison.OrdinalIgnoreCase);
-            if (!isCurrentRule && string.Equals(_existingRules[i].Name, name, StringComparison.OrdinalIgnoreCase))
-            {
-                ShowError("A rule with this name already exists.");
-                return;
-            }
         }
 
         DisplayParserRule rule = new()

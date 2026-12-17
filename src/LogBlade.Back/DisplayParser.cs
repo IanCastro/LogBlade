@@ -15,6 +15,8 @@ public enum DisplayParserMode
 
 public sealed class DisplayParserRule
 {
+    [JsonIgnore]
+    public Guid? Id { get; set; }
     public string Name { get; set; } = string.Empty;
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? FileNameRegex { get; set; }
@@ -23,6 +25,7 @@ public sealed class DisplayParserRule
 
     public DisplayParserRule Clone() => new()
     {
+        Id = Id,
         Name = Name,
         FileNameRegex = FileNameRegex,
         Stages = Stages is null ? new List<DisplayParserStage>() : Stages.ConvertAll(stage => stage.Clone()),

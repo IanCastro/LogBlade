@@ -49,7 +49,7 @@ internal static partial class Program
         void Save(SavedFileSession snapshot)
         {
             LastOpenedFileState fileState = ViewerWindow.ResolveLastOpenedFileStateToSave(
-                null, logPath, currentContentLoadedSuccessfully: true, selectedParserRuleName: null, session: snapshot)!.Value;
+                null, logPath, currentContentLoadedSuccessfully: true, selectedParser: default, session: snapshot)!.Value;
             WindowStateStore.SavePreservingLastOpenedFileState(statePath, new WindowStateSettings(), fileState);
         }
 

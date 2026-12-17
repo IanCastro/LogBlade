@@ -24,8 +24,8 @@ internal sealed class ParserStageEditorWindow
     private const int IdFileNameRegexEdit = 113;
 
     private readonly DisplayParserStage? _initialStage;
-    private readonly IReadOnlyList<DisplayParserRule>? _existingRules;
-    private readonly string? _originalRuleName;
+    private readonly IReadOnlyList<DisplayParserRule> _existingRules;
+    private readonly ParserRuleTarget _target;
     private readonly List<DisplayParserStage> _previousStages;
     private string _ruleSample;
     private readonly string? _initialRuleName;
@@ -112,7 +112,6 @@ internal sealed class ParserStageEditorWindow
             stageIndex: 0,
             onPreviewChanged: null,
             existingRules,
-            originalRuleName: null,
             initialRuleName,
             onRulePreviewChanged,
             saveCreatedRule)
@@ -131,11 +130,11 @@ internal sealed class ParserStageEditorWindow
             stageIndex: 0,
             onPreviewChanged: null,
             existingRules,
-            originalRuleName: initialRule.Name,
             initialRuleName: initialRule.Name,
             onRulePreviewChanged,
             saveRule)
     {
+        _target = new ParserRuleTarget(initialRule);
         _initialFileNameRegex = initialRule.FileNameRegex;
     }
 
@@ -152,7 +151,6 @@ internal sealed class ParserStageEditorWindow
             stageIndex,
             onPreviewChanged,
             existingRules: null,
-            originalRuleName: null,
             initialRuleName: null,
             onRulePreviewChanged: null,
             saveCreatedRule: null)
@@ -166,15 +164,13 @@ internal sealed class ParserStageEditorWindow
         int stageIndex,
         Action<DisplayParserStage?>? onPreviewChanged,
         IReadOnlyList<DisplayParserRule>? existingRules,
-        string? originalRuleName,
         string? initialRuleName,
         Action<DisplayParserRule?>? onRulePreviewChanged,
         Func<DisplayParserRule, string?>? saveCreatedRule)
     {
         _initialStage = initialStage;
         _mode = initialStage?.Mode ?? DisplayParserMode.Json;
-        _existingRules = existingRules;
-        _originalRuleName = originalRuleName;
+        _existingRules = existingRules ?? Array.Empty<DisplayParserRule>();
         _ruleSample = sample;
         _initialRuleName = initialRuleName;
         _previousStages = ClonePreviousStages(stages, stageIndex);
@@ -948,28 +944,17 @@ internal sealed class ParserStageEditorWindow
         };
     }
 
+    internal string? GetRuleNameError(string name) =>
+        DisplayParserRuleConfigurationValidator.GetNameError(name, _existingRules, _target);
+
     private bool TryCreateRuleFromControls(out DisplayParserRule? rule)
     {
         rule = null;
         string name = GetWindowText(_nameEdit).Trim();
-        if (name.Length == 0)
+        if (GetRuleNameError(name) is string nameError)
         {
-            ShowError("Name is required.");
+            ShowError(nameError);
             return false;
-        }
-
-        if (_existingRules is not null)
-        {
-            for (int i = 0; i < _existingRules.Count; i++)
-            {
-                bool isCurrentRule = _originalRuleName is not null &&
-                    string.Equals(_existingRules[i].Name, _originalRuleName, StringComparison.OrdinalIgnoreCase);
-                if (!isCurrentRule && string.Equals(_existingRules[i].Name, name, StringComparison.OrdinalIgnoreCase))
-                {
-                    ShowError("A rule with this name already exists.");
-                    return false;
-                }
-            }
         }
 
         if (!TryCreateValidatedStage(out DisplayParserStage? currentStage))

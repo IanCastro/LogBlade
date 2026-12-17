@@ -10,13 +10,24 @@ using System.Threading.Tasks;
 
 internal static partial class Program
 {
-    private static int Main()
+    private static int Main(string[] args)
     {
+        if (args is ["--parser-id-peer", string path])
+        {
+            return RunParserIdentityPeer(path);
+        }
+
         string tempBase = Environment.GetEnvironmentVariable("LOGBLADE_TEST_TEMP") ?? Path.GetTempPath();
         string tempRoot = Path.Combine(tempBase, "logblade-front-smoke-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tempRoot);
         try
         {
+            if (args is ["--parser-identity"])
+            {
+                Run("parser identity", () => RunParserIdentity(tempRoot));
+                return 0;
+            }
+
             Run("main projection", () => RunMainProjection(tempRoot));
             Run("memory projection", RunMemoryProjection);
             Run("memory content editing", RunMemoryContentEditing);
@@ -55,6 +66,7 @@ internal static partial class Program
             Run("parser processing equivalence", RunParserProcessingEquivalence);
             Run("unsaved configuration tracking", RunUnsavedConfigurationTracking);
             Run("automatic parser selection", RunAutomaticParserSelection);
+            Run("parser identity", () => RunParserIdentity(tempRoot));
             Run("search input visibility", RunSearchInputVisibility);
             Run("visible pane focus navigation", RunVisiblePaneFocusNavigation);
             Run("search row focus navigation", RunSearchRowFocusNavigation);
@@ -972,19 +984,19 @@ internal static partial class Program
 
         AssertEqual(
             "restored parser selection uses saved name instead of file match",
-            ViewerWindow.ResolveParserRuleIndexByName(rules, "Specific"),
+            new ParserSelection("Specific").ResolveIndex(rules),
             2);
         AssertEqual(
             "restored parser selection ignores name casing",
-            ViewerWindow.ResolveParserRuleIndexByName(rules, "specific"),
+            new ParserSelection("specific").ResolveIndex(rules),
             2);
         AssertEqual(
             "restored parser selection preserves no parser",
-            ViewerWindow.ResolveParserRuleIndexByName(rules, null),
+            default(ParserSelection).ResolveIndex(rules),
             -1);
         AssertEqual(
             "restored parser selection does not fall back when rule is missing",
-            ViewerWindow.ResolveParserRuleIndexByName(rules, "Removed"),
+            new ParserSelection("Removed").ResolveIndex(rules),
             -1);
 
         AssertEqual(
@@ -3829,7 +3841,7 @@ internal static partial class Program
                 replacementState,
                 supersedingPath,
                 currentContentLoadedSuccessfully: false,
-                selectedParserRuleName: "Superseding Parser"),
+                selectedParser: new ParserSelection("Superseding Parser")),
             replacementState);
         AssertEqual(
             "successful open captures current parser",
@@ -3837,7 +3849,7 @@ internal static partial class Program
                 replacementState,
                 supersedingPath,
                 currentContentLoadedSuccessfully: true,
-                selectedParserRuleName: "Superseding Parser"),
+                selectedParser: new ParserSelection("Superseding Parser")),
             supersedingState);
 
         AssertEqual("window state clears missing file", WindowStateStore.ClearLastOpenedFileStateIfMatches(path, noParserState), true);
@@ -3922,7 +3934,7 @@ internal static partial class Program
         };
 
         LastOpenedFileState older = ViewerWindow.ResolveLastOpenedFileStateToSave(
-            null, logPath, currentContentLoadedSuccessfully: true, "Parser", snapshot)!.Value;
+            null, logPath, currentContentLoadedSuccessfully: true, new ParserSelection("Parser"), snapshot)!.Value;
         WindowStateStore.SavePreservingLastOpenedFileState(statePath, mainWindow, older);
         LastOpenedFileState loaded = WindowStateStore.LoadLastOpenedFileState(statePath)!.Value;
         SavedFileSession restored = SavedFileSession.FromJson(loaded.Session)!;
@@ -3940,7 +3952,7 @@ internal static partial class Program
         AssertEqual("Detached placement survives round trip", restored.GetRestorableBranches(1)[0].Window!.Left, 240);
         AssertEqual("session file does not contain result text", File.ReadAllText(statePath).Contains("match-second", StringComparison.Ordinal), false);
         AssertEqual("failed open preserves the entire candidate",
-            ViewerWindow.ResolveLastOpenedFileStateToSave(loaded, "unreadable.log", false, null),
+            ViewerWindow.ResolveLastOpenedFileStateToSave(loaded, "unreadable.log", false, default),
             loaded);
 
         SavedViewportState restoredView = restored.ManualFilters[0].View!;
@@ -3970,7 +3982,7 @@ internal static partial class Program
             SavedFileSession.FromJson(WindowStateStore.LoadLastOpenedFileState(statePath)!.Value.Session)!.MainWindow!.Width, 1100);
 
         LastOpenedFileState newer = ViewerWindow.ResolveLastOpenedFileStateToSave(
-            null, logPath, currentContentLoadedSuccessfully: true, "Parser", snapshot)!.Value;
+            null, logPath, currentContentLoadedSuccessfully: true, new ParserSelection("Parser"), snapshot)!.Value;
         Task.WaitAll(
             Task.Run(() => WindowStateStore.ClearLastOpenedFileStateIfMatches(statePath, older)),
             Task.Run(() => WindowStateStore.SavePreservingLastOpenedFileState(statePath, mainWindow, newer)));

@@ -19,6 +19,7 @@ internal sealed class WindowStateSettings : SavedWindowPlacement
 {
     public string? LastOpenedFilePath { get; set; }
     public string? LastOpenedParserRuleName { get; set; }
+    public JsonElement? LastOpenedParserRuleId { get; set; }
     public JsonElement? LastOpenedSessionId { get; set; }
     public JsonElement? LastOpenedSession { get; set; }
 }
@@ -27,7 +28,11 @@ internal readonly record struct LastOpenedFileState(
     string FilePath,
     string? ParserRuleName,
     string? SessionId = null,
-    JsonElement? Session = null);
+    JsonElement? Session = null,
+    Guid? ParserRuleId = null)
+{
+    public ParserSelection Parser => new(ParserRuleName, ParserRuleId);
+}
 
 internal static class WindowStateStore
 {
@@ -95,13 +100,28 @@ internal static class WindowStateStore
 
     private static LastOpenedFileState? GetLastOpenedFileState(WindowStateSettings? settings)
     {
-        return settings?.LastOpenedFilePath is string filePath
-            ? new LastOpenedFileState(
-                filePath,
-                settings.LastOpenedParserRuleName,
-                GetSessionId(settings.LastOpenedSessionId),
-                settings.LastOpenedSession)
-            : null;
+        if (settings?.LastOpenedFilePath is not string filePath)
+        {
+            return null;
+        }
+
+        string? name = settings.LastOpenedParserRuleName;
+        Guid? parserId = null;
+        if (settings.LastOpenedParserRuleId is JsonElement value)
+        {
+            if (Guid.TryParse(ReadOptionalString(value), out Guid id) && id != Guid.Empty)
+            {
+                parserId = id;
+            }
+            else
+            {
+                // Only an absent ID represents a legacy name-based selection.
+                name = null;
+            }
+        }
+
+        return new LastOpenedFileState(filePath, name, ReadOptionalString(settings.LastOpenedSessionId),
+            settings.LastOpenedSession, parserId);
     }
 
     private static void SetLastOpenedFileState(
@@ -110,6 +130,9 @@ internal static class WindowStateStore
     {
         settings.LastOpenedFilePath = state?.FilePath;
         settings.LastOpenedParserRuleName = state?.ParserRuleName;
+        settings.LastOpenedParserRuleId = state?.ParserRuleId is Guid parserId
+            ? JsonSerializer.SerializeToElement(parserId.ToString("D"), LogBladeJsonSerializerContext.Default.String)
+            : null;
         settings.LastOpenedSessionId = state?.SessionId is string id
             ? JsonSerializer.SerializeToElement(id, LogBladeJsonSerializerContext.Default.String)
             : null;
@@ -122,10 +145,10 @@ internal static class WindowStateStore
         WithWriteLock(path, () =>
         {
             WindowStateSettings? settings = LoadUnvalidated(path);
-            if (settings?.LastOpenedFilePath is not string savedPath ||
-                !PathsMatch(savedPath, expectedState.FilePath) ||
-                !string.Equals(settings.LastOpenedParserRuleName, expectedState.ParserRuleName, StringComparison.OrdinalIgnoreCase) ||
-                !string.Equals(GetSessionId(settings.LastOpenedSessionId), expectedState.SessionId, StringComparison.Ordinal))
+            if (settings is null || GetLastOpenedFileState(settings) is not LastOpenedFileState saved ||
+                !PathsMatch(saved.FilePath, expectedState.FilePath) ||
+                !saved.Parser.HasSameIdentity(expectedState.Parser) ||
+                !string.Equals(saved.SessionId, expectedState.SessionId, StringComparison.Ordinal))
             {
                 return false;
             }
@@ -147,8 +170,18 @@ internal static class WindowStateStore
             string.Equals(Path.GetFullPath(savedPath), Path.GetFullPath(expectedPath), StringComparison.OrdinalIgnoreCase);
     }
 
-    private static string? GetSessionId(JsonElement? value) =>
-        value is JsonElement { ValueKind: JsonValueKind.String } id ? id.GetString() : null;
+    private static string? ReadOptionalString(JsonElement? value)
+    {
+        try
+        {
+            return value is JsonElement { ValueKind: JsonValueKind.String } id ? id.GetString() : null;
+        }
+        catch (InvalidOperationException)
+        {
+            // An invalid Unicode escape in an optional ID must not discard the rest of the session.
+            return null;
+        }
+    }
 
     internal static void SavePreservingLastOpenedFileState(
         string path,

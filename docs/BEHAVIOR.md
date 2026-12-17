@@ -22,6 +22,9 @@ Navegacao entre registros consulta o source do backend. Navegacao entre segmento
 - Ao fechar uma janela que abriu um arquivo com sucesso, seu caminho, parser e sessao passam a ser o candidato global de restauracao. A ultima janela com arquivo fechada vence; janelas somente em memoria preservam o candidato existente, sem gravar conteudo colado.
 - `Ctrl+W` aciona o fechamento normal da janela principal do documento, inclusive a partir de uma Detached. O atalho fecha as Detached do documento sem afetar outros documentos abertos.
 - Uma inicializacao sem argumentos restaura esse arquivo e exatamente a selecao de parser salva, inclusive `Choose a parser...`. Essa restauracao nao aplica `File name Regex`; se a regra salva nao existir mais, o arquivo abre sem parser.
+- O `window-state.json` guarda `LastOpenedParserRuleId` junto do nome. A selecao acompanha o ID ao recarregar as regras e ao reabrir o arquivo, mesmo depois de renomear ou reordenar o parser em outra instancia. Um parser excluido nao e substituido por outro com o mesmo nome. Somente uma selecao antiga sem ID usa o nome, sem distinguir maiusculas de minusculas.
+- Ao fechar o documento com o gerenciador de parsers aberto, a sessao usa a regra salva ativa no gerenciador, inclusive apos uma importacao. Sem regra ativa, reabre sem parser. A previa de um rascunho nao e salva.
+- O GUID salvo pode ter ou nao hifens. Um ID invalido ou vazio restaura o arquivo sem parser, preservando o restante da sessao.
 - O candidato e consumido somente depois que a abertura inicial termina com sucesso. Enquanto a janela restaurada permanece aberta, outra inicializacao sem argumentos abre como `Untitled`. Ao fechar, a janela restaurada grava novamente a sessao atual.
 - Sao restaurados os Filters manuais e suas opcoes, as Detached e seus pontos de separacao, o layout, as larguras de colunas compativeis e as posicoes de leitura. Os Filters bloqueados vem do parser atual. Os resultados sao recalculados; texto do log, selecao, foco e progresso nao sao gravados. Se um registro salvo sumir do resultado, o pane abre no topo.
 - O consumo verifica caminho, parser e identificador da sessao. Um candidato mais novo gravado por outra instancia durante o carregamento e preservado, mesmo que seja para o mesmo arquivo com o mesmo parser.
@@ -30,9 +33,17 @@ Navegacao entre registros consulta o source do backend. Navegacao entre segmento
 
 ## Pipeline do parser
 
+Cada regra local de `parser-rules.json` tem um `Id` (GUID). Editar, renomear ou mover preserva o ID; criar, duplicar, importar ou colar atribui um novo. O ID nao faz parte do formato `.lbp` nem do clipboard e e ignorado se recebido por esses meios.
+
+O LogBlade le UTF-8 com ou sem BOM e UTF-16 ou UTF-32 LE/BE com BOM. Erros de codificacao e escapes Unicode invalidos no JSON interrompem a leitura sem regravar o arquivo. IDs ausentes, invalidos ou repetidos sao corrigidos sob bloqueio entre instancias; a primeira ocorrencia valida de cada ID e preservada. A migracao e as gravacoes usam substituicao atomica em UTF-8 sem BOM. A leitura nao regrava arquivos que ja possuem IDs validos. Se a migracao nao puder ser gravada, o arquivo original permanece intacto e regras sem ID persistido continuam utilizaveis pelo nome.
+
+O bloqueio serializa as gravacoes, mas nao mescla edicoes simultaneas nem detecta conflitos. A ultima gravacao bem-sucedida substitui a lista inteira, mesmo quando cada instancia editou uma regra diferente. Recomenda-se editar as regras em uma instancia por vez.
+
 Cada parser pode definir uma `File name Regex` opcional. Ao abrir um arquivo, o front compara o nome completo retornado por `Path.GetFileName`, incluindo a extensao, sem diferenciar maiusculas de minusculas. A correspondencia cobre o nome inteiro automaticamente; o usuario nao precisa adicionar `^` e `$`.
 
 Os parsers sao avaliados na ordem exibida em `Configure Parser Rules`, e o primeiro match e selecionado. Sem match, a selecao atual e preservada. A selecao automatica ocorre em aberturas explicitas de arquivos, mas nao na restauracao sem argumentos descrita acima nem em fontes mantidas em memoria. Uma Regex invalida introduzida diretamente no JSON e ignorada para selecao automatica e registrada no log, sem impedir o uso manual do parser.
+
+Com o gerenciador aberto, a abertura de outro arquivo parte da regra salva ativa nele. A selecao automatica atualiza tambem o gerenciador, para que fechar o gerenciador ou o documento preserve o parser aplicado. A previa anterior nao e aplicada ao novo arquivo; um rascunho aberto continua vinculado ao parser original.
 
 1. O arquivo e lido como linhas fisicas.
 2. A cadeia de parser e executada antes de qualquer quebra visual.
