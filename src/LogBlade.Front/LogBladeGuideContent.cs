@@ -47,7 +47,7 @@ The detach button moves a temporary Filter and every Filter below it to another 
 
 The first branch button uses Reattach when the parent has no continuation. When both sides contain Filters, it changes to Swap with main or Swap with parent.
 Closing a branch also closes its branches below it after confirmation.
-Ctrl+W closes the entire document, even from a Detached window. Use the X or Alt+F4 on a Detached to close only that branch.
+Ctrl+W closes the entire document from the viewer, a Detached window or a configuration editor. Use the X or Alt+F4 on a Detached to close only that branch.
 """),
         new(
             "Navigate large and changing logs",
@@ -132,7 +132,7 @@ OPENING DATA
 Open... loads a log file in the current window.
 Paste loads clipboard text into memory without creating a temporary file.
 For content kept in memory, Ctrl+Shift+V appends clipboard lines. Files remain read-only.
-Ctrl+W closes the current document and its Detached windows, even when focus is in a Detached.
+Ctrl+W closes the current document and its Detached windows, even from a configuration editor. Unsaved changes are handled starting with the innermost editor. Cancel keeps the document open.
 
 When you close an editor with unsaved changes, choose Save, Discard or Cancel. Cancel keeps the editor open and is the default. The Cancel button in the editor itself discards changes without asking.
 

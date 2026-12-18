@@ -26,6 +26,7 @@ internal sealed class RuleEditorWindow
     private readonly Action<DisplayParserRule?>? _onPreviewChanged;
     private readonly Func<DisplayParserRule, string?>? _saveRule;
     private DisplayParserRule? _initialSnapshot;
+    private Func<NativeMethods.MSG, bool>? _handleDocumentCloseShortcut;
     private IntPtr _hwnd;
     private IntPtr _owner;
     private IntPtr _font;
@@ -121,7 +122,7 @@ internal sealed class RuleEditorWindow
 
     public DisplayParserRule? SavedRule { get; private set; }
 
-    public DisplayParserRule? ShowModal(IntPtr owner)
+    public DisplayParserRule? ShowModal(IntPtr owner, Func<NativeMethods.MSG, bool>? handleDocumentCloseShortcut)
     {
         _owner = owner;
         RegisterClass();
@@ -131,6 +132,7 @@ internal sealed class RuleEditorWindow
 
         try
         {
+            _handleDocumentCloseShortcut = handleDocumentCloseShortcut;
             NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_SHOWDEFAULT);
             AuxiliaryWindowRegistry.RegisterConfigurationWindow(
                 modalHwnd,
@@ -141,6 +143,11 @@ internal sealed class RuleEditorWindow
             NativeMethods.MSG msg;
             while (!_closed && NativeMethods.GetMessageW(out msg, IntPtr.Zero, 0, 0) > 0)
             {
+                if (handleDocumentCloseShortcut?.Invoke(msg) == true)
+                {
+                    continue;
+                }
+
                 if (UnsavedConfigurationPrompt.IsEscapeMessage(msg))
                 {
                     TryCloseWithUnsavedChanges();
@@ -156,6 +163,7 @@ internal sealed class RuleEditorWindow
         }
         finally
         {
+            _handleDocumentCloseShortcut = null;
             if (registered)
             {
                 AuxiliaryWindowRegistry.Unregister(modalHwnd);
@@ -415,7 +423,7 @@ internal sealed class RuleEditorWindow
         _openStageEditorTarget = null;
         try
         {
-            saved = editor.ShowModal(_hwnd);
+            saved = editor.ShowModal(_hwnd, _handleDocumentCloseShortcut);
         }
         finally
         {
@@ -460,7 +468,7 @@ internal sealed class RuleEditorWindow
         _openStageEditorTarget = target;
         try
         {
-            saved = editor.ShowModal(_hwnd);
+            saved = editor.ShowModal(_hwnd, _handleDocumentCloseShortcut);
         }
         finally
         {

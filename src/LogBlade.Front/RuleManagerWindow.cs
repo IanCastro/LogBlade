@@ -44,6 +44,7 @@ internal sealed class RuleManagerWindow
     private bool _updatingList;
     private bool _ruleEditorOpen;
     private DisplayParserRule? _openRuleEditorTarget;
+    private Func<NativeMethods.MSG, bool>? _handleDocumentCloseShortcut;
 
     private static readonly NativeMethods.WindowProc s_wndProc = WindowProc;
     private static bool s_registered;
@@ -86,7 +87,7 @@ internal sealed class RuleManagerWindow
         ReloadList(_activeRuleName);
     }
 
-    public ParserSelection ShowModal(IntPtr owner)
+    public ParserSelection ShowModal(IntPtr owner, Func<NativeMethods.MSG, bool> handleDocumentCloseShortcut)
     {
         _owner = owner;
         RegisterClass();
@@ -96,15 +97,16 @@ internal sealed class RuleManagerWindow
 
         try
         {
+            _handleDocumentCloseShortcut = handleDocumentCloseShortcut;
             NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_SHOWDEFAULT);
-            AuxiliaryWindowRegistry.Register(modalHwnd);
+            AuxiliaryWindowRegistry.RegisterConfigurationWindow(modalHwnd);
             registered = true;
             NativeMethods.UpdateWindow(_hwnd);
 
             NativeMethods.MSG msg;
             while (!_closed && NativeMethods.GetMessageW(out msg, IntPtr.Zero, 0, 0) > 0)
             {
-                if (TryHandleClipboardShortcut(msg))
+                if (handleDocumentCloseShortcut(msg) || TryHandleClipboardShortcut(msg))
                 {
                     continue;
                 }
@@ -118,6 +120,7 @@ internal sealed class RuleManagerWindow
         }
         finally
         {
+            _handleDocumentCloseShortcut = null;
             if (registered)
             {
                 AuxiliaryWindowRegistry.Unregister(modalHwnd);
@@ -364,7 +367,7 @@ internal sealed class RuleManagerWindow
         _openRuleEditorTarget = null;
         try
         {
-            editor.ShowModal(_hwnd);
+            editor.ShowModal(_hwnd, _handleDocumentCloseShortcut);
             saved = editor.SavedRule;
         }
         finally
@@ -416,7 +419,7 @@ internal sealed class RuleManagerWindow
         _openRuleEditorTarget = target;
         try
         {
-            saved = editor.ShowModal(_hwnd);
+            saved = editor.ShowModal(_hwnd, _handleDocumentCloseShortcut);
         }
         finally
         {
@@ -446,7 +449,7 @@ internal sealed class RuleManagerWindow
         _openRuleEditorTarget = target;
         try
         {
-            editor.ShowModal(_hwnd);
+            editor.ShowModal(_hwnd, _handleDocumentCloseShortcut);
             saved = editor.SavedRule;
         }
         finally

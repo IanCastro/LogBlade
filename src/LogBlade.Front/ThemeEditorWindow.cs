@@ -70,7 +70,7 @@ internal sealed class ThemeEditorWindow
     private bool Contains(IntPtr hwnd) =>
         _hwnd != IntPtr.Zero && (hwnd == _hwnd || NativeMethods.IsChild(_hwnd, hwnd));
 
-    internal bool ShowModal(IntPtr owner)
+    internal bool ShowModal(IntPtr owner, Func<NativeMethods.MSG, bool> handleDocumentCloseShortcut)
     {
         RegisterClass();
         _handle = GCHandle.Alloc(this);
@@ -106,6 +106,11 @@ internal sealed class ThemeEditorWindow
                     }
 
                     break;
+                }
+
+                if (handleDocumentCloseShortcut(message))
+                {
+                    continue;
                 }
 
                 if (Contains(message.hwnd))

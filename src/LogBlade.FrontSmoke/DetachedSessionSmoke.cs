@@ -142,6 +142,7 @@ internal static partial class Program
                 {
                     AssertPaneCycleAcrossWindows(rootBranch, activeBranches, mainPane);
                     AssertCloseDocumentShortcut(mainPane.Hwnd, GetControl(GetFirstLevel(activeBranches[0]!), "SearchEdit"));
+                    AssertEditorCloseLoops();
                 }
 
                 return captured;
@@ -566,13 +567,91 @@ internal static partial class Program
                 }
             }
 
+            void AssertEditorCloseLoops()
+            {
+                const uint SendKey = NativeMethods.WM_APP + 40, Finish = SendKey + 1;
+                var close = type.GetMethod("TryHandleDocumentCloseShortcut", Instance)!
+                    .CreateDelegate<Func<NativeMethods.MSG, bool>>(viewer);
+                Func<IntPtr> editorHandle = null!;
+                NativeMethods.SubclassProc driver = (hwnd, message, wParam, lParam, _, _) =>
+                {
+                    if (message == SendKey)
+                    {
+                        IntPtr editor = editorHandle();
+                        IntPtr control = wParam != IntPtr.Zero ? wParam : NativeMethods.GetNextDlgTabItem(editor, IntPtr.Zero, false);
+                        NativeMethods.PostMessageW(control == IntPtr.Zero ? editor : control,
+                            NativeMethods.WM_KEYDOWN, new IntPtr(NativeMethods.VK_W), IntPtr.Zero);
+                        // End the modal loop before it dispatches the document's posted WM_CLOSE.
+                        NativeMethods.PostMessageW(host, Finish, IntPtr.Zero, editor);
+                        return IntPtr.Zero;
+                    }
+
+                    if (message == Finish)
+                    {
+                        NativeMethods.DestroyWindow(lParam);
+                        return IntPtr.Zero;
+                    }
+
+                    return NativeMethods.DefSubclassProc(hwnd, message, wParam, lParam);
+                };
+                AssertEqual("install editor keyboard driver", NativeMethods.SetWindowSubclass(host, driver, 2, 0), true);
+                try
+                {
+                    Check(new RuleManagerWindow([], null), manager => manager.ShowModal(host, close));
+                    Check(new RuleEditorWindow([]), editor => editor.ShowModal(host, close));
+                    Check(new ParserStageEditorWindow(), editor => editor.ShowModal(host, close));
+                    Check(new HighlightRuleManagerWindow([]), editor => editor.ShowModal(host, close));
+                    const string dark = ThemeSettingsStore.DefaultThemeName;
+                    Check(new ThemeEditorWindow([dark], dark, ThemeSettingsStore.DefaultDefinition,
+                        _ => null, (_, _, _, _) => null, (_, _, _) => null, (_, _, _, _, _, _) => null),
+                        editor => editor.ShowModal(host, close));
+                    Check(new ParserStageEditorWindow(), editor => editor.ShowModal(host, close), origin: host);
+                }
+                finally
+                {
+                    NativeMethods.RemoveWindowSubclass(host, driver, 2);
+                }
+
+                void Check<T>(T editor, Action<T> show, IntPtr origin = default)
+                {
+                    const uint Close = NativeMethods.WM_CLOSE;
+                    string name = typeof(T).Name;
+                    FieldInfo field = typeof(T).GetField("_hwnd", Instance) ?? throw new MissingFieldException(name, "_hwnd");
+                    editorHandle = () => (IntPtr)field.GetValue(editor)!;
+                    AssertEqual($"queue Ctrl+W in {name}", NativeMethods.PostMessageW(host, SendKey, origin, IntPtr.Zero), true);
+                    WithModifiers(control: true, alt: false, shift: false, () => show(editor));
+                    AssertEqual($"{name} forwards Ctrl+W to the document",
+                        PeekMessageW(out var request, host, Close, Close, 1) && request.hwnd == host, true);
+                }
+            }
+
             void AssertCloseDocumentShortcut(IntPtr mainControl, IntPtr detachedControl)
             {
                 IntPtr detachedHost = NativeMethods.GetParent(detachedControl);
-                IntPtr auxiliary = NativeMethods.CreateWindowExW(
-                    0, "STATIC", string.Empty, NativeMethods.WS_OVERLAPPEDWINDOW, -10000, -10000, 400, 240,
-                    host, IntPtr.Zero, NativeMethods.GetModuleHandleW(null), IntPtr.Zero);
-                AssertEqual("close shortcut fixture creates an owned auxiliary window", auxiliary != IntPtr.Zero, true);
+                IntPtr auxiliary = CreateWindow(host);
+                IntPtr manager = CreateWindow(host);
+                IntPtr editor = CreateWindow(manager);
+                IntPtr stage = CreateWindow(editor);
+                IntPtr otherDocument = CreateWindow(IntPtr.Zero);
+                IntPtr otherManager = CreateWindow(otherDocument);
+                IntPtr edit = NativeMethods.CreateWindowExW(0, "EDIT", string.Empty, NativeMethods.WS_CHILD, 0, 0, 80, 20,
+                    stage, IntPtr.Zero, NativeMethods.GetModuleHandleW(null), IntPtr.Zero);
+                AssertEqual("nested stage edit created", edit != IntPtr.Zero, true);
+                AuxiliaryWindowRegistry.Register(auxiliary);
+                AuxiliaryWindowRegistry.RegisterConfigurationWindow(otherManager);
+                AuxiliaryWindowRegistry.RegisterConfigurationWindow(manager);
+                var resolved = new List<IntPtr>();
+                bool discardStage = false;
+                AuxiliaryWindowRegistry.RegisterConfigurationWindow(editor, () =>
+                {
+                    resolved.Add(editor);
+                    return false;
+                });
+                AuxiliaryWindowRegistry.RegisterConfigurationWindow(stage, () =>
+                {
+                    resolved.Add(stage);
+                    return discardStage && NativeMethods.DestroyWindow(stage);
+                });
                 var previous = new byte[256];
                 AssertEqual("read keyboard state for Ctrl+W", GetKeyboardState(previous), true);
                 var keys = (byte[])previous.Clone();
@@ -582,9 +661,13 @@ internal static partial class Program
                 try
                 {
                     AssertEqual("set Ctrl for the close shortcut", SetKeyboardState(keys), true);
-                    foreach (IntPtr control in new[] { mainControl, detachedControl })
+                    foreach ((string name, IntPtr control) in new[]
                     {
-                        AssertEqual("Ctrl+W handles input from the document", PressKey(control, NativeMethods.VK_W), true);
+                        ("viewer", mainControl), ("Detached", detachedControl), ("parser manager", manager),
+                        ("rule", editor), ("stage", stage), ("stage edit", edit)
+                    })
+                    {
+                        AssertEqual($"Ctrl+W handles {name}", PressKey(control, NativeMethods.VK_W), true);
                         AssertEqual("a repeated Ctrl+W is consumed", PressKey(control, NativeMethods.VK_W, repeated: true), true);
                         AssertEqual("Ctrl+W posts WM_CLOSE to the main window",
                             PeekMessageW(out var message, host, Close, Close, 1) && message.hwnd == host, true);
@@ -593,15 +676,60 @@ internal static partial class Program
                     }
 
                     AssertEqual("the shortcut does not apply to an auxiliary window", PressKey(auxiliary, NativeMethods.VK_W), false);
+                    AssertEqual("the shortcut ignores another document", PressKey(otherDocument, NativeMethods.VK_W), false);
+                    AssertEqual("the shortcut ignores another document's manager", PressKey(otherManager, NativeMethods.VK_W), false);
                     keys[NativeMethods.VK_SHIFT] = 0x80;
                     AssertEqual("set Ctrl+Shift for the close shortcut", SetKeyboardState(keys), true);
                     AssertEqual("Ctrl+Shift+W is not a document close shortcut", PressKey(detachedControl, NativeMethods.VK_W), false);
-                    AssertEqual("neither excluded shortcut posts WM_CLOSE", PeekMessageW(out _, host, Close, Close, 1), false);
+                    AssertEqual("Ctrl+Shift+W remains unassigned in editors", PressKey(edit, NativeMethods.VK_W), false);
+                    keys[NativeMethods.VK_SHIFT] = 0;
+                    keys[NativeMethods.VK_MENU] = 0x80;
+                    AssertEqual("set Ctrl+Alt", SetKeyboardState(keys), true);
+                    AssertEqual("Ctrl+Alt+W is not a close request", PressKey(edit, NativeMethods.VK_W), false);
+                    AssertEqual("excluded shortcuts do not post WM_CLOSE", PeekMessageW(out _, host, Close, Close, 1), false);
+
+                    keys[NativeMethods.VK_MENU] = 0;
+                    AssertEqual("restore Ctrl without Shift or Alt", SetKeyboardState(keys), true);
+                    AssertEqual("start closing from a nested stage", PressKey(edit, NativeMethods.VK_W), true);
+                    DispatchClose();
+                    AssertEqual("cancel at the stage stops before its parent", resolved.SequenceEqual([stage]), true);
+                    AssertEqual("cancel keeps the stage and document open", NativeMethods.IsWindow(stage) && NativeMethods.IsWindow(host), true);
+                    AssertEqual("cancel stops the close sequence", PeekMessageW(out _, host, Close, Close, 1), false);
+
+                    discardStage = true;
+                    AssertEqual("Ctrl+W still works after returning to the viewer", PressKey(mainControl, NativeMethods.VK_W), true);
+                    DispatchClose();
+                    DispatchClose();
+                    AssertEqual("resolve the stage before the outer editor", resolved.SequenceEqual([stage, stage, editor]), true);
+                    AssertEqual("a failed save keeps the editor open", NativeMethods.IsWindow(editor) && NativeMethods.IsWindow(host), true);
+                    AssertEqual("a failed save stops the close sequence", PeekMessageW(out _, host, Close, Close, 1), false);
+                    AssertEqual("the other document receives no close", PeekMessageW(out _, otherDocument, Close, Close, 1), false);
                 }
                 finally
                 {
                     SetKeyboardState(previous);
-                    NativeMethods.DestroyWindow(auxiliary);
+                    foreach (IntPtr window in new[] { stage, editor, manager, auxiliary, otherManager, otherDocument })
+                    {
+                        AuxiliaryWindowRegistry.Unregister(window);
+                        if (NativeMethods.IsWindow(window))
+                        {
+                            NativeMethods.DestroyWindow(window);
+                        }
+                    }
+                }
+
+                void DispatchClose()
+                {
+                    AssertEqual("the main window receives WM_CLOSE", PeekMessageW(out var close, host, Close, Close, 1), true);
+                    mainWindowProc(host, close.message, close.wParam, close.lParam);
+                }
+
+                static IntPtr CreateWindow(IntPtr owner)
+                {
+                    IntPtr window = NativeMethods.CreateWindowExW(0, "STATIC", string.Empty, NativeMethods.WS_OVERLAPPEDWINDOW,
+                        -10000, -10000, 400, 240, owner, IntPtr.Zero, NativeMethods.GetModuleHandleW(null), IntPtr.Zero);
+                    AssertEqual("close shortcut fixture creates a window", window != IntPtr.Zero, true);
+                    return window;
                 }
             }
 

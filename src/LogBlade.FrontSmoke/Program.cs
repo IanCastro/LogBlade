@@ -39,6 +39,9 @@ internal static partial class Program
                 case ["--unsaved-changes"]:
                     RunUnsavedConfigurationTests();
                     return 0;
+                case ["--close-document"]:
+                    Run("restored Detached filter controls", () => RunRestoredDetachedFilterControls(tempRoot));
+                    return 0;
             }
 
             Run("main projection", () => RunMainProjection(tempRoot));
@@ -217,6 +220,7 @@ internal static partial class Program
         AssertContentContains("LogBlade full guide", guide, "OPENING DATA");
         AssertContentContains("LogBlade full guide", guide, "Open... loads a log file");
         AssertContentContains("LogBlade full guide", guide, "Ctrl+Shift+V appends clipboard lines");
+        AssertContentContains("LogBlade full guide", guide, "even from a configuration editor");
         AssertContentContains("LogBlade full guide", guide, "Save, Discard or Cancel");
         AssertContentContains("LogBlade full guide", guide, "Configure parsers...");
         AssertContentContains("LogBlade full guide", guide, "first matching parser");

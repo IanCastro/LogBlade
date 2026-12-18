@@ -192,7 +192,7 @@ internal sealed class ParserStageEditorWindow
     public DisplayParserStage? SavedStage { get; private set; }
     public DisplayParserRule? SavedRule { get; private set; }
 
-    public DisplayParserStage? ShowModal(IntPtr owner)
+    public DisplayParserStage? ShowModal(IntPtr owner, Func<NativeMethods.MSG, bool>? handleDocumentCloseShortcut)
     {
         _owner = owner;
         RegisterClass();
@@ -216,6 +216,11 @@ internal sealed class ParserStageEditorWindow
             NativeMethods.MSG msg;
             while (!_closed && NativeMethods.GetMessageW(out msg, IntPtr.Zero, 0, 0) > 0)
             {
+                if (handleDocumentCloseShortcut?.Invoke(msg) == true)
+                {
+                    continue;
+                }
+
                 if (UnsavedConfigurationPrompt.IsEscapeMessage(msg))
                 {
                     TryCloseWithUnsavedChanges();

@@ -105,6 +105,8 @@ internal static class NativeMethods
     public const uint RDW_ALLCHILDREN = 0x0080;
     public const int GWLP_WNDPROC = -4;
     public const int GWLP_USERDATA = -21;
+    public const uint GA_ROOT = 2;
+    public const uint GW_OWNER = 4;
     public const int WM_CREATE = 0x0001;
     public const int WM_DESTROY = 0x0002;
     public const int WM_ENABLE = 0x000A;
@@ -1105,6 +1107,12 @@ internal static class NativeMethods
 
     [DllImport("user32.dll")]
     public static extern IntPtr GetParent(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetWindow(IntPtr hwnd, uint command);
 
     [DllImport("user32.dll", SetLastError = true)]
     public static extern IntPtr SetParent(IntPtr hWndChild, IntPtr hWndNewParent);

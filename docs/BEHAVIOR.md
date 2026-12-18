@@ -20,7 +20,8 @@ Navegacao entre registros consulta o source do backend. Navegacao entre segmento
 ## Inicializacao sem argumentos
 
 - Ao fechar uma janela que abriu um arquivo com sucesso, seu caminho, parser e sessao passam a ser o candidato global de restauracao. A ultima janela com arquivo fechada vence; janelas somente em memoria preservam o candidato existente, sem gravar conteudo colado.
-- `Ctrl+W` aciona o fechamento normal da janela principal do documento, inclusive a partir de uma Detached. O atalho fecha as Detached do documento sem afetar outros documentos abertos.
+- `Ctrl+W` aciona o fechamento normal da janela principal a partir do viewer, de uma Detached, do gerenciador de parsers ou dos editores de regra, stage, Highlighting e temas. Fecha as Detached do documento sem afetar outros documentos abertos.
+- O fechamento resolve os editores do mais interno para o mais externo. Cancelar o aviso ou falhar ao validar ou salvar interrompe o fechamento. O Guide, a exportacao e os dialogos nativos nao encaminham esse atalho.
 - Uma inicializacao sem argumentos restaura esse arquivo e exatamente a selecao de parser salva, inclusive `Choose a parser...`. Essa restauracao nao aplica `File name Regex`; se a regra salva nao existir mais, o arquivo abre sem parser.
 - O `window-state.json` guarda `LastOpenedParserRuleId` junto do nome. A selecao acompanha o ID ao recarregar as regras e ao reabrir o arquivo, mesmo depois de renomear ou reordenar o parser em outra instancia. Um parser excluido nao e substituido por outro com o mesmo nome. Somente uma selecao antiga sem ID usa o nome, sem distinguir maiusculas de minusculas.
 - Ao fechar o documento com o gerenciador de parsers aberto, a sessao usa a regra salva ativa no gerenciador, inclusive apos uma importacao. Sem regra ativa, reabre sem parser. A previa de um rascunho nao e salva.

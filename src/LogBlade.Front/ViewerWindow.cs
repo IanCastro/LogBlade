@@ -1380,7 +1380,7 @@ internal sealed partial class ViewerWindow
         _configurationWindowOpen = true;
         try
         {
-            saved = manager.ShowModal(_hwnd);
+            saved = manager.ShowModal(_hwnd, TryHandleDocumentCloseShortcut);
         }
         finally
         {
@@ -1694,7 +1694,7 @@ internal sealed partial class ViewerWindow
         _openRuleManager = manager;
         try
         {
-            selection = manager.ShowModal(_hwnd);
+            selection = manager.ShowModal(_hwnd, TryHandleDocumentCloseShortcut);
             if (!_closing)
             {
                 effectiveRuleBeforeClose = GetValidEffectiveParserRule();
@@ -1812,6 +1812,27 @@ internal sealed partial class ViewerWindow
         return false;
     }
 
+    private bool TryHandleDocumentCloseShortcut(NativeMethods.MSG message)
+    {
+        if (message.message != NativeMethods.WM_KEYDOWN ||
+            message.wParam != new IntPtr(NativeMethods.VK_W) ||
+            !IsControlKeyDown() || IsShiftKeyDown() ||
+            (NativeMethods.GetKeyState(NativeMethods.VK_MENU) & 0x8000) != 0 ||
+            _hwnd == IntPtr.Zero || message.hwnd == IntPtr.Zero ||
+            (!IsViewerShortcutTarget(message.hwnd) &&
+                !AuxiliaryWindowRegistry.IsConfigurationControl(_hwnd, message.hwnd)))
+        {
+            return false;
+        }
+
+        if ((message.lParam.ToInt64() & NativeMethods.KEYDOWN_PREVIOUS_STATE) == 0)
+        {
+            NativeMethods.PostMessageW(_hwnd, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+        }
+
+        return true;
+    }
+
     private bool TryHandleGlobalShortcut(NativeMethods.MSG message)
     {
         if (message.message != NativeMethods.WM_KEYDOWN)
@@ -1820,6 +1841,11 @@ internal sealed partial class ViewerWindow
         }
 
         int key = message.wParam.ToInt32();
+        if (key == NativeMethods.VK_W)
+        {
+            return TryHandleDocumentCloseShortcut(message);
+        }
+
         if (key is (NativeMethods.VK_UP or NativeMethods.VK_DOWN))
         {
             return !IsShiftKeyDown() &&
@@ -1855,18 +1881,6 @@ internal sealed partial class ViewerWindow
         }
 
         bool shift = IsShiftKeyDown();
-        if (key == NativeMethods.VK_W && !shift &&
-            (NativeMethods.GetKeyState(NativeMethods.VK_MENU) & 0x8000) == 0 &&
-            IsViewerShortcutTarget(message.hwnd))
-        {
-            if ((message.lParam.ToInt64() & NativeMethods.KEYDOWN_PREVIOUS_STATE) == 0)
-            {
-                NativeMethods.PostMessageW(_hwnd, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
-            }
-
-            return true;
-        }
-
         uint clipboardMessage = key switch
         {
             NativeMethods.VK_C => NativeMethods.WM_COPY,
@@ -6955,7 +6969,7 @@ internal sealed partial class ViewerWindow
             string[] themes = ThemeSettingsStore.GetEditorThemeNames(AppContext.BaseDirectory);
             _themeEditorWindow = new ThemeEditorWindow(
                 themes, _configuredThemeName, restoreDefinition, PreviewTheme, CommitThemeSelection, DeleteTheme, RenameTheme);
-            selectionCommitted = _themeEditorWindow.ShowModal(_hwnd);
+            selectionCommitted = _themeEditorWindow.ShowModal(_hwnd, TryHandleDocumentCloseShortcut);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {

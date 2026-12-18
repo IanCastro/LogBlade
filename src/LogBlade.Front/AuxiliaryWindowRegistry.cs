@@ -12,7 +12,7 @@ internal static class AuxiliaryWindowRegistry
 {
     private static readonly List<IntPtr> s_openWindows = new();
     private static readonly HashSet<IntPtr> s_hiddenByMainWindow = new();
-    private static readonly Dictionary<IntPtr, Func<bool>> s_configurationCloseHandlers = new();
+    private static readonly Dictionary<IntPtr, Func<bool>?> s_configurationCloseHandlers = new();
     private static bool s_mainWindowMinimized;
 
     public static void Register(IntPtr hwnd)
@@ -30,14 +30,30 @@ internal static class AuxiliaryWindowRegistry
         }
     }
 
-    public static void RegisterConfigurationWindow(IntPtr hwnd, Func<bool> tryClose)
+    // The parser manager participates in shortcuts but has no uncommitted draft to resolve.
+    public static void RegisterConfigurationWindow(IntPtr hwnd, Func<bool>? tryClose = null)
     {
-        ArgumentNullException.ThrowIfNull(tryClose);
         Register(hwnd);
         if (hwnd != IntPtr.Zero)
         {
             s_configurationCloseHandlers[hwnd] = tryClose;
         }
+    }
+
+    public static bool IsConfigurationControl(IntPtr document, IntPtr control)
+    {
+        IntPtr window = NativeMethods.GetAncestor(control, NativeMethods.GA_ROOT);
+        // An editor's owner can be another top-level editor rather than its parent control.
+        while (s_configurationCloseHandlers.ContainsKey(window))
+        {
+            window = NativeMethods.GetWindow(window, NativeMethods.GW_OWNER);
+            if (window == document)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public static void Unregister(IntPtr hwnd)
@@ -70,7 +86,7 @@ internal static class AuxiliaryWindowRegistry
         for (int i = s_openWindows.Count - 1; i >= 0; i--)
         {
             IntPtr hwnd = s_openWindows[i];
-            if (!s_configurationCloseHandlers.TryGetValue(hwnd, out Func<bool>? tryClose))
+            if (!s_configurationCloseHandlers.TryGetValue(hwnd, out Func<bool>? tryClose) || tryClose is null)
             {
                 continue;
             }
