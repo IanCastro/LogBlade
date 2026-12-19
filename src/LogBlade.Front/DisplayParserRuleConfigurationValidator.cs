@@ -3,6 +3,9 @@ using System.Collections.Generic;
 
 internal static class DisplayParserRuleConfigurationValidator
 {
+    internal static bool HasUnsupportedMode(DisplayParserRule rule) =>
+        rule.Stages?.Exists(static stage => stage is null || !Enum.IsDefined(stage.Mode)) == true;
+
     internal static string? GetNameError(
         string name, IReadOnlyList<DisplayParserRule> rules, ParserRuleTarget target = default)
     {

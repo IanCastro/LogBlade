@@ -36,6 +36,10 @@ Navegacao entre registros consulta o source do backend. Navegacao entre segmento
 
 Cada regra local de `parser-rules.json` tem um `Id` (GUID). Editar, renomear ou mover preserva o ID; criar, duplicar, importar ou colar atribui um novo. O ID nao faz parte do formato `.lbp` nem do clipboard e e ignorado se recebido por esses meios.
 
+Modos de stage desconhecidos sao rejeitados na validacao, importacao e colagem. Se uma regra local tiver um modo numerico desconhecido, ela continua disponivel para edicao, mas nao e aplicada ao log nem escolhida por `File name Regex`. As demais regras continuam utilizaveis.
+
+Antes de exportar um `.lbp`, o gerenciador verifica as regras com a mesma validacao da importacao. Se alguma regra impedir a reimportacao do pacote inteiro, o aviso lista as regras com erro. `Cancel` (padrao) interrompe a exportacao antes de escolher o arquivo. `Export anyway` mantem todas as regras no pacote, inclusive as invalidas, sem alterar as regras locais. Pacotes validos nao exigem essa confirmacao.
+
 O LogBlade le UTF-8 com ou sem BOM e UTF-16 ou UTF-32 LE/BE com BOM. Erros de codificacao e escapes Unicode invalidos no JSON interrompem a leitura sem regravar o arquivo. IDs ausentes, invalidos ou repetidos sao corrigidos sob bloqueio entre instancias; a primeira ocorrencia valida de cada ID e preservada. A migracao e as gravacoes usam substituicao atomica em UTF-8 sem BOM. A leitura nao regrava arquivos que ja possuem IDs validos. Se a migracao nao puder ser gravada, o arquivo original permanece intacto e regras sem ID persistido continuam utilizaveis pelo nome.
 
 O bloqueio serializa as gravacoes, mas nao mescla edicoes simultaneas nem detecta conflitos. A ultima gravacao bem-sucedida substitui a lista inteira, mesmo quando cada instancia editou uma regra diferente. Recomenda-se editar as regras em uma instancia por vez.

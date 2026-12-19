@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
@@ -586,26 +587,34 @@ internal sealed class RuleManagerWindow
             return;
         }
 
-        if (!TryShowRulesSaveDialog(out string? path) || path is null)
-        {
-            return;
-        }
-
         try
         {
-            DisplayParserRulesExportPackage package = new()
+            string? json = PrepareRulesExport(errors => ConfigurationChangesDialog.ConfirmParserExport(_hwnd, errors));
+            if (json is null || !TryShowRulesSaveDialog(out string? path) || path is null)
             {
-                SchemaVersion = ExportSchemaVersion,
-                App = ExportAppName,
-                ParserRules = CloneRules(_rules)
-            };
-            string json = JsonSerializer.Serialize(package, LogBladeJsonSerializerContext.Default.DisplayParserRulesExportPackage);
+                return;
+            }
+
             File.WriteAllText(path, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException or ArgumentException)
         {
             ShowError("Failed to export parser rules: " + ex.Message);
         }
+    }
+
+    internal string? PrepareRulesExport(Func<string, bool> confirmExport)
+    {
+        var package = new DisplayParserRulesExportPackage
+        {
+            SchemaVersion = ExportSchemaVersion,
+            App = ExportAppName,
+            ParserRules = _rules
+        };
+        // Freeze the package before either modal dialog can dispatch a rule reload.
+        string json = JsonSerializer.Serialize(package, LogBladeJsonSerializerContext.Default.DisplayParserRulesExportPackage);
+        string errors = string.Join("\r\n", GetPackageRuleErrors(package.ParserRules));
+        return errors.Length == 0 || confirmExport(errors) ? json : null;
     }
 
     private void ImportRules()
@@ -1114,41 +1123,47 @@ internal sealed class RuleManagerWindow
             return false;
         }
 
+        error = GetPackageRuleErrors(package.ParserRules).FirstOrDefault() ?? string.Empty;
+        return error.Length == 0;
+    }
+
+    private static IEnumerable<string> GetPackageRuleErrors(IReadOnlyList<DisplayParserRule> rules)
+    {
         HashSet<string> names = new(StringComparer.OrdinalIgnoreCase);
-        for (int i = 0; i < package.ParserRules.Count; i++)
+        for (int i = 0; i < rules.Count; i++)
         {
-            DisplayParserRule? rule = package.ParserRules[i];
+            DisplayParserRule? rule = rules[i];
             if (rule is null)
             {
-                error = $"Rule {i + 1}: rule is missing.";
-                return false;
+                yield return $"Rule {i + 1}: rule is missing.";
+                continue;
             }
 
             if (string.IsNullOrWhiteSpace(rule.Name))
             {
-                error = $"Rule {i + 1}: name is required.";
-                return false;
+                yield return $"Rule {i + 1}: name is required.";
+                continue;
             }
 
             if (!names.Add(rule.Name))
             {
-                error = $"Rule {i + 1}: duplicate parser name '{rule.Name}'.";
-                return false;
+                yield return $"Rule {i + 1}: duplicate parser name '{rule.Name}'.";
+                continue;
             }
 
+            string error;
             try
             {
                 DisplayParserRuleConfigurationValidator.Validate(rule);
+                continue;
             }
             catch (ArgumentException ex)
             {
-                error = $"Rule {i + 1}: {ex.Message}";
-                return false;
+                error = ex.Message;
             }
-        }
 
-        error = string.Empty;
-        return true;
+            yield return $"Rule {i + 1} ('{rule.Name}'): {error}";
+        }
     }
 
     private bool TryParseClipboardRules(string text, out List<DisplayParserRule> rules, out string error)

@@ -44,13 +44,14 @@ internal static class DisplayParserRuleProcessingComparer
             DisplayParserMode.Regex or DisplayParserMode.RegexReplace =>
                 AreEquivalentText(left.Template, right.Template),
             DisplayParserMode.Json => true,
-            DisplayParserMode.Filter =>
-                left.UseRegex == right.UseRegex &&
-                left.IgnoreCase == right.IgnoreCase &&
-                left.InvertMatch == right.InvertMatch,
-            _ => false
+            DisplayParserMode.Filter => SameFilterOptions(left, right),
+            // Local files can contain a mode from another version. Compare all its fields.
+            _ => AreEquivalentText(left.Template, right.Template) && SameFilterOptions(left, right)
         };
     }
+
+    private static bool SameFilterOptions(DisplayParserStage left, DisplayParserStage right) =>
+        left.UseRegex == right.UseRegex && left.IgnoreCase == right.IgnoreCase && left.InvertMatch == right.InvertMatch;
 
     private static bool AreEquivalentText(string? left, string? right) =>
         string.Equals(left ?? string.Empty, right ?? string.Empty, StringComparison.Ordinal);

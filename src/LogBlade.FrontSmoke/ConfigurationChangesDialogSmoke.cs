@@ -47,8 +47,6 @@ internal static partial class Program
                 AssertEqual("the modal prompt disables its owner", NativeMethods.IsWindowEnabled(owner), false);
                 AssertEqual("a second close does not prompt the editor again",
                     AuxiliaryWindowRegistry.TryCloseTopConfigurationWindow(), ConfigurationWindowCloseResult.KeptOpen);
-                CheckLabel(lParam, NativeMethods.IDYES, "Save");
-                CheckLabel(lParam, NativeMethods.IDNO, "Discard");
                 CheckLabel(lParam, NativeMethods.IDCANCEL, "Cancel");
                 AssertEqual("Cancel receives the initial focus", NativeMethods.GetFocus(),
                     NativeMethods.GetDlgItem(lParam, NativeMethods.IDCANCEL));
@@ -96,6 +94,17 @@ internal static partial class Program
                 });
                 Check("parser stage", UnsavedConfigurationChoice.KeepEditing, dialog =>
                     NativeMethods.SendMessageW(dialog, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero));
+                CheckExport("default Cancel", false, dialog => Press(dialog, NativeMethods.VK_RETURN));
+                CheckExport("Escape", false, dialog => Press(dialog, NativeMethods.VK_ESCAPE));
+                CheckExport("close export warning", false, dialog =>
+                    NativeMethods.SendMessageW(dialog, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero));
+                CheckExport("export anyway", true, dialog =>
+                {
+                    Press(dialog, NativeMethods.VK_TAB, shift: true);
+                    AssertEqual("Shift+Tab reaches Export anyway", NativeMethods.GetFocus(),
+                        NativeMethods.GetDlgItem(dialog, NativeMethods.IDYES));
+                    Press(dialog, NativeMethods.VK_RETURN);
+                });
             }
         }
         finally
@@ -105,14 +114,31 @@ internal static partial class Program
             AppTheme.Initialize(original);
         }
 
-        void Check(string name, UnsavedConfigurationChoice expected, Action<IntPtr> choose)
+        void Check(string name, UnsavedConfigurationChoice expected, Action<IntPtr> choose) =>
+            CheckPrompt(name, expected, dialog =>
+            {
+                CheckLabel(dialog, NativeMethods.IDYES, "Save");
+                CheckLabel(dialog, NativeMethods.IDNO, "Discard");
+                choose(dialog);
+            }, () => UnsavedConfigurationPrompt.Show(owner, name));
+
+        void CheckExport(string name, bool expected, Action<IntPtr> choose) =>
+            CheckPrompt(name, expected, dialog =>
+            {
+                CheckLabel(dialog, NativeMethods.IDYES, "Export anyway");
+                CheckLabel(dialog, 101, "Future: mode 42");
+                AssertEqual("no Discard option for a parser export", NativeMethods.GetDlgItem(dialog, NativeMethods.IDNO), IntPtr.Zero);
+                choose(dialog);
+            }, () => ConfigurationChangesDialog.ConfirmParserExport(owner, "Future: mode 42"));
+
+        void CheckPrompt<T>(string name, T expected, Action<IntPtr> choose, Func<T> show)
         {
             answer = choose;
             AssertEqual("start prompt watchdog", NativeMethods.SetTimer(owner, WatchdogTimer, 5000, IntPtr.Zero) != 0, true);
-            UnsavedConfigurationChoice result;
+            T result;
             try
             {
-                result = UnsavedConfigurationPrompt.Show(owner, name);
+                result = show();
             }
             finally
             {

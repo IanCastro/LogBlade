@@ -278,6 +278,12 @@ public static class DisplayParserEvaluator
 
     public static void ValidateStage(DisplayParserStage stage)
     {
+        ArgumentNullException.ThrowIfNull(stage);
+        if (!Enum.IsDefined(stage.Mode))
+        {
+            throw new ArgumentException($"Unsupported parser mode: {(int)stage.Mode}.", nameof(stage));
+        }
+
         if (stage.Mode == DisplayParserMode.Filter)
         {
             if (string.IsNullOrEmpty(stage.Rule))

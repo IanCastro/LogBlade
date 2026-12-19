@@ -10,13 +10,22 @@ internal static class ConfigurationChangesDialog
     private const int DS_CENTER = 0x0800;
     private const int SS_NOPREFIX = 0x0080;
     private const ushort ButtonClass = 0x0080;
+    private const ushort EditClass = 0x0081;
     private const ushort StaticClass = 0x0082;
+    private const ushort IdDetails = 101;
     private static readonly NativeMethods.WindowProc s_dialogProc = DialogProc;
 
-    internal static int Show(IntPtr owner, string message)
+    internal static int Show(IntPtr owner, string message) =>
+        Show(owner, BuildTemplate(message, "Save", "Discard"));
+
+    internal static bool ConfirmParserExport(IntPtr owner, string errors) =>
+        Show(owner, BuildTemplate("This version of LogBlade will reject this package on import. The following parser rules have errors:",
+            "Export anyway", secondary: null, details: errors)) == NativeMethods.IDYES;
+
+    private static int Show(IntPtr owner, byte[] template)
     {
         int result = NativeMethods.DialogBoxIndirectParamW(NativeMethods.GetModuleHandleW(null),
-            BuildTemplate(message), owner, s_dialogProc, IntPtr.Zero).ToInt32();
+            template, owner, s_dialogProc, IntPtr.Zero).ToInt32();
         if (result is not (0 or -1))
         {
             return result;
@@ -25,12 +34,12 @@ internal static class ConfigurationChangesDialog
         int error = Marshal.GetLastPInvokeError();
         AppLog.Instance.Error("configuration.prompt_failed", "kept_open", new LogField("error", error.ToString()));
         NativeMethods.MessageBoxW(NativeMethods.IsWindow(owner) ? owner : IntPtr.Zero,
-            "The unsaved changes dialog could not open. No choice was applied.",
+            "The confirmation dialog could not open. No choice was applied.",
             Program.AppTitle, NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
         return NativeMethods.IDCANCEL;
     }
 
-    private static byte[] BuildTemplate(string message)
+    private static byte[] BuildTemplate(string message, string primary, string? secondary, string? details = null)
     {
         const short Width = 276;
         const short Margin = 10;
@@ -38,10 +47,13 @@ internal static class ConfigurationChangesDialog
         const short ButtonHeight = 16;
         const short Gap = 6;
         const short MessageHeight = 22;
-        const short ButtonTop = Margin + MessageHeight + Gap;
+        const short DetailsTop = Margin + MessageHeight + Gap;
+        const short DetailsHeight = 64;
+        short buttonTop = details is null ? DetailsTop : (short)(DetailsTop + DetailsHeight + Gap);
         const short CancelLeft = Width - Margin - ButtonWidth;
-        const short DiscardLeft = CancelLeft - Gap - ButtonWidth;
-        const short SaveLeft = DiscardLeft - Gap - ButtonWidth;
+        const short SecondaryLeft = CancelLeft - Gap - ButtonWidth;
+        short primaryWidth = secondary is null ? (short)86 : ButtonWidth;
+        short primaryLeft = (short)((secondary is null ? CancelLeft : SecondaryLeft) - Gap - primaryWidth);
 
         // Standard DLGTEMPLATE: dialog units, zero-terminated UTF-16 strings and DWORD-aligned items.
         using var buffer = new MemoryStream();
@@ -49,8 +61,8 @@ internal static class ConfigurationChangesDialog
         writer.Write(NativeMethods.WS_POPUP | NativeMethods.WS_CAPTION | NativeMethods.WS_SYSMENU |
             NativeMethods.WS_CLIPCHILDREN | DS_MODALFRAME | DS_SETFONT | DS_CENTER);
         writer.Write(0); // Extended style
-        writer.Write((ushort)4);
-        WriteBounds(0, 0, Width, ButtonTop + ButtonHeight + Margin);
+        writer.Write((ushort)(3 + (secondary is null ? 0 : 1) + (details is null ? 0 : 1)));
+        WriteBounds(0, 0, Width, (short)(buttonTop + ButtonHeight + Margin));
         writer.Write((ushort)0); // No menu
         writer.Write((ushort)0); // Default dialog class
         WriteText(Program.AppTitle);
@@ -58,11 +70,22 @@ internal static class ConfigurationChangesDialog
         WriteText("Segoe UI");
 
         WriteControl(SS_NOPREFIX, StaticClass, ushort.MaxValue, message, Margin, Margin, Width - 2 * Margin, MessageHeight);
+        if (details is not null)
+        {
+            WriteControl(NativeMethods.WS_TABSTOP | NativeMethods.WS_BORDER | NativeMethods.WS_VSCROLL |
+                NativeMethods.ES_MULTILINE | NativeMethods.ES_READONLY, EditClass, IdDetails,
+                details.Replace('\0', ' '), Margin, DetailsTop, Width - 2 * Margin, DetailsHeight);
+        }
+
         const int Button = NativeMethods.WS_TABSTOP | NativeMethods.BS_PUSHBUTTON;
-        WriteControl(Button, ButtonClass, NativeMethods.IDYES, "Save", SaveLeft, ButtonTop, ButtonWidth, ButtonHeight);
-        WriteControl(Button, ButtonClass, NativeMethods.IDNO, "Discard", DiscardLeft, ButtonTop, ButtonWidth, ButtonHeight);
+        WriteControl(Button, ButtonClass, NativeMethods.IDYES, primary, primaryLeft, buttonTop, primaryWidth, ButtonHeight);
+        if (secondary is not null)
+        {
+            WriteControl(Button, ButtonClass, NativeMethods.IDNO, secondary, SecondaryLeft, buttonTop, ButtonWidth, ButtonHeight);
+        }
+
         WriteControl(Button | NativeMethods.BS_DEFPUSHBUTTON, ButtonClass, NativeMethods.IDCANCEL, "Cancel",
-            CancelLeft, ButtonTop, ButtonWidth, ButtonHeight);
+            CancelLeft, buttonTop, ButtonWidth, ButtonHeight);
         return buffer.ToArray();
 
         void WriteControl(int style, ushort windowClass, ushort id, string text, short x, short y, short width, short height)

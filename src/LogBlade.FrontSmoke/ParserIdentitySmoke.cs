@@ -120,8 +120,81 @@ internal static partial class Program
         CheckSavedParserIds(tempRoot, rebuilt);
         CheckParserCopies(tempRoot, rebuilt);
         CheckParserStorageFormats(tempRoot);
+        CheckUnsupportedParserMode(tempRoot);
         CheckRuleNamesAfterReload(tempRoot);
         CheckRuleRemovalAfterReload(tempRoot);
+    }
+
+    private static void CheckUnsupportedParserMode(string tempRoot)
+    {
+        const BindingFlags instance = BindingFlags.Instance | BindingFlags.NonPublic;
+        const string json = """{"Name":"Future","FileNameRegex":".*","Stages":[{"Mode":42,"Rule":"value"}]}""";
+        var metadata = LogBladeJsonSerializerContext.Default;
+        var rule = JsonSerializer.Deserialize(json, metadata.DisplayParserRule)!;
+        AssertThrows<ArgumentException>("an unknown mode is not a JSON stage",
+            () => DisplayParserEvaluator.ValidateStage(rule.Stages[0]));
+        AssertEqual("clones of an unknown stage have the same processing",
+            DisplayParserRuleProcessingComparer.AreEquivalent(rule, rule.Clone()), true);
+        AssertParserProcessingDifferent(rule, other => other.Stages[0].Template = "changed", "unknown mode template");
+        AssertParserProcessingDifferent(rule, other => other.Stages[0].Mode = (DisplayParserMode)43, "unknown mode number");
+
+        string path = Path.Combine(tempRoot, "unsupported-parser-mode.json");
+        var valid = new DisplayParserRule
+        {
+            Name = "Valid", FileNameRegex = ".*", Stages = [new() { Mode = DisplayParserMode.Regex, Rule = ".*" }]
+        };
+        DisplayParserRuleStore.Save(path, [rule, valid]);
+        byte[] original = File.ReadAllBytes(path);
+        var rules = LoadParsers(path);
+        AssertEqual("local rules with an unknown mode remain editable", rules[0].Stages[0].Mode, (DisplayParserMode)42);
+        AssertEqual("automatic matching skips unsupported rules", ViewerWindow.ResolveParserRuleIndexForFile(rules, "a.log", -1), 1);
+        var missingStage = new DisplayParserRule { FileNameRegex = ".*", Stages = [null!] };
+        AssertEqual("checking local modes tolerates a missing stage",
+            ViewerWindow.ResolveParserRuleIndexForFile([missingStage, valid], "a.log", -1), 1);
+        var viewer = new ViewerWindow(LogContentSource.FromMemory("Untitled", []), ThemeSettingsStore.DefaultThemeName,
+            parserRulesPath: path);
+        typeof(ViewerWindow).GetField("_parserRules", instance)!.SetValue(viewer, rules);
+        typeof(ViewerWindow).GetField("_selectedParserRuleIndex", instance)!.SetValue(viewer, 0);
+        AssertEqual("an unsupported local rule is not applied", typeof(ViewerWindow).GetMethod("GetEffectiveParserRule", instance)!
+            .Invoke(viewer, null), null);
+
+        var manager = new RuleManagerWindow(rules, valid.Name, "", null, rulesPath: path);
+        var package = new DisplayParserRulesExportPackage { ParserRules = [valid, rule] };
+        var import = typeof(RuleManagerWindow).GetMethod("TryValidateImportedPackage", instance)!;
+        object?[] importArgs = [package, null];
+        AssertEqual("reject the complete import containing an unknown mode", import.Invoke(manager, importArgs), false);
+        AssertContentContains("import reports the unsupported mode", (string)importArgs[1]!, "42");
+        var paste = typeof(RuleManagerWindow).GetMethod("TryParseClipboardRules", instance)!;
+        foreach (string text in new[] { json, JsonSerializer.Serialize(package, metadata.DisplayParserRulesExportPackage) })
+        {
+            object?[] args = [text, null, null];
+            AssertEqual("cannot paste an unsupported mode", paste.Invoke(manager, args), false);
+            AssertEqual("invalid paste returns no partial list", ((List<DisplayParserRule>)args[1]!).Count, 0);
+        }
+
+        AssertEqual("cancel stops the export before choosing a file", manager.PrepareRulesExport(errors =>
+        {
+            AssertContentContains("warning identifies the unsupported parser", errors, "Future");
+            AssertContentContains("warning identifies the unsupported mode", errors, "42");
+            AssertEqual("the valid parser is not listed", errors.Contains("Valid", StringComparison.Ordinal), false);
+            return false;
+        }), null);
+
+        var other = new DisplayParserRule { Name = "Missing stages" };
+        manager.SynchronizeForFile([valid, rule, other], ParserSelection.From(valid));
+        string? exported = manager.PrepareRulesExport(errors =>
+        {
+            AssertContentContains("warning includes the first invalid rule", errors, "Future");
+            AssertContentContains("warning includes subsequent invalid rules", errors, other.Name);
+            manager.SynchronizeForFile([valid], ParserSelection.From(valid));
+            return true;
+        });
+        var saved = JsonSerializer.Deserialize(exported!, metadata.DisplayParserRulesExportPackage)!;
+        AssertEqual("export anyway retains the complete reviewed package",
+            string.Join(",", saved.ParserRules.Select(r => r.Name)), "Valid,Future,Missing stages");
+        AssertEqual("export anyway preserves the unknown mode", saved.ParserRules[1].Stages[0].Mode, (DisplayParserMode)42);
+        AssertEqual("confirmed export does not bypass import validation", import.Invoke(manager, [saved, null]), false);
+        AssertEqual("validation preserves the file", File.ReadAllBytes(path).SequenceEqual(original), true);
     }
 
     private static void CheckRuleRemovalAfterReload(string tempRoot)
@@ -461,8 +534,9 @@ internal static partial class Program
         AssertEqual("new ID persisted", LoadParsers(path).Single().Id, created.Id);
 
         var metadata = LogBladeJsonSerializerContext.Default;
-        var package = new DisplayParserRulesExportPackage { ParserRules = [original] };
-        var lbp = JsonSerializer.SerializeToNode(package, metadata.DisplayParserRulesExportPackage)!;
+        manager.SynchronizeForFile(LoadParsers(path), ParserSelection.From(created));
+        var lbp = JsonNode.Parse(manager.PrepareRulesExport(error =>
+            throw new InvalidOperationException("A valid export prompted for confirmation: " + error))!)!;
         var clipboard = JsonSerializer.SerializeToNode(original, metadata.DisplayParserRule)!.AsObject();
         JsonObject exported = lbp["parserRules"]![0]!.AsObject();
         AssertEqual("schema version unchanged", lbp["schemaVersion"]!.GetValue<int>(), 1);

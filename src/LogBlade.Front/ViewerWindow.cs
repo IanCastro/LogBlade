@@ -1498,6 +1498,11 @@ internal sealed partial class ViewerWindow
         NativeMethods.SendMessageW(_parserCombo, NativeMethods.CB_ADDSTRING, IntPtr.Zero, NoParserText);
         for (int i = 0; i < _parserRules.Count; i++)
         {
+            if (DisplayParserRuleConfigurationValidator.HasUnsupportedMode(_parserRules[i]))
+            {
+                AppLog.Instance.Error("parser.unsupported_mode", "ignored", new LogField("parser", _parserRules[i].Name));
+            }
+
             NativeMethods.SendMessageW(_parserCombo, NativeMethods.CB_ADDSTRING, IntPtr.Zero, _parserRules[i].Name);
         }
 
@@ -1566,7 +1571,8 @@ internal sealed partial class ViewerWindow
                 DisplayParserRule rule = rules[i];
                 try
                 {
-                    if (DisplayParserFileNameMatcher.IsMatch(rule.FileNameRegex, fileName))
+                    if (DisplayParserFileNameMatcher.IsMatch(rule.FileNameRegex, fileName) &&
+                        !DisplayParserRuleConfigurationValidator.HasUnsupportedMode(rule))
                     {
                         return i;
                     }
@@ -1634,9 +1640,10 @@ internal sealed partial class ViewerWindow
 
     private DisplayParserRule? GetEffectiveParserRule()
     {
-        return _parserPreviewActive
-            ? _previewParserRule?.Clone()
-            : SelectedParserRule?.Clone();
+        DisplayParserRule? rule = _parserPreviewActive ? _previewParserRule : SelectedParserRule;
+        return rule is not null && !DisplayParserRuleConfigurationValidator.HasUnsupportedMode(rule)
+            ? rule.Clone()
+            : null;
     }
 
     private DisplayParserRule? GetEffectiveMainParserRule() =>
