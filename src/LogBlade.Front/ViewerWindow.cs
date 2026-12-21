@@ -34,7 +34,17 @@ internal sealed class OpenWorkerResult
     public long SelectedOffset { get; set; }
     public LastOpenedFileState? SavedFileStateToConsume { get; set; }
     public SavedFileSession? StartupSession { get; set; }
+    public DisplayParserRule? ReaderParser { get; set; }
     public long? StartupViewportOffset { get; set; }
+    public RestoreFileVersion? RestoreVersion { get; set; }
+    public bool RestoreChecked { get; set; }
+    public FileSystemWatcher? RestoreWatcher { get; set; }
+
+    public void Discard()
+    {
+        Reader?.Dispose();
+        RestoreWatcher?.Dispose();
+    }
 }
 
 internal sealed class SearchWorkerResult
@@ -235,7 +245,7 @@ internal sealed partial class ViewerWindow
     private WindowLayout _layout;
     private long _nextSearchRequestId;
     private readonly CancellationTokenSource _pasteTransferCancellation = new();
-    private int _fileChangeMessagePending;
+    private long _pendingFileChangeRequestId;
     private double? _customSearchAreaRatio;
     private SearchPanelResizeState? _searchPanelResize;
 
@@ -616,12 +626,14 @@ internal sealed partial class ViewerWindow
         LogContentSource contentSource,
         string configuredThemeName,
         LastOpenedFileState? savedFileStateToConsumeOnInitialOpen = null,
-        string? parserRulesPath = null)
+        string? parserRulesPath = null,
+        DocumentSessionStore? documentSessionStore = null)
     {
         _memoryEdits = new MemoryDocumentEdits(contentSource, ScheduleMemoryEditDrain, GetMemoryEditViewportOffset,
             OnMemoryEdited, ReportMemoryEditFailure);
         _configuredThemeName = configuredThemeName;
         _parserRulesPath = parserRulesPath ?? DisplayParserRuleStore.StorePath;
+        _documentSessionStore = documentSessionStore;
         _savedFileStateToConsumeOnInitialOpen = savedFileStateToConsumeOnInitialOpen;
         _startupFileSession = SavedFileSession.FromJson(savedFileStateToConsumeOnInitialOpen?.Session);
         _contentFileSize = contentSource.IsFile
@@ -629,8 +641,14 @@ internal sealed partial class ViewerWindow
             : ContentFileSizeState.Known(contentSource.Length);
     }
 
-    public void Run()
+    public void Run(DocumentSessionStartup? startup = null)
     {
+        _documentStartup = startup;
+        if (startup is not null)
+        {
+            _contentFileSize = default;
+        }
+
         IntPtr hInstance = NativeMethods.GetModuleHandleW(null);
         const string className = "LogBladeNativeAotWindow";
         AppLog.Instance.Info("window.create.begin", "begin", new LogField("class", className));
@@ -707,9 +725,8 @@ internal sealed partial class ViewerWindow
             : savedWindowState.WindowState == WindowStateStore.MaximizedState
                 ? NativeMethods.SW_SHOWMAXIMIZED
                 : NativeMethods.SW_SHOWNORMAL;
-        NativeMethods.ShowWindow(_hwnd, showCommand);
-        NativeMethods.UpdateWindow(_hwnd);
-        NativeMethods.PostMessageW(_hwnd, NativeMethods.WM_APP_BEGIN_OPEN, IntPtr.Zero, IntPtr.Zero);
+        ShowInitialWindow(showCommand);
+        _ = PostInitialOpenAsync(_hwnd, startup);
 
         NativeMethods.MSG msg;
         int getMessageResult;
@@ -876,7 +893,7 @@ internal sealed partial class ViewerWindow
                     self.OnFilesDropped(wParam);
                     return IntPtr.Zero;
                 case NativeMethods.WM_APP_BEGIN_OPEN:
-                    self.BeginBackgroundOpen();
+                    self.BeginInitialOpen();
                     return IntPtr.Zero;
                 case NativeMethods.WM_APP_OPEN_COMPLETE:
                     self.OnOpenComplete(lParam);
@@ -892,7 +909,7 @@ internal sealed partial class ViewerWindow
                     self.OnSearchUpdate(lParam);
                     return IntPtr.Zero;
                 case NativeMethods.WM_APP_FILE_CHANGED:
-                    self.OnFileChanged();
+                    self.OnFileChanged(wParam.ToInt64());
                     return IntPtr.Zero;
                 case NativeMethods.WM_APP_PASTE_COMPLETE:
                     self.OnPastedTextLaunchComplete(lParam);
@@ -923,6 +940,11 @@ internal sealed partial class ViewerWindow
                     if (configurationClose == ConfigurationWindowCloseResult.Closed)
                     {
                         NativeMethods.PostMessageW(hwnd, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+                        return IntPtr.Zero;
+                    }
+
+                    if (!self.TrySaveDocumentSession())
+                    {
                         return IntPtr.Zero;
                     }
 
@@ -1014,6 +1036,10 @@ internal sealed partial class ViewerWindow
 
         CreateSearchLevel(hInstance);
         ApplyParserFilterSearchLevels(GetValidEffectiveParserRule());
+        if (_documentStartup is not null)
+        {
+            SetSessionControlsEnabled(false);
+        }
 
         UpdateLayout();
         NativeMethods.DragAcceptFiles(_hwnd, true);
@@ -1819,26 +1845,8 @@ internal sealed partial class ViewerWindow
         return false;
     }
 
-    private bool TryHandleDocumentCloseShortcut(NativeMethods.MSG message)
-    {
-        if (message.message != NativeMethods.WM_KEYDOWN ||
-            message.wParam != new IntPtr(NativeMethods.VK_W) ||
-            !IsControlKeyDown() || IsShiftKeyDown() ||
-            (NativeMethods.GetKeyState(NativeMethods.VK_MENU) & 0x8000) != 0 ||
-            _hwnd == IntPtr.Zero || message.hwnd == IntPtr.Zero ||
-            (!IsViewerShortcutTarget(message.hwnd) &&
-                !AuxiliaryWindowRegistry.IsConfigurationControl(_hwnd, message.hwnd)))
-        {
-            return false;
-        }
-
-        if ((message.lParam.ToInt64() & NativeMethods.KEYDOWN_PREVIOUS_STATE) == 0)
-        {
-            NativeMethods.PostMessageW(_hwnd, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
-        }
-
-        return true;
-    }
+    private bool TryHandleDocumentCloseShortcut(NativeMethods.MSG message) =>
+        message.wParam == new IntPtr(NativeMethods.VK_W) && TryHandleGlobalShortcut(message);
 
     private bool TryHandleGlobalShortcut(NativeMethods.MSG message)
     {
@@ -1847,28 +1855,63 @@ internal sealed partial class ViewerWindow
             return false;
         }
 
+        return TryHandleViewerKeyDown(message, IsControlKeyDown(), IsShiftKeyDown(),
+            (NativeMethods.GetKeyState(NativeMethods.VK_MENU) & 0x8000) != 0);
+    }
+
+    internal bool TryHandleViewerKeyDown(NativeMethods.MSG message, bool control, bool shift, bool alt)
+    {
         int key = message.wParam.ToInt32();
         if (key == NativeMethods.VK_W)
         {
-            return TryHandleDocumentCloseShortcut(message);
+            if (!control || shift || alt || _hwnd == IntPtr.Zero || message.hwnd == IntPtr.Zero ||
+                (!IsViewerShortcutTarget(message.hwnd) &&
+                    !AuxiliaryWindowRegistry.IsConfigurationControl(_hwnd, message.hwnd)))
+            {
+                return false;
+            }
+
+            if ((message.lParam.ToInt64() & NativeMethods.KEYDOWN_PREVIOUS_STATE) == 0)
+            {
+                NativeMethods.PostMessageW(_hwnd, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+            }
+
+            return true;
+        }
+
+        if (_documentStartup is not null && control && IsViewerShortcutTarget(message.hwnd))
+        {
+            if (key is NativeMethods.VK_S or NativeMethods.VK_V)
+            {
+                return true;
+            }
+
+            if (key == NativeMethods.VK_O && !shift)
+            {
+                if ((message.lParam.ToInt64() & NativeMethods.KEYDOWN_PREVIOUS_STATE) == 0)
+                {
+                    OpenFileInCurrentWindow();
+                }
+
+                return true;
+            }
         }
 
         if (key is (NativeMethods.VK_UP or NativeMethods.VK_DOWN))
         {
-            return !IsShiftKeyDown() &&
+            return !shift &&
                 TryFocusAdjacentSearchControl(message.hwnd, moveBackward: key == NativeMethods.VK_UP);
         }
 
         if (key is (NativeMethods.VK_LEFT or NativeMethods.VK_RIGHT or NativeMethods.VK_RETURN))
         {
-            if (IsShiftKeyDown() || IsControlKeyDown())
+            if (shift || control)
             {
                 return false;
             }
 
             bool repeated = (message.lParam.ToInt64() & NativeMethods.KEYDOWN_PREVIOUS_STATE) != 0;
-            if ((NativeMethods.GetKeyState(NativeMethods.VK_MENU) & 0x8000) == 0 &&
-                TryHandleToolbarKey(message.hwnd, key, repeated))
+            if (!alt && TryHandleToolbarKey(message.hwnd, key, repeated))
             {
                 return true;
             }
@@ -1882,12 +1925,11 @@ internal sealed partial class ViewerWindow
                     repeated: repeated);
         }
 
-        if (!IsControlKeyDown())
+        if (!control)
         {
             return false;
         }
 
-        bool shift = IsShiftKeyDown();
         uint clipboardMessage = key switch
         {
             NativeMethods.VK_C => NativeMethods.WM_COPY,
@@ -1895,8 +1937,7 @@ internal sealed partial class ViewerWindow
             NativeMethods.VK_X when !shift => NativeMethods.WM_CUT,
             _ => 0
         };
-        if (clipboardMessage != 0 &&
-            (NativeMethods.GetKeyState(NativeMethods.VK_MENU) & 0x8000) == 0 &&
+        if (clipboardMessage != 0 && !alt &&
             message.hwnd != IntPtr.Zero && message.hwnd == NativeMethods.GetFocus() &&
             FindSearchLevelByEdit(message.hwnd) is not null)
         {
@@ -2730,19 +2771,22 @@ internal sealed partial class ViewerWindow
 
     private void OpenFileInCurrentWindow()
     {
-        if (!TryShowOpenFileDialog(out string? selectedPath) || selectedPath is null)
+        PauseDocumentRestore();
+        try
         {
-            return;
+            if (TryShowOpenFileDialog(out string? selectedPath) && selectedPath is not null)
+            {
+                string? error = TryOpenFileInCurrentWindow(selectedPath);
+                if (error is not null)
+                {
+                    NativeMethods.MessageBoxW(_hwnd, "Failed to open file: " + error, Program.AppTitle,
+                        NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
+                }
+            }
         }
-
-        string? error = TryOpenFileInCurrentWindow(selectedPath);
-        if (error is not null)
+        finally
         {
-            NativeMethods.MessageBoxW(
-                _hwnd,
-                "Failed to open file: " + error,
-                Program.AppTitle,
-                NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
+            EndRestorePause(closing: false);
         }
     }
 
@@ -2908,6 +2952,11 @@ internal sealed partial class ViewerWindow
 
     private void OpenClipboardText()
     {
+        if (_documentStartup is not null)
+        {
+            return;
+        }
+
         if (!TryGetClipboardText(out string text) || text.Length == 0)
         {
             NativeMethods.MessageBoxW(_hwnd, "Clipboard does not contain text.", Program.AppTitle, NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
@@ -3502,6 +3551,7 @@ internal sealed partial class ViewerWindow
 
     private void RefreshContentSource(OpenNavigation navigation)
     {
+        EndDocumentRestore();
         DiscardPendingSessionViews(_rootSearchBranch);
         _currentContentLoadedSuccessfully = false;
         _contentFileSize = _contentSource.IsFile
@@ -3563,7 +3613,8 @@ internal sealed partial class ViewerWindow
         SetActiveSearchResultStatus(string.Empty);
         InvalidateHost();
 
-        if (!_contentSource.Exists)
+        // Session documents can reside on slow drives. Leave access checks to the reader.
+        if (_documentSessionStore is null && !_contentSource.Exists)
         {
             AppLog.Instance.Info("file.open.begin", "begin", new LogField("source", _contentSource.DisplayName));
             AppLog.Instance.Error(
@@ -3578,46 +3629,31 @@ internal sealed partial class ViewerWindow
             return;
         }
 
+        QueueOpenWorker(new OpenWorkerResult
+        {
+            RequestId = openRequestId,
+            SavedFileStateToConsume = savedFileStateToConsume,
+            ReaderParser = GetEffectiveMainParserRule(),
+            StartupSession = startupSession
+        }, navigation);
+    }
+
+    private void QueueOpenWorker(OpenWorkerResult result, OpenNavigation navigation)
+    {
         LogContentSource workerSource = _contentSource;
+        bool restoring = _documentStartup is not null;
         IntPtr hwnd = _hwnd;
-        int visibleLines = _mainPane.VisibleLineCount;
-        DisplayParserRule? workerParserRule = GetEffectiveMainParserRule();
+        int visibleLines = _mainPane!.VisibleLineCount;
         ThreadPool.QueueUserWorkItem(_ =>
         {
-            var result = new OpenWorkerResult
-            {
-                RequestId = openRequestId,
-                SavedFileStateToConsume = savedFileStateToConsume,
-                StartupSession = startupSession
-            };
             try
             {
-                AppLog.Instance.Info("file.open.begin", "begin", new LogField("source", workerSource.DisplayName));
-                result.DetectedEncoding = LogEncodingDetector.DetectEncoding(workerSource);
-                result.Reader = new LogRecordSource(workerSource, result.DetectedEncoding.Value.Encoding, result.DetectedEncoding.Value.DataOffset, workerParserRule);
-                result.StartupViewportOffset = startupSession?.MainView?.GetMainOffset(result.Reader.ConfirmedFileSize);
-                OpenNavigation initialNavigation = result.StartupViewportOffset is long startupOffset
-                    ? new OpenNavigation(InitialViewportPosition.Offset, startupOffset)
-                    : navigation;
-
-                switch (initialNavigation.Position)
+                if (!restoring || !CanReuseRestoreReader(result, workerSource.FilePath!))
                 {
-                    case InitialViewportPosition.End:
-                        result.Reader.ReadFromPercentage(100d, visibleLines + 1);
-                        break;
-                    case InitialViewportPosition.Offset:
-                        result.Reader.ReadFromOffset(initialNavigation.Offset, visibleLines + 1);
-                        break;
-                    default:
-                        result.Reader.ReadFromPercentage(0d, visibleLines + 1);
-                        break;
+                    ReadOpeningPage(result, workerSource, navigation, visibleLines);
                 }
 
                 result.Success = true;
-                result.PreloadedVisibleLines = visibleLines;
-                result.InitialPosition = initialNavigation.Position;
-                result.SelectRowAfterLoad = initialNavigation.SelectRow;
-                result.SelectedOffset = initialNavigation.SelectionOffset ?? initialNavigation.Offset;
             }
             catch (Exception ex)
             {
@@ -3628,10 +3664,41 @@ internal sealed partial class ViewerWindow
             GCHandle handle = GCHandle.Alloc(result);
             if (!NativeMethods.PostMessageW(hwnd, NativeMethods.WM_APP_OPEN_COMPLETE, IntPtr.Zero, GCHandle.ToIntPtr(handle)))
             {
-                result.Reader?.Dispose();
+                result.Discard();
                 handle.Free();
             }
         });
+    }
+
+    private static void ReadOpeningPage(OpenWorkerResult result, LogContentSource source, OpenNavigation navigation, int visibleLines)
+    {
+        AppLog.Instance.Info("file.open.begin", "begin", new LogField("source", source.DisplayName));
+        result.Reader?.Dispose();
+        result.Reader = null;
+        result.DetectedEncoding = LogEncodingDetector.DetectEncoding(source);
+        result.Reader = new LogRecordSource(source, result.DetectedEncoding.Value.Encoding, result.DetectedEncoding.Value.DataOffset, result.ReaderParser);
+        result.StartupViewportOffset = result.StartupSession?.MainView?.GetMainOffset(result.Reader.ConfirmedFileSize);
+        OpenNavigation initialNavigation = result.StartupViewportOffset is long startupOffset
+            ? new OpenNavigation(InitialViewportPosition.Offset, startupOffset)
+            : navigation;
+
+        switch (initialNavigation.Position)
+        {
+            case InitialViewportPosition.End:
+                result.Reader.ReadFromPercentage(100d, visibleLines + 1);
+                break;
+            case InitialViewportPosition.Offset:
+                result.Reader.ReadFromOffset(initialNavigation.Offset, visibleLines + 1);
+                break;
+            default:
+                result.Reader.ReadFromPercentage(0d, visibleLines + 1);
+                break;
+        }
+
+        result.PreloadedVisibleLines = visibleLines;
+        result.InitialPosition = initialNavigation.Position;
+        result.SelectRowAfterLoad = initialNavigation.SelectRow;
+        result.SelectedOffset = initialNavigation.SelectionOffset ?? initialNavigation.Offset;
     }
 
     private void OnOpenComplete(IntPtr lParam)
@@ -3639,25 +3706,43 @@ internal sealed partial class ViewerWindow
         GCHandle handle = GCHandle.FromIntPtr(lParam);
         var result = (OpenWorkerResult?)handle.Target;
         handle.Free();
-        if (result is null)
+        if (result is not null)
         {
+            ApplyOpenResult(result);
+        }
+    }
+
+    private void ApplyOpenResult(OpenWorkerResult result)
+    {
+        if (result.RequestId != _latestOpenRequestId || _closing)
+        {
+            result.Discard();
             return;
         }
 
-        if (result.RequestId != _latestOpenRequestId)
+        if (_documentStartup is not null && _restorePauseDepth != 0)
         {
-            result.Reader?.Dispose();
+            _deferredRestoreResult = result;
             return;
         }
 
-        if (_closing)
+        // Explicit opens in batch windows still allow changing the parser during the read.
+        if (_documentSessionStore is not null && _documentStartup is null &&
+            !DisplayParserRuleProcessingComparer.AreEquivalent(result.ReaderParser, GetEffectiveMainParserRule()))
         {
-            result.Reader?.Dispose();
+            result.Discard();
+            BeginBackgroundOpen();
             return;
         }
 
         if (result.Success && result.Reader is not null && _mainPane is not null)
         {
+            if (_documentStartup is not null && !result.RestoreChecked)
+            {
+                QueueOpenWorker(result, default);
+                return;
+            }
+
             if (_contentSource.FilePath is string openedFilePath)
             {
                 _lastSuccessfullyOpenedFileState = ResolveLastOpenedFileStateToSave(
@@ -3667,6 +3752,15 @@ internal sealed partial class ViewerWindow
 
             _detectedEncoding = result.DetectedEncoding;
             RememberObservedContentFileSize(result.Reader.ConfirmedFileSize);
+            if (_documentStartup is not null)
+            {
+                ApplyParserFilterSearchLevels(GetValidEffectiveParserRule());
+                if (result.StartupSession is null)
+                {
+                    UpdateLayout();
+                }
+            }
+
             if (result.StartupSession is SavedFileSession session)
             {
                 RestoreFileSessionLayout(session);
@@ -3698,7 +3792,19 @@ internal sealed partial class ViewerWindow
                 ConsumeSavedFileState(savedFileState);
             }
 
-            StartFileWatcher();
+            _fileWatcher = result.RestoreWatcher;
+            if (_documentStartup is null && _contentSource.FilePath is string path)
+            {
+                _fileWatcher = CreateFileWatcher(path, result.RequestId);
+            }
+
+            EndDocumentRestore();
+            if (_fileChangedDuringRestore)
+            {
+                _fileChangedDuringRestore = false;
+                QueueFileChange(result.RequestId);
+            }
+
             if (result.DetectedEncoding is DetectedEncodingInfo detected)
             {
                 AppLog.Instance.Info(
@@ -3724,7 +3830,8 @@ internal sealed partial class ViewerWindow
             return;
         }
 
-        result.Reader?.Dispose();
+        result.Discard();
+        EndDocumentRestore();
         _mainPane?.SetStatus("Failed to open file.");
         NativeMethods.MessageBoxW(_hwnd, "Failed to open file: " + (result.Message ?? "unknown error"), Program.AppTitle, NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
     }
@@ -3782,42 +3889,40 @@ internal sealed partial class ViewerWindow
                 selectedParser.Id)
             : previousState;
 
-    private void StartFileWatcher()
+    private FileSystemWatcher? CreateFileWatcher(string path, long requestId)
     {
-        StopFileWatcher();
-
-        if (_contentSource.FilePath is not string path)
-        {
-            return;
-        }
+        void Changed(object sender, FileSystemEventArgs args) => QueueFileChange(requestId);
 
         string? directory = Path.GetDirectoryName(path);
         string fileName = Path.GetFileName(path);
         if (string.IsNullOrEmpty(directory) || string.IsNullOrEmpty(fileName))
         {
-            return;
+            return null;
         }
 
+        FileSystemWatcher? watcher = null;
         try
         {
-            var watcher = new FileSystemWatcher(directory, fileName)
+            watcher = new FileSystemWatcher(directory, fileName)
             {
                 NotifyFilter = NotifyFilters.Size | NotifyFilters.LastWrite | NotifyFilters.FileName
             };
-            watcher.Changed += OnWatchedFileChanged;
-            watcher.Created += OnWatchedFileChanged;
-            watcher.Deleted += OnWatchedFileChanged;
-            watcher.Renamed += OnWatchedFileRenamed;
+            watcher.Changed += Changed;
+            watcher.Created += Changed;
+            watcher.Deleted += Changed;
+            watcher.Renamed += Changed;
             watcher.EnableRaisingEvents = true;
-            _fileWatcher = watcher;
+            return watcher;
         }
         catch (Exception ex)
         {
+            watcher?.Dispose();
             AppLog.Instance.Error(
                 "file.watch.failed",
                 "failed",
                 new LogField("path", path),
                 new LogField("reason", ex.Message));
+            return null;
         }
     }
 
@@ -3825,7 +3930,8 @@ internal sealed partial class ViewerWindow
     {
         FileSystemWatcher? watcher = _fileWatcher;
         _fileWatcher = null;
-        Interlocked.Exchange(ref _fileChangeMessagePending, 0);
+        _fileChangedDuringRestore = false;
+        Interlocked.Exchange(ref _pendingFileChangeRequestId, 0);
         if (watcher is null)
         {
             return;
@@ -3834,10 +3940,6 @@ internal sealed partial class ViewerWindow
         try
         {
             watcher.EnableRaisingEvents = false;
-            watcher.Changed -= OnWatchedFileChanged;
-            watcher.Created -= OnWatchedFileChanged;
-            watcher.Deleted -= OnWatchedFileChanged;
-            watcher.Renamed -= OnWatchedFileRenamed;
             watcher.Dispose();
         }
         catch
@@ -3845,29 +3947,35 @@ internal sealed partial class ViewerWindow
         }
     }
 
-    private void OnWatchedFileChanged(object sender, FileSystemEventArgs e)
+    private void QueueFileChange(long requestId)
     {
-        if (_closing || _hwnd == IntPtr.Zero)
+        if (_closing || _hwnd == IntPtr.Zero || requestId != Volatile.Read(ref _latestOpenRequestId))
         {
             return;
         }
 
-        if (Interlocked.Exchange(ref _fileChangeMessagePending, 1) == 0 &&
-            !NativeMethods.PostMessageW(_hwnd, NativeMethods.WM_APP_FILE_CHANGED, IntPtr.Zero, IntPtr.Zero))
+        if (Interlocked.Exchange(ref _pendingFileChangeRequestId, requestId) != requestId &&
+            !NativeMethods.PostMessageW(_hwnd, NativeMethods.WM_APP_FILE_CHANGED, new IntPtr(requestId), IntPtr.Zero))
         {
-            Interlocked.Exchange(ref _fileChangeMessagePending, 0);
+            Interlocked.CompareExchange(ref _pendingFileChangeRequestId, 0, requestId);
         }
     }
 
-    private void OnWatchedFileRenamed(object sender, RenamedEventArgs e)
+    private void OnFileChanged(long requestId)
     {
-        OnWatchedFileChanged(sender, e);
-    }
+        if (_closing || requestId != _latestOpenRequestId)
+        {
+            return;
+        }
 
-    private void OnFileChanged()
-    {
-        Interlocked.Exchange(ref _fileChangeMessagePending, 0);
-        if (_closing)
+        Interlocked.CompareExchange(ref _pendingFileChangeRequestId, 0, requestId);
+        if (_documentStartup is not null)
+        {
+            _fileChangedDuringRestore = true;
+            return;
+        }
+
+        if (_fileWatcher is null)
         {
             return;
         }
@@ -3897,7 +4005,7 @@ internal sealed partial class ViewerWindow
 
     private void SaveWindowState()
     {
-        if (_windowStateSaved || _hwnd == IntPtr.Zero)
+        if (_windowStateSaved || _hwnd == IntPtr.Zero || _documentSessionStore is not null || _documentStartup is not null)
         {
             return;
         }
@@ -5727,10 +5835,15 @@ internal sealed partial class ViewerWindow
     private void SetSearchLevelParserFilterState(SearchLevelState level, bool isParserFilter)
     {
         level.IsParserFilter = isParserFilter;
-        NativeMethods.EnableWindow(level.SearchEdit, !isParserFilter);
-        NativeMethods.EnableWindow(level.RegexCheckbox, !isParserFilter);
-        NativeMethods.EnableWindow(level.IgnoreCaseCheckbox, !isParserFilter);
-        NativeMethods.EnableWindow(level.InvertMatchCheckbox, !isParserFilter);
+        SetSearchLevelEditingEnabled(level, !isParserFilter);
+    }
+
+    private static void SetSearchLevelEditingEnabled(SearchLevelState level, bool enabled)
+    {
+        NativeMethods.EnableWindow(level.SearchEdit, enabled);
+        NativeMethods.EnableWindow(level.RegexCheckbox, enabled);
+        NativeMethods.EnableWindow(level.IgnoreCaseCheckbox, enabled);
+        NativeMethods.EnableWindow(level.InvertMatchCheckbox, enabled);
     }
 
     private void SetSearchLevelInputVisibility(SearchLevelState level, bool visible)
@@ -7201,6 +7314,11 @@ internal sealed partial class ViewerWindow
         if (lParam == _openButton && notification == NativeMethods.BN_CLICKED)
         {
             OpenFileInCurrentWindow();
+            return;
+        }
+
+        if (_documentStartup is not null)
+        {
             return;
         }
 
@@ -11529,6 +11647,8 @@ internal sealed partial class ViewerWindow
         }
 
         _resourcesDisposed = true;
+        _deferredRestoreResult?.Discard();
+        _deferredRestoreResult = null;
         _pasteTransferCancellation.Cancel();
         NativeMethods.KillTimer(_hwnd, SearchDebounceTimerId);
         StopFileWatcher();

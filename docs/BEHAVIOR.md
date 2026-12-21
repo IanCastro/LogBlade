@@ -17,7 +17,27 @@ O front projeta esses registros em rows visuais. No viewer principal, ele separa
 
 Navegacao entre registros consulta o source do backend. Navegacao entre segmentos do mesmo registro acontece somente na projecao do front.
 
+## Sessoes de documentos
+
+- `LogBlade.exe --session A.log "B com espacos.log"` abre uma janela por argumento. Aceita um ou mais arquivos, inclusive o mesmo caminho repetido. Cada janela nova segue a selecao normal por `FileNameRegex` e entra no lote desta instalacao ao fechar, se tiver carregado um arquivo com sucesso. Nao fecha outras janelas nem substitui entradas pendentes.
+- As janelas do lote podem ser fechadas separadamente, com `Ctrl+W` ou pelo `X`. Ao reabrir sem argumentos, somente as entradas pendentes sao restauradas. Um novo `--session` acrescenta janelas ao mesmo lote, sem consumir as existentes.
+
 ## Inicializacao sem argumentos
+
+- Um lote de documentos desta instalacao tem prioridade sobre o candidato individual. Os dois estados sao independentes. Abrir um arquivo por argumento ou colar texto nao consome o lote.
+- Cada entrada de `document-session-<instalacao>.json` identifica uma janela, nao um caminho. Duas janelas do mesmo log podem ter parsers, Filters, Detached, geometrias e posicoes diferentes. O lote nao armazena o conteudo dos logs.
+- A janela e exibida enquanto os caminhos sao verificados em segundo plano. Um caminho lento nao bloqueia os demais. Arquivos removidos ou substituidos por diretorios sao descartados. Se todos tiverem desaparecido, abre `Untitled`. Falhas de acesso nao sao tratadas como exclusao.
+- A apresentacao do arquivo consome somente a versao reservada para aquela janela. Uma abertura manual durante a descoberta tem prioridade. Outra inicializacao nao duplica entradas ja consumidas. Uma falha ao iniciar outra janela mantem sua entrada pendente.
+- Mover ou redimensionar a janela durante a descoberta preserva a geometria escolhida. Apenas minimizar nao descarta a geometria salva: a janela continua minimizada e usa a posicao, tamanho e estado salvos ao ser restaurada.
+- Somente na restauracao automatica do lote, desde a descoberta, cada janela mantem apenas `Open...` disponivel na barra. Os Filters ficam bloqueados, assim como colar, salvar e exportar pelos atalhos. Ainda e possivel mover, redimensionar, minimizar ou fechar a janela, inclusive com `Ctrl+W`.
+- `Open...`, `Ctrl+O` ou soltar outro arquivo na janela podem substituir a restauracao. Enquanto o seletor estiver aberto, a descoberta e a leitura podem terminar, mas as Detached e os erros de leitura aguardam o fechamento do seletor. Cancelar retoma a restauracao; escolher outro arquivo descarta o resultado anterior.
+- Antes de exibir a leitura inicial de cada arquivo do lote, mesmo sem dialogo, o LogBlade ativa o monitor e confere em segundo plano a identidade, o tamanho e a data de gravacao do arquivo. Se a versao mudou ou nao puder ser comparada, rele a pagina inicial uma vez, considerando o offset salvo e a codificacao atual. Novas gravacoes seguem pelo monitor, sem reiniciar a abertura. Se o arquivo sumiu ou ficou inacessivel, a leitura antiga nao e exibida.
+- O bloqueio termina quando o leitor inicial e o parser forem aplicados e os Filters e Detached forem restaurados. Nao espera a conclusao das buscas. Uma falha de leitura ou a ausencia de documentos tambem libera a janela. Aberturas explicitas, inclusive `--session`, e a restauracao individual nao usam esse bloqueio.
+- Ao fechar normalmente uma janela restaurada do lote, volta ao lote o estado do ultimo arquivo carregado com sucesso naquela janela. Se a leitura inicial falhar ou ainda estiver em curso, volta o snapshot original. A gravacao e atomica e preserva as demais entradas.
+- Se a sessao nao puder ser gravada, `Retry` tenta gravar novamente, `Close without saving` fecha sem gravar esta janela e `Cancel` mantem a janela aberta. `Cancel` e a opcao padrao, inclusive para `Esc` e `X`. Uma falha nao substitui o arquivo existente.
+- Se a leitura inicial terminar durante esse aviso, o resultado aguarda a decisao final, inclusive durante novas tentativas de gravacao. Cancelar o fechamento retoma a restauracao. Confirmar o fechamento descarta a leitura sem exibir Detached nem erros de leitura; uma gravacao bem-sucedida preserva o snapshot original.
+
+### Restauracao individual
 
 - Ao fechar uma janela que abriu um arquivo com sucesso, seu caminho, parser e sessao passam a ser o candidato global de restauracao. A ultima janela com arquivo fechada vence; janelas somente em memoria preservam o candidato existente, sem gravar conteudo colado.
 - `Ctrl+W` aciona o fechamento normal da janela principal a partir do viewer, de uma Detached, do gerenciador de parsers ou dos editores de regra, stage, Highlighting e temas. Fecha as Detached do documento sem afetar outros documentos abertos.

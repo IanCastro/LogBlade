@@ -43,7 +43,7 @@ internal sealed class DetachedFilterWindow : IDisposable
         return WindowHandleTarget.Get<DetachedFilterWindow>(pointer);
     }
 
-    public void Show(SavedDetachedBranch? savedBranch = null, bool activate = true)
+    public void Show(SavedDetachedBranch? savedBranch = null, bool activate = true, bool deferShow = false)
     {
         if (_hwnd != IntPtr.Zero)
         {
@@ -57,6 +57,7 @@ internal sealed class DetachedFilterWindow : IDisposable
 
         SavedWindowPlacement? placement = savedBranch?.Window;
         SavedWindowPlacement? bounds = WindowStateStore.CanRestoreSessionPlacement(placement) ? placement : null;
+        bool maximized = bounds?.WindowState == WindowStateStore.MaximizedState;
         RegisterClass();
         _selfHandle = GCHandle.Alloc(this);
         _hwnd = NativeMethods.CreateWindowExW(
@@ -64,7 +65,7 @@ internal sealed class DetachedFilterWindow : IDisposable
             WindowClassName,
             $"Detached filters {_branchNumber}",
             (NativeMethods.WS_OVERLAPPEDWINDOW & ~NativeMethods.WS_MINIMIZEBOX) |
-                NativeMethods.WS_CLIPCHILDREN,
+                NativeMethods.WS_CLIPCHILDREN | (deferShow && maximized ? NativeMethods.WS_MAXIMIZE : 0),
             bounds?.Left ?? NativeMethods.CW_USEDEFAULT,
             bounds?.Top ?? NativeMethods.CW_USEDEFAULT,
             bounds?.Width ?? 900,
@@ -88,7 +89,13 @@ internal sealed class DetachedFilterWindow : IDisposable
 
         AuxiliaryWindowRegistry.Register(_hwnd);
         _registeredAuxiliary = true;
-        int showCommand = bounds?.WindowState == WindowStateStore.MaximizedState
+        if (deferShow)
+        {
+            // The registry shows this window when the minimized owner is restored.
+            return;
+        }
+
+        int showCommand = maximized
             ? NativeMethods.SW_SHOWMAXIMIZED
             : activate ? NativeMethods.SW_SHOWNORMAL : NativeMethods.SW_SHOWNOACTIVATE;
         NativeMethods.ShowWindow(_hwnd, showCommand);

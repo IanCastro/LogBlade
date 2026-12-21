@@ -1,4 +1,7 @@
 using System;
+using System.IO;
+using System.Linq;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -7,7 +10,9 @@ internal static partial class Program
     [DllImport("user32.dll")]
     private static extern IntPtr GetLastActivePopup(IntPtr owner);
 
-    private static void RunConfigurationChangesDialog()
+    private static void RunConfigurationChangesDialog() => RunChangesDialogTests(sessionRoot: null);
+
+    private static void RunChangesDialogTests(string? sessionRoot)
     {
         const uint EnterIdle = 0x0121;
         const int WatchdogTimer = 1;
@@ -47,6 +52,11 @@ internal static partial class Program
                 AssertEqual("the modal prompt disables its owner", NativeMethods.IsWindowEnabled(owner), false);
                 AssertEqual("a second close does not prompt the editor again",
                     AuxiliaryWindowRegistry.TryCloseTopConfigurationWindow(), ConfigurationWindowCloseResult.KeptOpen);
+                if (sessionRoot is not null)
+                {
+                    CheckLabel(lParam, NativeMethods.IDYES, "Retry");
+                    CheckLabel(lParam, NativeMethods.IDNO, "Close without saving");
+                }
                 CheckLabel(lParam, NativeMethods.IDCANCEL, "Cancel");
                 AssertEqual("Cancel receives the initial focus", NativeMethods.GetFocus(),
                     NativeMethods.GetDlgItem(lParam, NativeMethods.IDCANCEL));
@@ -69,6 +79,12 @@ internal static partial class Program
             foreach (var theme in new[] { ThemeSettingsStore.DefaultDefinition, ThemeSettingsStore.LightDefinition })
             {
                 AppTheme.Initialize(theme);
+                if (sessionRoot is not null)
+                {
+                    CheckSessionFailure(sessionRoot);
+                    continue;
+                }
+
                 Check("parser rule", UnsavedConfigurationChoice.KeepEditing, dialog => Press(dialog, NativeMethods.VK_RETURN));
                 Check("parser stage", UnsavedConfigurationChoice.Save, dialog =>
                 {
@@ -112,6 +128,47 @@ internal static partial class Program
             NativeMethods.RemoveWindowSubclass(owner, ownerProc, 1);
             NativeMethods.DestroyWindow(owner);
             AppTheme.Initialize(original);
+        }
+
+        void CheckSessionFailure(string root)
+        {
+            const BindingFlags instance = BindingFlags.Instance | BindingFlags.NonPublic;
+            string path = Path.Combine(root, "session-prompt.json");
+            var store = new DocumentSessionStore(path);
+            var entry = SessionEntry(Path.Combine(root, "restoring.log"), "current", 5);
+            var viewer = new ViewerWindow(LogContentSource.FromFile(entry.File.FilePath),
+                ThemeSettingsStore.DefaultThemeName, documentSessionStore: store);
+            typeof(ViewerWindow).GetField("_hwnd", instance)!.SetValue(viewer, owner);
+            typeof(ViewerWindow).GetField("_restoredEntry", instance)!.SetValue(viewer, entry);
+            var save = typeof(ViewerWindow).GetMethod("TrySaveDocumentSession", instance)!.CreateDelegate<Func<bool>>(viewer);
+
+            File.WriteAllText(path, "{broken");
+            CheckPrompt("default Cancel", false, dialog => Press(dialog, NativeMethods.VK_RETURN), save);
+            CheckPrompt("Escape", false, dialog => Press(dialog, NativeMethods.VK_ESCAPE), save);
+            CheckPrompt("close prompt", false, dialog =>
+                NativeMethods.SendMessageW(dialog, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero), save);
+            CheckPrompt("close without saving", true, dialog =>
+            {
+                Press(dialog, NativeMethods.VK_TAB, shift: true);
+                Press(dialog, NativeMethods.VK_RETURN);
+            }, save);
+            AssertEqual("discard leaves a corrupt batch untouched", File.ReadAllText(path), "{broken");
+
+            var pending = SessionEntry(entry.File.FilePath, "another window", 0);
+            WriteDocumentBatch(path, pending);
+            byte[] before = File.ReadAllBytes(path);
+            using var locked = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            CheckPrompt("locked file", false, dialog => Press(dialog, NativeMethods.VK_ESCAPE), save);
+            AssertEqual("cancelling leaves the batch untouched", File.ReadAllBytes(path).SequenceEqual(before), true);
+            CheckPrompt("retry after unlocking", true, dialog =>
+            {
+                locked.Dispose();
+                Press(dialog, NativeMethods.VK_TAB);
+                Press(dialog, NativeMethods.VK_RETURN);
+            }, save);
+            var entries = store.Read()!.Entries;
+            AssertEqual("retry keeps the pending window", entries.Single(item => item.Id == pending.Id).Matches(pending), true);
+            AssertEqual("retry saves this window exactly once", entries.Count(item => item.Id == entry.Id), 1);
         }
 
         void Check(string name, UnsavedConfigurationChoice expected, Action<IntPtr> choose) =>

@@ -44,6 +44,8 @@ LogBlade opens large text logs without building a global line index before showi
 .\LogBlade.exe C:\logs\application.log
 ```
 
+To reopen several windows together, use `.\LogBlade.exe --session A.log "B with spaces.log"`. Each window joins the session when closed. Start LogBlade without arguments to restore the saved windows, including their Filters and Detached windows. You can list the same file twice for independent views.
+
 LogBlade supports Windows 10 and Windows 11 on x64 processors. Release builds are self-contained and do not require a separate .NET runtime.
 
 Parser and highlighting configurations are stored in the `.local` folder beside `LogBlade.exe`. If Beta 1 created this folder beside a log opened through **Open with**, close LogBlade and manually copy `parser-rules.json` and `highlighting-rules.json` into `<LogBlade folder>\.local`.
@@ -105,6 +107,8 @@ O LogBlade abre logs de texto grandes sem precisar criar um índice global de li
 ```powershell
 .\LogBlade.exe C:\logs\aplicacao.log
 ```
+
+Para reabrir várias janelas juntas, use `.\LogBlade.exe --session A.log "B com espaços.log"`. Cada janela entra na sessão ao fechar. Inicie o LogBlade sem argumentos para restaurar as janelas salvas, incluindo os Filters e as Detached. Você pode repetir o mesmo arquivo para ter duas visualizações independentes.
 
 O LogBlade suporta Windows 10 e Windows 11 em processadores x64. As releases são autocontidas e não exigem uma instalação separada do .NET.
 

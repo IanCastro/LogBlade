@@ -139,7 +139,7 @@ internal sealed partial class ViewerWindow
         {
             // The native edit subclass needs to find the branch while setting the filter text.
             _detachedSearchBranches.Add(branch);
-            window.Show(saved, activate: false);
+            window.Show(saved, activate: false, deferShow: _documentStartup is not null && NativeMethods.IsIconic(_hwnd));
             return branch;
         }
         catch (InvalidOperationException ex)

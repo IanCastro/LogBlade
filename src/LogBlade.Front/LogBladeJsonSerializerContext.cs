@@ -10,6 +10,7 @@ using System.Text.Json.Serialization;
 [JsonSerializable(typeof(ApplicationSettings))]
 [JsonSerializable(typeof(ThemeSettings))]
 [JsonSerializable(typeof(WindowStateSettings))]
+[JsonSerializable(typeof(DocumentSessionBatch))]
 [JsonSerializable(typeof(SavedFileSession))]
 [JsonSerializable(typeof(SavedDetachedBranch))]
 internal sealed partial class LogBladeJsonSerializerContext : JsonSerializerContext

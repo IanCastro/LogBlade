@@ -91,10 +91,11 @@ internal static class Program
         AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
         AppLog.Instance.Info("startup.begin", "begin", new LogField("argsCount", args.Length.ToString()));
 
-        if (args.Length > 1)
+        bool sessionRequested = args.Length > 0 && args[0] == DocumentSessionStartup.SessionArgument;
+        if (sessionRequested ? args.Length < 2 : args.Length > 1)
         {
             AppLog.Instance.Error("startup.args_invalid", "invalid_arguments", new LogField("argsCount", args.Length.ToString()));
-            ShowStartupError("Usage: LogBlade.exe [path]");
+            ShowStartupError("Usage: LogBlade.exe [path]\r\n       LogBlade.exe --session path [path ...]");
             return 1;
         }
 
@@ -160,6 +161,37 @@ internal static class Program
                 new LogField(
                     "maxAutomataSize",
                     settings.RegexNonBacktrackingMaxAutomataSize.ToString()));
+
+            var sessionStore = new DocumentSessionStore(DocumentSessionStore.StorePath);
+            if (sessionRequested)
+            {
+                LogContentSource first = DocumentSessionStartup.OpenFiles(args, ShowStartupWarning);
+                new ViewerWindow(first, themeName, documentSessionStore: sessionStore).Run();
+                return 0;
+            }
+
+            DocumentSessionStartup? startup = null;
+            try
+            {
+                startup = DocumentSessionStartup.Begin(args, sessionStore);
+            }
+            catch (Exception ex) when (DocumentSessionStartup.IsSessionError(ex))
+            {
+                ShowStartupWarning("Could not read the document session: " + ex.Message);
+            }
+
+            if (startup is not null)
+            {
+                var host = new ViewerWindow(LogContentSource.FromMemory("Untitled", []), themeName);
+                host.Run(startup);
+                return 0;
+            }
+
+            if (DocumentSessionStartup.IsChildRequest(args))
+            {
+                // A sibling already claimed this entry or a newer session superseded it.
+                return 0;
+            }
 
             LastOpenedFileState? savedFileState = args.Length == 0 ? WindowStateStore.LoadLastOpenedFileState() : null;
             StartupContentSelection contentSelection = StartupContentSelector.Select(args, savedFileState, File.Exists);

@@ -73,11 +73,11 @@ internal readonly record struct FileWindowLaunchResult(
 
 internal static class FileWindowLauncher
 {
-    public static FileWindowLaunchResult Launch(string executable, string path)
+    public static FileWindowLaunchResult Launch(string executable, params string[] arguments)
     {
         try
         {
-            using Process? process = Process.Start(CreateStartInfo(executable, path));
+            using Process? process = Process.Start(CreateStartInfo(executable, arguments));
             if (process is null)
             {
                 throw new InvalidOperationException("Process.Start returned null.");
@@ -99,14 +99,18 @@ internal static class FileWindowLauncher
         }
     }
 
-    internal static ProcessStartInfo CreateStartInfo(string executable, string path)
+    internal static ProcessStartInfo CreateStartInfo(string executable, params string[] arguments)
     {
         var startInfo = new ProcessStartInfo
         {
             FileName = executable,
             UseShellExecute = false
         };
-        startInfo.ArgumentList.Add(path);
+        foreach (string argument in arguments)
+        {
+            startInfo.ArgumentList.Add(argument);
+        }
+
         return startInfo;
     }
 }

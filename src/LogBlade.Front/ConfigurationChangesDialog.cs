@@ -18,6 +18,11 @@ internal static class ConfigurationChangesDialog
     internal static int Show(IntPtr owner, string message) =>
         Show(owner, BuildTemplate(message, "Save", "Discard"));
 
+    internal static int ShowSessionSaveFailure(IntPtr owner, string reason) =>
+        Show(owner, BuildTemplate($"Could not save this window's session. {reason}\r\n" +
+            "Closing without saving will lose this window's session changes.",
+            "Retry", "Close without saving", secondaryWidth: 104, messageHeight: 46));
+
     internal static bool ConfirmParserExport(IntPtr owner, string errors) =>
         Show(owner, BuildTemplate("This version of LogBlade will reject this package on import. The following parser rules have errors:",
             "Export anyway", secondary: null, details: errors)) == NativeMethods.IDYES;
@@ -39,21 +44,21 @@ internal static class ConfigurationChangesDialog
         return NativeMethods.IDCANCEL;
     }
 
-    private static byte[] BuildTemplate(string message, string primary, string? secondary, string? details = null)
+    private static byte[] BuildTemplate(string message, string primary, string? secondary,
+        string? details = null, short secondaryWidth = 54, short messageHeight = 22)
     {
         const short Width = 276;
         const short Margin = 10;
         const short ButtonWidth = 54;
         const short ButtonHeight = 16;
         const short Gap = 6;
-        const short MessageHeight = 22;
-        const short DetailsTop = Margin + MessageHeight + Gap;
         const short DetailsHeight = 64;
-        short buttonTop = details is null ? DetailsTop : (short)(DetailsTop + DetailsHeight + Gap);
+        short detailsTop = (short)(Margin + messageHeight + Gap);
+        short buttonTop = details is null ? detailsTop : (short)(detailsTop + DetailsHeight + Gap);
         const short CancelLeft = Width - Margin - ButtonWidth;
-        const short SecondaryLeft = CancelLeft - Gap - ButtonWidth;
+        short secondaryLeft = (short)(CancelLeft - Gap - secondaryWidth);
         short primaryWidth = secondary is null ? (short)86 : ButtonWidth;
-        short primaryLeft = (short)((secondary is null ? CancelLeft : SecondaryLeft) - Gap - primaryWidth);
+        short primaryLeft = (short)((secondary is null ? CancelLeft : secondaryLeft) - Gap - primaryWidth);
 
         // Standard DLGTEMPLATE: dialog units, zero-terminated UTF-16 strings and DWORD-aligned items.
         using var buffer = new MemoryStream();
@@ -69,19 +74,19 @@ internal static class ConfigurationChangesDialog
         writer.Write((ushort)9);
         WriteText("Segoe UI");
 
-        WriteControl(SS_NOPREFIX, StaticClass, ushort.MaxValue, message, Margin, Margin, Width - 2 * Margin, MessageHeight);
+        WriteControl(SS_NOPREFIX, StaticClass, ushort.MaxValue, message, Margin, Margin, Width - 2 * Margin, messageHeight);
         if (details is not null)
         {
             WriteControl(NativeMethods.WS_TABSTOP | NativeMethods.WS_BORDER | NativeMethods.WS_VSCROLL |
                 NativeMethods.ES_MULTILINE | NativeMethods.ES_READONLY, EditClass, IdDetails,
-                details.Replace('\0', ' '), Margin, DetailsTop, Width - 2 * Margin, DetailsHeight);
+                details.Replace('\0', ' '), Margin, detailsTop, Width - 2 * Margin, DetailsHeight);
         }
 
         const int Button = NativeMethods.WS_TABSTOP | NativeMethods.BS_PUSHBUTTON;
         WriteControl(Button, ButtonClass, NativeMethods.IDYES, primary, primaryLeft, buttonTop, primaryWidth, ButtonHeight);
         if (secondary is not null)
         {
-            WriteControl(Button, ButtonClass, NativeMethods.IDNO, secondary, SecondaryLeft, buttonTop, ButtonWidth, ButtonHeight);
+            WriteControl(Button, ButtonClass, NativeMethods.IDNO, secondary, secondaryLeft, buttonTop, secondaryWidth, ButtonHeight);
         }
 
         WriteControl(Button | NativeMethods.BS_DEFPUSHBUTTON, ButtonClass, NativeMethods.IDCANCEL, "Cancel",

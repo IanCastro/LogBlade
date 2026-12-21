@@ -130,6 +130,9 @@ LOGBLADE GUIDE
 OPENING DATA
 
 Open... loads a log file in the current window.
+Run LogBlade.exe --session A.log B.log to open a group of files. Each window joins the session when you close it. You can open the same log twice with different Filters.
+Start LogBlade without arguments to restore the saved windows with their parsers, Filters, Detached windows and reading positions. With no pending session, LogBlade uses the last individually closed file.
+While a session window is being restored, only Open... is available on its toolbar. You can open another file instead or close the window. The controls return once the log and Filters are in place, even if results are still loading.
 Paste loads clipboard text into memory without creating a temporary file.
 For content kept in memory, Ctrl+Shift+V appends clipboard lines. Files remain read-only.
 Ctrl+W closes the current document and its Detached windows, even from a configuration editor. Unsaved changes are handled starting with the innermost editor. Cancel keeps the document open.

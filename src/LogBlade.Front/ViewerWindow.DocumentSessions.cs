@@ -1,0 +1,298 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Threading.Tasks;
+
+internal readonly record struct RestoreFileVersion(uint Volume, ulong FileId, ulong Size, ulong LastWrite)
+{
+    public static RestoreFileVersion? Read(string path)
+    {
+        using var file = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        if (!NativeMethods.GetFileInformationByHandle(file, out var info))
+        {
+            // Some remote filesystems cannot supply a version. Re-read once instead.
+            return null;
+        }
+
+        return new RestoreFileVersion(
+            info.VolumeSerialNumber,
+            ((ulong)info.FileIndexHigh << 32) | info.FileIndexLow,
+            ((ulong)info.FileSizeHigh << 32) | info.FileSizeLow,
+            ((ulong)(uint)info.LastWriteTime.dwHighDateTime << 32) | (uint)info.LastWriteTime.dwLowDateTime);
+    }
+}
+
+internal sealed partial class ViewerWindow
+{
+    // Only automatic batch restoration holds this reference, through the first reader.
+    private DocumentSessionStartup? _documentStartup;
+    private NativeMethods.WINDOWPLACEMENT? _initialPlacement;
+    private int _restorePauseDepth;
+    private bool _deferredInitialOpen;
+    private OpenWorkerResult? _deferredRestoreResult;
+    private bool _fileChangedDuringRestore;
+    private DocumentSessionStore? _documentSessionStore;
+    private DocumentSessionEntry? _restoredEntry;
+
+    private void SetSessionControlsEnabled(bool enabled)
+    {
+        ReadOnlySpan<IntPtr> controls =
+            [_pasteButton, _parserCombo, _highlightingButton, _themeButton, _regexReferenceButton, _guideButton];
+        foreach (IntPtr control in controls)
+        {
+            NativeMethods.EnableWindow(control, enabled);
+        }
+
+        foreach (SearchLevelState level in _searchLevels)
+        {
+            NativeMethods.EnableWindow(level.InputVisibilityButton, enabled);
+            NativeMethods.EnableWindow(level.DetachButton, enabled);
+            NativeMethods.EnableWindow(level.MoveUpButton, enabled);
+            SetSearchLevelEditingEnabled(level, enabled && !level.IsParserFilter);
+        }
+    }
+
+    private void EndDocumentRestore()
+    {
+        if (_documentStartup is null)
+        {
+            return;
+        }
+
+        _documentStartup = null;
+        _initialPlacement = null;
+        SetSessionControlsEnabled(true);
+    }
+
+    // Native dialogs pump messages. Wait for the outermost decision before publishing
+    // the reader, opening Detached windows or reporting a read error.
+    private void PauseDocumentRestore() => _restorePauseDepth++;
+
+    private void EndRestorePause(bool closing)
+    {
+        if (--_restorePauseDepth != 0)
+        {
+            return;
+        }
+
+        bool start = _deferredInitialOpen;
+        _deferredInitialOpen = false;
+        OpenWorkerResult? result = _deferredRestoreResult;
+        _deferredRestoreResult = null;
+        if (closing || _closing || _documentStartup is null)
+        {
+            result?.Discard();
+        }
+        else if (result is not null)
+        {
+            // A second dialog can also have held the already checked result.
+            result.RestoreChecked = false;
+            ApplyOpenResult(result);
+        }
+        else if (start)
+        {
+            BeginInitialOpen();
+        }
+    }
+
+    private bool CanReuseRestoreReader(OpenWorkerResult result, string path)
+    {
+        if (result.Reader is null)
+        {
+            result.RestoreVersion = RestoreFileVersion.Read(path);
+            return false;
+        }
+
+        // Start watching before the check. Further writes go through the normal
+        // change notification path, never through an unbounded open/recheck loop.
+        result.RestoreWatcher ??= CreateFileWatcher(path, result.RequestId);
+        result.RestoreChecked = true;
+        RestoreFileVersion? previous = result.RestoreVersion;
+        result.RestoreVersion = RestoreFileVersion.Read(path);
+        return previous.HasValue && previous == result.RestoreVersion;
+    }
+
+    private void ShowInitialWindow(int showCommand)
+    {
+        NativeMethods.ShowWindow(_hwnd, showCommand);
+        NativeMethods.UpdateWindow(_hwnd);
+        if (_documentStartup is not null)
+        {
+            _initialPlacement = WindowStateStore.GetNativePlacement(_hwnd);
+        }
+    }
+
+    private void RestoreDocumentPlacement(SavedWindowPlacement? saved)
+    {
+        if (saved is null || !WindowStateStore.CanRestoreSessionPlacement(saved) ||
+            WindowStateStore.GetNativePlacement(_hwnd) is not { } current)
+        {
+            return;
+        }
+
+        // Minimizing alone changes neither the normal bounds nor the user's intended layout.
+        if (_initialPlacement is { } initial &&
+            (!current.rcNormalPosition.Equals(initial.rcNormalPosition) ||
+             WindowStateStore.RestoresMaximized(current) != WindowStateStore.RestoresMaximized(initial)))
+        {
+            return;
+        }
+
+        bool minimized = current.showCmd == NativeMethods.SW_SHOWMINIMIZED;
+        bool maximized = saved.WindowState == WindowStateStore.MaximizedState;
+        current.rcNormalPosition = new NativeMethods.RECT
+        {
+            left = saved.Left, top = saved.Top, right = saved.Left + saved.Width, bottom = saved.Top + saved.Height
+        };
+        current.flags = minimized && maximized ? NativeMethods.WPF_RESTORETOMAXIMIZED : 0;
+        if (!minimized)
+        {
+            current.showCmd = (uint)(maximized ? NativeMethods.SW_SHOWMAXIMIZED : NativeMethods.SW_SHOWNOACTIVATE);
+        }
+
+        NativeMethods.SetWindowPlacement(_hwnd, ref current);
+    }
+
+    private static async Task PostInitialOpenAsync(IntPtr hwnd, DocumentSessionStartup? startup)
+    {
+        if (startup is not null)
+        {
+            await startup.Ready.ConfigureAwait(false);
+        }
+
+        NativeMethods.PostMessageW(hwnd, NativeMethods.WM_APP_BEGIN_OPEN, IntPtr.Zero, IntPtr.Zero);
+    }
+
+    private void BeginInitialOpen()
+    {
+        if (_closing || _latestOpenRequestId != 0)
+        {
+            return;
+        }
+
+        if (_documentStartup is not { } startup)
+        {
+            BeginBackgroundOpen();
+            return;
+        }
+
+        if (_restorePauseDepth != 0)
+        {
+            _deferredInitialOpen = true;
+            return;
+        }
+
+        var warnings = new List<string>();
+        try
+        {
+            _restoredEntry = startup.Complete(warnings.Add);
+        }
+        catch (Exception ex) when (DocumentSessionStartup.IsSessionError(ex))
+        {
+            warnings.Add("Could not restore the document session: " + ex.Message);
+        }
+
+        if (warnings.Count > 0)
+        {
+            NativeMethods.MessageBoxW(_hwnd, string.Join(Environment.NewLine, warnings), Program.AppTitle,
+                NativeMethods.MB_OK | NativeMethods.MB_ICONWARNING);
+        }
+
+        if (_restoredEntry is { } restored)
+        {
+            _documentSessionStore = startup.Store;
+            PresentDocument(startup.Store, restored);
+        }
+        else
+        {
+            if (startup.IsChild)
+            {
+                // Do not leave a queued close that could outlive this restoration attempt.
+                NativeMethods.SendMessageW(_hwnd, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+                if (_closing)
+                {
+                    return;
+                }
+            }
+
+            EndDocumentRestore();
+            _contentFileSize = ContentFileSizeState.Known(0);
+        }
+
+        BeginBackgroundOpen();
+    }
+
+    private void PresentDocument(DocumentSessionStore store, DocumentSessionEntry restored)
+    {
+        LastOpenedFileState file = restored.File;
+        _memoryEdits.ReplaceSource(LogContentSource.FromFile(file.FilePath));
+        _contentFileSize = default;
+        NativeMethods.SetWindowTextW(_hwnd, ComposeWindowTitle());
+        ReloadParserRules(file.Parser);
+        _startupFileSession = SavedFileSession.FromJson(file.Session);
+        RestoreDocumentPlacement(_startupFileSession?.MainWindow);
+
+        try
+        {
+            store.Consume(restored);
+        }
+        catch (Exception ex) when (DocumentSessionStartup.IsSessionError(ex))
+        {
+            // The live reservation still prevents another process from opening this window.
+            AppLog.Instance.Error("document_session.consume", "failed", new LogField("reason", ex.Message));
+        }
+    }
+
+    private bool TrySaveDocumentSession()
+    {
+        if (_documentSessionStore is not { } store)
+        {
+            return true;
+        }
+
+        bool closing = false;
+        PauseDocumentRestore();
+        try
+        {
+            closing = SaveDocumentSessionForClose(store);
+            return closing;
+        }
+        finally
+        {
+            EndRestorePause(closing);
+        }
+    }
+
+    private bool SaveDocumentSessionForClose(DocumentSessionStore store)
+    {
+        while (true)
+        {
+            try
+            {
+                CaptureCurrentSuccessfulFileState();
+                LastOpenedFileState? snapshot = _lastSuccessfullyOpenedFileState ?? _restoredEntry?.File;
+                if (snapshot is { } file && !store.SaveWindow(_restoredEntry, file))
+                {
+                    AppLog.Instance.Info("document_session.return", "superseded");
+                }
+
+                return true;
+            }
+            catch (Exception ex) when (DocumentSessionStartup.IsSessionError(ex))
+            {
+                AppLog.Instance.Error("document_session.return", "failed", new LogField("reason", ex.Message));
+                string reason = ex switch
+                {
+                    System.Text.Json.JsonException => "The session file is invalid.",
+                    UnauthorizedAccessException => "Access to the session file was denied.",
+                    _ => "The session file could not be updated."
+                };
+                int choice = ConfigurationChangesDialog.ShowSessionSaveFailure(_hwnd, reason);
+                if (choice != NativeMethods.IDYES)
+                {
+                    return choice == NativeMethods.IDNO;
+                }
+            }
+        }
+    }
+}

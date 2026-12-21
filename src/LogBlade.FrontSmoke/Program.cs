@@ -17,6 +17,11 @@ internal static partial class Program
             return RunParserIdentityPeer(path);
         }
 
+        if (args is ["--document-session-peer", string batchPath, string entryId])
+        {
+            return RunDocumentSessionPeer(batchPath, entryId);
+        }
+
         string tempBase = Environment.GetEnvironmentVariable("LOGBLADE_TEST_TEMP") ?? Path.GetTempPath();
         string tempRoot = Path.Combine(tempBase, "logblade-front-smoke-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tempRoot);
@@ -41,6 +46,9 @@ internal static partial class Program
                     return 0;
                 case ["--close-document"]:
                     Run("restored Detached filter controls", () => RunRestoredDetachedFilterControls(tempRoot));
+                    return 0;
+                case ["--document-sessions"]:
+                    RunDocumentSessionTests(tempRoot);
                     return 0;
             }
 
@@ -96,6 +104,7 @@ internal static partial class Program
             Run("output export", () => RunOutputExport(tempRoot));
             RunWindowStateTests(tempRoot);
             Run("saved file session", () => RunSavedFileSession(tempRoot));
+            RunDocumentSessionTests(tempRoot);
             Run("restored Detached filter controls", () => RunRestoredDetachedFilterControls(tempRoot));
             Run("startup content selection", RunStartupContentSelection);
             Run("application settings store", () => RunApplicationSettingsStore(tempRoot));
@@ -219,6 +228,7 @@ internal static partial class Program
         string guide = LogBladeGuideContent.FullText;
         AssertContentContains("LogBlade full guide", guide, "OPENING DATA");
         AssertContentContains("LogBlade full guide", guide, "Open... loads a log file");
+        AssertContentContains("LogBlade full guide", guide, "LogBlade.exe --session A.log B.log");
         AssertContentContains("LogBlade full guide", guide, "Ctrl+Shift+V appends clipboard lines");
         AssertContentContains("LogBlade full guide", guide, "even from a configuration editor");
         AssertContentContains("LogBlade full guide", guide, "Save, Discard or Cancel");

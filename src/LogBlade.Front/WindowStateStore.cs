@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Threading;
 
 internal class SavedWindowPlacement
@@ -31,6 +32,7 @@ internal readonly record struct LastOpenedFileState(
     JsonElement? Session = null,
     Guid? ParserRuleId = null)
 {
+    [JsonIgnore]
     public ParserSelection Parser => new(ParserRuleName, ParserRuleId);
 }
 
@@ -74,9 +76,11 @@ internal static class WindowStateStore
         });
 
     private static void Write(string path, WindowStateSettings settings, Action<int>? waitBeforeRetry = null)
+        => WriteJson(path, JsonSerializer.Serialize(settings, LogBladeJsonSerializerContext.Default.WindowStateSettings), waitBeforeRetry);
+
+    internal static void WriteJson(string path, string json, Action<int>? waitBeforeRetry = null)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path) ?? ".");
-        string json = JsonSerializer.Serialize(settings, LogBladeJsonSerializerContext.Default.WindowStateSettings);
         string temporaryPath = path + ".tmp-" + Guid.NewGuid().ToString("N");
         try
         {
@@ -217,11 +221,11 @@ internal static class WindowStateStore
             return true;
         });
 
-    private static T WithWriteLock<T>(string path, Func<T> action)
+    internal static T WithWriteLock<T>(string path, Func<T> action, string prefix = "Local\\LogBlade.WindowState.")
     {
         // Match and update the candidate under the same lock, including across instances.
         string canonicalPath = Path.GetFullPath(path).ToUpperInvariant();
-        string name = "Local\\LogBlade.WindowState." + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonicalPath)));
+        string name = prefix + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonicalPath)));
         using var mutex = new Mutex(initiallyOwned: false, name);
         try
         {
@@ -244,13 +248,22 @@ internal static class WindowStateStore
         }
     }
 
-    internal static WindowStateSettings? CapturePlacement(IntPtr hwnd)
+    internal static NativeMethods.WINDOWPLACEMENT? GetNativePlacement(IntPtr hwnd)
     {
         NativeMethods.WINDOWPLACEMENT placement = new()
         {
             length = (uint)Marshal.SizeOf<NativeMethods.WINDOWPLACEMENT>()
         };
-        if (hwnd == IntPtr.Zero || !NativeMethods.GetWindowPlacement(hwnd, ref placement))
+        return hwnd != IntPtr.Zero && NativeMethods.GetWindowPlacement(hwnd, ref placement) ? placement : null;
+    }
+
+    internal static bool RestoresMaximized(NativeMethods.WINDOWPLACEMENT placement) =>
+        placement.showCmd == NativeMethods.SW_SHOWMAXIMIZED ||
+        (placement.showCmd == NativeMethods.SW_SHOWMINIMIZED && (placement.flags & NativeMethods.WPF_RESTORETOMAXIMIZED) != 0);
+
+    internal static WindowStateSettings? CapturePlacement(IntPtr hwnd)
+    {
+        if (GetNativePlacement(hwnd) is not { } placement)
         {
             return null;
         }
@@ -262,9 +275,7 @@ internal static class WindowStateStore
             Top = rect.top,
             Width = rect.right - rect.left,
             Height = rect.bottom - rect.top,
-            WindowState = placement.showCmd == NativeMethods.SW_SHOWMAXIMIZED
-                ? MaximizedState
-                : NormalState
+            WindowState = RestoresMaximized(placement) ? MaximizedState : NormalState
         };
     }
 
