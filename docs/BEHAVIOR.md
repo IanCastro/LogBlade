@@ -22,6 +22,13 @@ Navegacao entre registros consulta o source do backend. Navegacao entre segmento
 - `LogBlade.exe --session A.log "B com espacos.log"` abre uma janela por argumento. Aceita um ou mais arquivos, inclusive o mesmo caminho repetido. Cada janela nova segue a selecao normal por `FileNameRegex` e entra no lote desta instalacao ao fechar, se tiver carregado um arquivo com sucesso. Nao fecha outras janelas nem substitui entradas pendentes.
 - As janelas do lote podem ser fechadas separadamente, com `Ctrl+W` ou pelo `X`. Ao reabrir sem argumentos, somente as entradas pendentes sao restauradas. Um novo `--session` acrescenta janelas ao mesmo lote, sem consumir as existentes.
 
+## Coordenacao entre documentos
+
+- A coordenacao e interna. Nao ha comando de fechar todos nesta etapa. `Ctrl+W` continua fechando apenas o documento atual e `Ctrl+Shift+W` continua sem acao.
+- Uma operacao por vez reserva os processos da mesma instalacao, usuario e sessao do Windows. A descoberta das janelas, o mutex e os pipes usam o mesmo identificador derivado da instalacao, do SID do usuario e da sessao. Cada processo recebe uma conexao local restrita ao usuario atual, incluindo o iniciador. A operacao so prossegue se todos responderem e a lista de participantes continuar igual. Se uma falha tiver encerrado a escuta de uma janela, a proxima operacao pede que ela a reinicie. Um processo encerrado deixa de participar. Se houver janelas com permissoes diferentes, como uma aberta como administrador, a operacao e recusada com esse motivo, sem ignorar nenhuma janela.
+- Cada reserva bloqueia a principal, as Detached e as auxiliares registradas. O teclado e a roda do mouse sao descartados em todas elas, inclusive nos editores. A instancia recusa a reserva enquanto algum controle captura o mouse, sem interromper o arraste. Um dialogo nativo aberto tambem impede a reserva, mesmo atras de outra janela ou oculto pela minimizacao da principal. As buscas continuam e a apresentacao de uma abertura pendente aguarda a liberacao. Falhas ao abrir texto colado, editar o documento em memoria ou atualizar o tema sao registradas no log imediatamente, mas seus avisos tambem aguardam e aparecem um por vez.
+- A liberacao reabilita apenas as janelas anteriormente habilitadas e recupera o foco quando possivel. Recusa, timeout, cancelamento ou desconexao liberam as reservas sem fechar documentos nem gravar configuracoes ou sessoes.
+
 ## Inicializacao sem argumentos
 
 - Um lote de documentos desta instalacao tem prioridade sobre o candidato individual. Os dois estados sao independentes. Abrir um arquivo por argumento ou colar texto nao consome o lote.

@@ -39,6 +39,7 @@ internal sealed class OpenWorkerResult
     public RestoreFileVersion? RestoreVersion { get; set; }
     public bool RestoreChecked { get; set; }
     public FileSystemWatcher? RestoreWatcher { get; set; }
+    public bool DeferredByReservation { get; set; }
 
     public void Discard()
     {
@@ -650,7 +651,7 @@ internal sealed partial class ViewerWindow
         }
 
         IntPtr hInstance = NativeMethods.GetModuleHandleW(null);
-        const string className = "LogBladeNativeAotWindow";
+        string className = CloseAllCoordination.Scope.ViewerClassName;
         AppLog.Instance.Info("window.create.begin", "begin", new LogField("class", className));
 
         string windowTitle = ComposeWindowTitle();
@@ -725,6 +726,7 @@ internal sealed partial class ViewerWindow
             : savedWindowState.WindowState == WindowStateStore.MaximizedState
                 ? NativeMethods.SW_SHOWMAXIMIZED
                 : NativeMethods.SW_SHOWNORMAL;
+        StartCoordinationListener();
         ShowInitialWindow(showCommand);
         _ = PostInitialOpenAsync(_hwnd, startup);
 
@@ -839,6 +841,9 @@ internal sealed partial class ViewerWindow
                 case NativeMethods.WM_ACTIVATE:
                     self._focusRestore.OnActivate(hwnd, wParam);
                     return NativeMethods.DefWindowProcW(hwnd, msg, wParam, lParam);
+                case NativeMethods.WM_ENABLE when wParam != IntPtr.Zero:
+                    self._focusRestore.OnEnable(hwnd);
+                    return NativeMethods.DefWindowProcW(hwnd, msg, wParam, lParam);
                 case NativeMethods.WM_ACTIVATEAPP when wParam == IntPtr.Zero:
                     self._focusRestore.OnDeactivate(hwnd);
                     return NativeMethods.DefWindowProcW(hwnd, msg, wParam, lParam);
@@ -894,6 +899,15 @@ internal sealed partial class ViewerWindow
                     return IntPtr.Zero;
                 case NativeMethods.WM_APP_BEGIN_OPEN:
                     self.BeginInitialOpen();
+                    return IntPtr.Zero;
+                case NativeMethods.WM_APP_COORDINATION:
+                    self.DispatchCoordinationRequest();
+                    return IntPtr.Zero;
+                case NativeMethods.WM_APP_COORDINATION_LISTEN:
+                    self.ResumeCoordinationListener();
+                    return IntPtr.Zero;
+                case NativeMethods.WM_APP_RESERVATION_RELEASED:
+                    self.ResumeAfterReservation();
                     return IntPtr.Zero;
                 case NativeMethods.WM_APP_OPEN_COMPLETE:
                     self.OnOpenComplete(lParam);
@@ -3047,11 +3061,7 @@ internal sealed partial class ViewerWindow
             new LogField("source", _contentSource.DisplayName),
             new LogField("type", ex.GetType().FullName ?? ex.GetType().Name),
             new LogField("reason", ex.Message));
-        NativeMethods.MessageBoxW(
-            ResolveViewerShortcutOwner(origin),
-            "Failed to " + action + ": " + ex.Message,
-            Program.AppTitle,
-            NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
+        ShowErrorNotice("Failed to " + action + ": " + ex.Message, () => ResolveViewerShortcutOwner(origin));
     }
 
     private static string GetMemoryEditEvent(MemoryEditKind kind) => kind switch
@@ -3157,11 +3167,7 @@ internal sealed partial class ViewerWindow
             return;
         }
 
-        NativeMethods.MessageBoxW(
-            _hwnd,
-            "Failed to open pasted text: " + (failure.ErrorMessage ?? "unknown error"),
-            Program.AppTitle,
-            NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
+        ShowErrorNotice("Failed to open pasted text: " + (failure.ErrorMessage ?? "unknown error"), () => _hwnd);
     }
 
     private string CreateDefaultParserRuleSample()
@@ -3641,7 +3647,7 @@ internal sealed partial class ViewerWindow
     private void QueueOpenWorker(OpenWorkerResult result, OpenNavigation navigation)
     {
         LogContentSource workerSource = _contentSource;
-        bool restoring = _documentStartup is not null;
+        bool restoring = NeedsFileCheck(result);
         IntPtr hwnd = _hwnd;
         int visibleLines = _mainPane!.VisibleLineCount;
         ThreadPool.QueueUserWorkItem(_ =>
@@ -3720,8 +3726,9 @@ internal sealed partial class ViewerWindow
             return;
         }
 
-        if (_documentStartup is not null && _restorePauseDepth != 0)
+        if (ShouldDeferOpen)
         {
+            result.DeferredByReservation |= _windowReservation is not null;
             _deferredRestoreResult = result;
             return;
         }
@@ -3737,7 +3744,7 @@ internal sealed partial class ViewerWindow
 
         if (result.Success && result.Reader is not null && _mainPane is not null)
         {
-            if (_documentStartup is not null && !result.RestoreChecked)
+            if (NeedsFileCheck(result) && !result.RestoreChecked)
             {
                 QueueOpenWorker(result, default);
                 return;
@@ -3793,7 +3800,7 @@ internal sealed partial class ViewerWindow
             }
 
             _fileWatcher = result.RestoreWatcher;
-            if (_documentStartup is null && _contentSource.FilePath is string path)
+            if (!result.RestoreChecked && _contentSource.FilePath is string path)
             {
                 _fileWatcher = CreateFileWatcher(path, result.RequestId);
             }
@@ -3824,7 +3831,16 @@ internal sealed partial class ViewerWindow
 
             if (!HasActiveSearch && _detachedSearchBranches.All(branch => branch.ActiveLevelCount == 0))
             {
-                _mainPane.Focus();
+                IntPtr focused = NativeMethods.GetFocus();
+                if (!result.DeferredByReservation || focused == _hwnd)
+                {
+                    _mainPane.Focus();
+                }
+                else if (!NativeMethods.IsChild(_hwnd, focused))
+                {
+                    // Do not take focus from another window. Use the pane when the user returns.
+                    _focusRestore.RememberIfEmpty(_hwnd, _mainPane.Hwnd);
+                }
             }
 
             return;
@@ -3969,14 +3985,9 @@ internal sealed partial class ViewerWindow
         }
 
         Interlocked.CompareExchange(ref _pendingFileChangeRequestId, 0, requestId);
-        if (_documentStartup is not null)
-        {
-            _fileChangedDuringRestore = true;
-            return;
-        }
-
         if (_fileWatcher is null)
         {
+            _fileChangedDuringRestore = true;
             return;
         }
 
@@ -7301,11 +7312,7 @@ internal sealed partial class ViewerWindow
             new LogField("theme", themeName),
             new LogField("path", ApplicationSettingsStore.StorePath),
             new LogField("message", error));
-        NativeMethods.MessageBoxW(
-            _hwnd,
-            error + Environment.NewLine + Environment.NewLine + "The current theme remains active.",
-            Program.AppTitle,
-            NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
+        ShowErrorNotice(error + Environment.NewLine + Environment.NewLine + "The current theme remains active.", () => _hwnd);
     }
 
     private void OnCommand(IntPtr wParam, IntPtr lParam)
@@ -11647,6 +11654,7 @@ internal sealed partial class ViewerWindow
         }
 
         _resourcesDisposed = true;
+        _coordinationStop.Cancel();
         _deferredRestoreResult?.Discard();
         _deferredRestoreResult = null;
         _pasteTransferCancellation.Cancel();

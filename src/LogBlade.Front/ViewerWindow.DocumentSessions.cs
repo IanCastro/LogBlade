@@ -64,28 +64,34 @@ internal sealed partial class ViewerWindow
         SetSessionControlsEnabled(true);
     }
 
-    // Native dialogs pump messages. Wait for the outermost decision before publishing
-    // the reader, opening Detached windows or reporting a read error.
+    // Native dialogs and reservations keep pumping messages. Do not publish
+    // a reader, open Detached windows or report a read error over either.
+    private bool ShouldDeferOpen => _windowReservation is not null ||
+        (_documentStartup is not null && _restorePauseDepth != 0);
+
     private void PauseDocumentRestore() => _restorePauseDepth++;
 
     private void EndRestorePause(bool closing)
     {
-        if (--_restorePauseDepth != 0)
+        if (--_restorePauseDepth == 0)
         {
-            return;
+            ResumeDeferredOpen(discard: closing || _documentStartup is null);
         }
+    }
 
+    private void ResumeDeferredOpen(bool discard)
+    {
         bool start = _deferredInitialOpen;
         _deferredInitialOpen = false;
         OpenWorkerResult? result = _deferredRestoreResult;
         _deferredRestoreResult = null;
-        if (closing || _closing || _documentStartup is null)
+        if (discard || _closing)
         {
             result?.Discard();
         }
         else if (result is not null)
         {
-            // A second dialog can also have held the already checked result.
+            // A dialog or reservation can also have held the already checked result.
             result.RestoreChecked = false;
             ApplyOpenResult(result);
         }
@@ -94,6 +100,11 @@ internal sealed partial class ViewerWindow
             BeginInitialOpen();
         }
     }
+
+    // A deferred explicit open has no pre-read version, so it also gets one
+    // fresh page under the watcher. Ordinary explicit opens stay single-pass.
+    private bool NeedsFileCheck(OpenWorkerResult result) =>
+        _documentStartup is not null || (result.DeferredByReservation && _contentSource.IsFile);
 
     private bool CanReuseRestoreReader(OpenWorkerResult result, string path)
     {
@@ -170,15 +181,15 @@ internal sealed partial class ViewerWindow
             return;
         }
 
-        if (_documentStartup is not { } startup)
+        if (ShouldDeferOpen)
         {
-            BeginBackgroundOpen();
+            _deferredInitialOpen = true;
             return;
         }
 
-        if (_restorePauseDepth != 0)
+        if (_documentStartup is not { } startup)
         {
-            _deferredInitialOpen = true;
+            BeginBackgroundOpen();
             return;
         }
 

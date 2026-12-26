@@ -22,6 +22,15 @@ internal sealed class WindowFocusRestore
         }
     }
 
+    // Activation cannot restore focus while the window is disabled.
+    public void OnEnable(IntPtr host)
+    {
+        if (_lastFocusedChild != IntPtr.Zero && NativeMethods.GetActiveWindow() == host)
+        {
+            NativeMethods.PostMessageW(host, NativeMethods.WM_APP_RESTORE_WINDOW_FOCUS, new IntPtr(_activationVersion), IntPtr.Zero);
+        }
+    }
+
     public void OnDeactivate(IntPtr host)
     {
         _activationVersion = unchecked(_activationVersion + 1);
@@ -29,6 +38,14 @@ internal sealed class WindowFocusRestore
         if (NativeMethods.IsChild(host, focused))
         {
             _lastFocusedChild = focused;
+        }
+    }
+
+    public void RememberIfEmpty(IntPtr host, IntPtr child)
+    {
+        if (!NativeMethods.IsChild(host, _lastFocusedChild))
+        {
+            _lastFocusedChild = child;
         }
     }
 

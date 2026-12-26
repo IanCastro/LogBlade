@@ -134,6 +134,9 @@ internal static class NativeMethods
     public const int WM_SETFONT = 0x0030;
     public const int WM_GETFONT = 0x0031;
     public const int WM_SETICON = 0x0080;
+    public const int WM_NULL = 0x0000;
+    public const int WM_KEYFIRST = 0x0100;
+    public const int WM_KEYLAST = 0x0109;
     public const int WM_KEYDOWN = 0x0100;
     public const int WM_KEYUP = 0x0101;
     public const int WM_CHAR = 0x0102;
@@ -157,6 +160,8 @@ internal static class NativeMethods
     public const int WM_LBUTTONUP = 0x0202;
     public const int WM_LBUTTONDBLCLK = 0x0203;
     public const int WM_MOUSEWHEEL = 0x020A;
+    public const int WM_MOUSEHWHEEL = 0x020E;
+    public const int WH_GETMESSAGE = 3;
     public const int WM_DROPFILES = 0x0233;
     public const int WM_PRINTCLIENT = 0x0318;
     public const int WM_ERASEBKGND = 0x0014;
@@ -222,6 +227,9 @@ internal static class NativeMethods
     public const int WM_APP_RESTORE_WINDOW_FOCUS = WM_APP + 7;
     public const int WM_APP_REFRESH_SYSTEM_THEME = WM_APP + 8;
     public const int WM_APP_MEMORY_EDITS = WM_APP + 9;
+    public const int WM_APP_COORDINATION = WM_APP + 10;
+    public const int WM_APP_RESERVATION_RELEASED = WM_APP + 11;
+    public const int WM_APP_COORDINATION_LISTEN = WM_APP + 12;
     public const int SB_LINEUP = 0;
     public const int SB_LINEDOWN = 1;
     public const int SB_PAGEUP = 2;
@@ -1016,6 +1024,9 @@ internal static class NativeMethods
     public static extern IntPtr SetCapture(IntPtr hWnd);
 
     [DllImport("user32.dll")]
+    public static extern IntPtr GetCapture();
+
+    [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool ReleaseCapture();
 
@@ -1071,6 +1082,40 @@ internal static class NativeMethods
 
     public delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
 
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool EnumThreadWindows(uint threadId, EnumWindowsProc callback, IntPtr lParam);
+
+    [DllImport("kernel32.dll")]
+    public static extern uint GetCurrentThreadId();
+
+    [DllImport("user32.dll")]
+    public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+
+    [DllImport("kernel32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetNamedPipeClientProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle pipe, out uint processId);
+
+    [DllImport("kernel32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetNamedPipeServerProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle pipe, out uint processId);
+
+    public delegate IntPtr HookProc(int code, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern IntPtr SetWindowsHookExW(int hook, HookProc callback, IntPtr module, uint threadId);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool UnhookWindowsHookEx(IntPtr hook);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr wParam, IntPtr lParam);
+
     public delegate IntPtr SubclassProc(
         IntPtr hwnd,
         uint message,
@@ -1106,6 +1151,9 @@ internal static class NativeMethods
 
     [DllImport("user32.dll")]
     public static extern IntPtr GetActiveWindow();
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetLastActivePopup(IntPtr hwnd);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

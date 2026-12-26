@@ -55,7 +55,7 @@ internal sealed record DocumentSessionEntry(
 
 internal sealed class DocumentSessionStore(string path)
 {
-    private static string InstallationId => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+    internal static string InstallationId => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
         Path.GetFullPath(AppContext.BaseDirectory).TrimEnd(Path.DirectorySeparatorChar).ToUpperInvariant())));
 
     internal static string StorePath => Path.Combine(Path.GetDirectoryName(WindowStateStore.StorePath)!,

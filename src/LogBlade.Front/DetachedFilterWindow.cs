@@ -226,6 +226,9 @@ internal sealed class DetachedFilterWindow : IDisposable
                 case NativeMethods.WM_ACTIVATE:
                     self._focusRestore.OnActivate(hwnd, wParam);
                     break;
+                case NativeMethods.WM_ENABLE when wParam != IntPtr.Zero:
+                    self._focusRestore.OnEnable(hwnd);
+                    break;
                 case NativeMethods.WM_ACTIVATEAPP when wParam == IntPtr.Zero:
                     self._focusRestore.OnDeactivate(hwnd);
                     break;

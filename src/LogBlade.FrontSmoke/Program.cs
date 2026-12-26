@@ -22,6 +22,13 @@ internal static partial class Program
             return RunDocumentSessionPeer(batchPath, entryId);
         }
 
+        if (args is ["--disconnect-coordinator"])
+        {
+            // Simulate an abrupt coordinator exit without running its release logic.
+            CloseAllCoordination.RunAsync(_ => Environment.Exit(0)).GetAwaiter().GetResult();
+            return 1;
+        }
+
         string tempBase = Environment.GetEnvironmentVariable("LOGBLADE_TEST_TEMP") ?? Path.GetTempPath();
         string tempRoot = Path.Combine(tempBase, "logblade-front-smoke-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tempRoot);
@@ -29,6 +36,12 @@ internal static partial class Program
         {
             switch (args)
             {
+                case ["--coordination-window"]:
+                    return RunCoordinationWindow(tempRoot, useFile: false);
+                case ["--coordination-file-window"]:
+                    return RunCoordinationWindow(tempRoot, useFile: true);
+                case ["--coordination-blocked-window"]:
+                    return RunCoordinationWindow(tempRoot, useFile: false, blockPipe: true);
                 case ["--parser-identity"]:
                     Run("parser identity", () => RunParserIdentity(tempRoot));
                     return 0;
@@ -49,6 +62,9 @@ internal static partial class Program
                     return 0;
                 case ["--document-sessions"]:
                     RunDocumentSessionTests(tempRoot);
+                    return 0;
+                case ["--close-all-coordination"]:
+                    RunCoordinationTests();
                     return 0;
             }
 
@@ -105,6 +121,7 @@ internal static partial class Program
             RunWindowStateTests(tempRoot);
             Run("saved file session", () => RunSavedFileSession(tempRoot));
             RunDocumentSessionTests(tempRoot);
+            RunCoordinationTests();
             Run("restored Detached filter controls", () => RunRestoredDetachedFilterControls(tempRoot));
             Run("startup content selection", RunStartupContentSelection);
             Run("application settings store", () => RunApplicationSettingsStore(tempRoot));
