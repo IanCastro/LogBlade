@@ -680,13 +680,23 @@ internal static partial class Program
                     AssertEqual("the shortcut ignores another document's manager", PressKey(otherManager, NativeMethods.VK_W), false);
                     keys[NativeMethods.VK_SHIFT] = 0x80;
                     AssertEqual("set Ctrl+Shift for the close shortcut", SetKeyboardState(keys), true);
-                    AssertEqual("Ctrl+Shift+W is not a document close shortcut", PressKey(detachedControl, NativeMethods.VK_W), false);
-                    AssertEqual("Ctrl+Shift+W remains unassigned in editors", PressKey(edit, NativeMethods.VK_W), false);
+                    // Hold the operation so that these checks only cover the routing of the key.
+                    FieldInfo running = type.GetField("_closeAllRunning", Instance)!;
+                    running.SetValue(viewer, 1);
+                    foreach (IntPtr control in new[] { mainControl, detachedControl, manager, editor, stage, edit })
+                    {
+                        AssertEqual("Ctrl+Shift+W is handled wherever Ctrl+W is", PressKey(control, NativeMethods.VK_W), true);
+                    }
+                    AssertEqual("Ctrl+Shift+W does not apply to an auxiliary window", PressKey(auxiliary, NativeMethods.VK_W), false);
+                    AssertEqual("Ctrl+Shift+W ignores another document", PressKey(otherDocument, NativeMethods.VK_W), false);
+                    running.SetValue(viewer, 0);
+                    AssertEqual("a repeated Ctrl+Shift+W is consumed", PressKey(edit, NativeMethods.VK_W, repeated: true), true);
+                    AssertEqual("holding Ctrl+Shift+W does not start the operation", running.GetValue(viewer), 0);
                     keys[NativeMethods.VK_SHIFT] = 0;
                     keys[NativeMethods.VK_MENU] = 0x80;
                     AssertEqual("set Ctrl+Alt", SetKeyboardState(keys), true);
                     AssertEqual("Ctrl+Alt+W is not a close request", PressKey(edit, NativeMethods.VK_W), false);
-                    AssertEqual("excluded shortcuts do not post WM_CLOSE", PeekMessageW(out _, host, Close, Close, 1), false);
+                    AssertEqual("other combinations do not post WM_CLOSE", PeekMessageW(out _, host, Close, Close, 1), false);
 
                     keys[NativeMethods.VK_MENU] = 0;
                     AssertEqual("restore Ctrl without Shift or Alt", SetKeyboardState(keys), true);

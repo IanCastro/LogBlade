@@ -13,6 +13,51 @@ internal sealed partial class ViewerWindow
     private WindowReservation? _windowReservation;
     private readonly Queue<(string Message, Func<IntPtr> Owner)> _deferredNotices = new();
     private bool _resumingAfterReservation;
+    // Identifies the operation from the decision to close until the window closes or an
+    // error keeps it open.
+    private string? _closeAllGroup;
+    private bool _closeAllPending => _closeAllGroup is not null;
+    private int _closeAllRunning;
+    private string? _closeAllError;
+    private IntPtr _closeAllOrigin;
+
+    private void RequestCloseAll(IntPtr origin)
+    {
+        if (Interlocked.Exchange(ref _closeAllRunning, 1) == 0)
+        {
+            _closeAllOrigin = NativeMethods.GetAncestor(origin, NativeMethods.GA_ROOT);
+            _ = CloseAllAsync(_hwnd);
+        }
+    }
+
+    private async Task CloseAllAsync(IntPtr hwnd)
+    {
+        try
+        {
+            await CloseAllCoordination.CloseAllAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Instance.Error("coordination.close_all", "refused",
+                new LogField("type", ex.GetType().Name), new LogField("reason", ex.Message));
+            Interlocked.Exchange(ref _closeAllError, ex.Message);
+            NativeMethods.PostMessageW(hwnd, NativeMethods.WM_APP_CLOSE_ALL_FAILED, IntPtr.Zero, IntPtr.Zero);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _closeAllRunning, 0);
+        }
+    }
+
+    private void ShowCloseAllError()
+    {
+        if (Interlocked.Exchange(ref _closeAllError, null) is { } reason && !_closing)
+        {
+            IntPtr origin = _closeAllOrigin;
+            ShowErrorNotice(reason + Environment.NewLine + Environment.NewLine + "No windows were closed.",
+                () => NativeMethods.IsWindow(origin) ? origin : _hwnd);
+        }
+    }
 
     private void StartCoordinationListener() =>
         _coordinationListener = CloseAllCoordination.ListenAsync(RequestReservationAsync, _coordinationStop.Token);
@@ -28,7 +73,7 @@ internal sealed partial class ViewerWindow
 
     // The listener awaits each request before accepting the next one. The window
     // message only wakes the UI thread; no pointers or commands come from its sender.
-    private Task<ReservationReply> RequestReservationAsync(bool reserve, CancellationToken token)
+    private Task<ReservationReply> RequestReservationAsync(ReservationCommand command, Guid group, CancellationToken token)
     {
         var completion = new TaskCompletionSource<ReservationReply>(TaskCreationOptions.RunContinuationsAsynchronously);
         void Dispatch()
@@ -41,13 +86,13 @@ internal sealed partial class ViewerWindow
                     return;
                 }
 
-                if (reserve)
+                if (command == ReservationCommand.Reserve)
                 {
                     completion.TrySetResult(TryReserveWindows());
                 }
                 else
                 {
-                    ReleaseWindows();
+                    ReleaseWindows(command == ReservationCommand.Close ? group.ToString("N") : null);
                     completion.TrySetResult(ReservationReply.Accepted);
                 }
             }
@@ -62,7 +107,7 @@ internal sealed partial class ViewerWindow
         if (hwnd == IntPtr.Zero || !NativeMethods.PostMessageW(hwnd, NativeMethods.WM_APP_COORDINATION, IntPtr.Zero, IntPtr.Zero))
         {
             // A full message queue must not strand an already disabled window.
-            if (!reserve && hwnd != IntPtr.Zero)
+            if (command != ReservationCommand.Reserve && hwnd != IntPtr.Zero)
             {
                 NativeMethods.SendMessageW(hwnd, NativeMethods.WM_APP_COORDINATION, IntPtr.Zero, IntPtr.Zero);
             }
@@ -79,8 +124,8 @@ internal sealed partial class ViewerWindow
     private ReservationReply TryReserveWindows()
     {
         // Disabling a window mid-drag can release capture without delivering the button-up.
-        if (_windowReservation is not null || _restorePauseDepth != 0 || !NativeMethods.IsWindow(_hwnd) ||
-            NativeMethods.GetCapture() != IntPtr.Zero)
+        if (_windowReservation is not null || _closeAllPending || _restorePauseDepth != 0 ||
+            !NativeMethods.IsWindow(_hwnd) || NativeMethods.GetCapture() != IntPtr.Zero)
         {
             return ReservationReply.Busy;
         }
@@ -91,7 +136,8 @@ internal sealed partial class ViewerWindow
             return ReservationReply.UnsavedChanges;
         }
 
-        if (HasOpenDialog())
+        // The Export window has its own class, so the dialog search does not find it.
+        if (_exportWindowOpen || HasOpenDialog())
         {
             return ReservationReply.Busy;
         }
@@ -106,6 +152,12 @@ internal sealed partial class ViewerWindow
                 // Other native popups do not participate in the registry.
                 return ReservationReply.Busy;
             }
+        }
+
+        // The other windows would replace entries that this one is restoring but does not hold.
+        if (_documentStartup is { } startup && _restoredEntry is null && !startup.TryHold())
+        {
+            return ReservationReply.Busy;
         }
 
         _windowReservation = new WindowReservation(windows);
@@ -135,7 +187,7 @@ internal sealed partial class ViewerWindow
         return found;
     }
 
-    private void ReleaseWindows()
+    private void ReleaseWindows(string? closeGroup = null)
     {
         if (_windowReservation is not { } reservation)
         {
@@ -147,8 +199,30 @@ internal sealed partial class ViewerWindow
         // The deferred opening checks focus before moving it to the main pane.
         reservation.RestoreFocus();
 
+        if (closeGroup is not null)
+        {
+            // Posted messages run before keyboard and mouse input, so nothing can change first.
+            _closeAllGroup = closeGroup;
+            if (!NativeMethods.PostMessageW(_hwnd, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero))
+            {
+                NativeMethods.SendMessageW(_hwnd, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+            }
+
+            return;
+        }
+
         // Resuming can show a modal error. Acknowledge the release first.
         PostReservationReleased();
+    }
+
+    // Resume what the reservation held when an error keeps this window open.
+    private void EndCloseAll()
+    {
+        if (_closeAllPending)
+        {
+            _closeAllGroup = null;
+            PostReservationReleased();
+        }
     }
 
     private void PostReservationReleased()
@@ -162,7 +236,7 @@ internal sealed partial class ViewerWindow
     private void ResumeAfterReservation()
     {
         // Another reservation can start first. Its release resumes the same work.
-        if (_windowReservation is not null)
+        if (_windowReservation is not null || _closeAllPending)
         {
             return;
         }
@@ -198,7 +272,7 @@ internal sealed partial class ViewerWindow
     // The owner can close while the notice waits, so resolve it when showing the notice.
     private void ShowErrorNotice(string message, Func<IntPtr> owner)
     {
-        if (_windowReservation is not null || _resumingAfterReservation || _deferredNotices.Count != 0)
+        if (_windowReservation is not null || _closeAllPending || _resumingAfterReservation || _deferredNotices.Count != 0)
         {
             _deferredNotices.Enqueue((message, owner));
             return;

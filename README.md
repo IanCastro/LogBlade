@@ -44,7 +44,7 @@ LogBlade opens large text logs without building a global line index before showi
 .\LogBlade.exe C:\logs\application.log
 ```
 
-To reopen several windows together, use `.\LogBlade.exe --session A.log "B with spaces.log"`. Each window joins the session when closed. Start LogBlade without arguments to restore the saved windows, including their Filters and Detached windows. You can list the same file twice for independent views.
+To open several windows together, use `.\LogBlade.exe --session A.log "B with spaces.log"`. You can list the same file twice for independent views. Press `Ctrl+Shift+W` to close all windows, then start LogBlade without arguments to restore them, including their Filters and Detached windows. Each close replaces what the next start restores, so closing windows one at a time restores only the last one.
 
 LogBlade supports Windows 10 and Windows 11 on x64 processors. Release builds are self-contained and do not require a separate .NET runtime.
 
@@ -108,7 +108,7 @@ O LogBlade abre logs de texto grandes sem precisar criar um índice global de li
 .\LogBlade.exe C:\logs\aplicacao.log
 ```
 
-Para reabrir várias janelas juntas, use `.\LogBlade.exe --session A.log "B com espaços.log"`. Cada janela entra na sessão ao fechar. Inicie o LogBlade sem argumentos para restaurar as janelas salvas, incluindo os Filters e as Detached. Você pode repetir o mesmo arquivo para ter duas visualizações independentes.
+Para abrir várias janelas juntas, use `.\LogBlade.exe --session A.log "B com espaços.log"`. Você pode repetir o mesmo arquivo para ter duas visualizações independentes. Pressione `Ctrl+Shift+W` para fechar todas as janelas e inicie o LogBlade sem argumentos para restaurá-las, incluindo os Filters e as Detached. Cada fechamento substitui o que será restaurado. Por isso, ao fechar as janelas uma a uma, somente a última é restaurada.
 
 O LogBlade suporta Windows 10 e Windows 11 em processadores x64. As releases são autocontidas e não exigem uma instalação separada do .NET.
 

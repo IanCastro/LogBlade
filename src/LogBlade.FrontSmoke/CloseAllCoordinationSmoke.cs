@@ -14,12 +14,13 @@ internal static partial class Program
 {
     private static readonly NativeMethods.WindowProc CoordinationHostProc = NativeMethods.DefWindowProcW;
 
-    private static void RunCoordinationTests()
+    private static void RunCoordinationTests(string tempRoot)
     {
         Run("Close All account isolation", RunCoordinationIsolation);
         Run("Close All participant access", RunCoordinationAccess);
         Run("Close All transport and coordinator lifetime", RunCoordinationTransport);
         Run("Close All reservations in multiple viewers", RunCoordinationWindows);
+        Run("Close All shortcut", () => RunCloseAllShortcut(tempRoot));
     }
 
     private static void RunCoordinationIsolation()
@@ -136,11 +137,10 @@ internal static partial class Program
         return host;
     }
 
-    private static Process StartCoordinationProcess(string argument) =>
-        Process.Start(new ProcessStartInfo(Path.ChangeExtension(Assembly.GetExecutingAssembly().Location, ".exe"))
+    private static Process StartCoordinationProcess(params string[] arguments) =>
+        Process.Start(new ProcessStartInfo(Path.ChangeExtension(Assembly.GetExecutingAssembly().Location, ".exe"), arguments)
         {
-            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardInput = true,
-            ArgumentList = { argument }
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardInput = true
         })!;
 
     private static void RunCoordinationTransport()
@@ -152,8 +152,11 @@ internal static partial class Program
         using var released = new ManualResetEventSlim();
         bool refuse = false;
         bool fail = false;
-        Task listener = CloseAllCoordination.ListenAsync((reserve, token) =>
+        var finished = ReservationCommand.Reserve;
+        var operation = Guid.Empty;
+        Task listener = CloseAllCoordination.ListenAsync((command, id, token) =>
         {
+            bool reserve = command == ReservationCommand.Reserve;
             token.ThrowIfCancellationRequested();
             if (Volatile.Read(ref fail))
             {
@@ -171,6 +174,8 @@ internal static partial class Program
             }
             else
             {
+                finished = command;
+                operation = id;
                 held.Reset();
                 released.Set();
             }
@@ -179,8 +184,8 @@ internal static partial class Program
 
         try
         {
-            static void Coordinate(Action action, CancellationToken token = default) =>
-                CloseAllCoordination.RunAsync(_ => action(), token).GetAwaiter().GetResult();
+            static void Coordinate(Action action, CancellationToken token = default, bool close = false) =>
+                CloseAllCoordination.RunAsync(_ => action(), token, close).GetAwaiter().GetResult();
 
             AssertEqual("discover one document per process", CloseAllCoordination.FindParticipants().Single(), Environment.ProcessId);
             Coordinate(() =>
@@ -189,6 +194,16 @@ internal static partial class Program
                 AssertThrows<InvalidOperationException>("a second coordinator is refused", () => Coordinate(Unexpected));
             });
             AssertEqual("normal return waits for release", held.IsSet, false);
+            AssertEqual("a plain reservation never closes", finished, ReservationCommand.Release);
+
+            Coordinate(() => { }, close: true);
+            AssertEqual("closing reaches the reserved viewer", finished, ReservationCommand.Close);
+            Guid firstOperation = operation;
+            Coordinate(() => { }, close: true);
+            AssertEqual("each close has its own identity",
+                firstOperation != Guid.Empty && operation != Guid.Empty && operation != firstOperation, true);
+            AssertThrows<IOException>("failure before the decision", () => Coordinate(() => throw new IOException("test"), close: true));
+            AssertEqual("a failure before the decision only releases", finished, ReservationCommand.Release);
 
             Volatile.Write(ref refuse, true);
             AssertThrows<InvalidOperationException>("a refusal aborts coordination", () => Coordinate(Unexpected));
@@ -491,48 +506,48 @@ internal static partial class Program
             AssertEqual($"{name}: {message}", message.Contains(reason, StringComparison.Ordinal), true);
         }
 
-        static string Reply(Process peer) => peer.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(10))
-            .GetAwaiter().GetResult() ?? throw new InvalidOperationException("Window peer exited before replying.");
-
-        static IntPtr FindDialog(IntPtr viewer)
-        {
-            uint thread = NativeMethods.GetWindowThreadProcessId(viewer, out _);
-            var name = new char[16];
-            IntPtr dialog = IntPtr.Zero;
-            NativeMethods.EnumThreadWindows(thread, (hwnd, _) =>
-            {
-                int length = NativeMethods.GetClassNameW(hwnd, name, name.Length);
-                if (name.AsSpan(0, length).SequenceEqual("#32770") && NativeMethods.IsWindowVisible(hwnd))
-                {
-                    dialog = hwnd;
-                }
-
-                return dialog == IntPtr.Zero;
-            }, IntPtr.Zero);
-            return dialog;
-        }
-
-        static void DismissNotice(IntPtr viewer, string message)
-        {
-            IntPtr notice = IntPtr.Zero;
-            AssertEqual("notice shown: " + message, SpinWait.SpinUntil(
-                () => (notice = FindDialog(viewer)) != IntPtr.Zero, TimeSpan.FromSeconds(5)), true);
-            AssertEqual("notice belongs to the viewer", NativeMethods.GetWindow(notice, NativeMethods.GW_OWNER), viewer);
-
-            const int MessageTextId = 0xFFFF;
-            var text = new System.Text.StringBuilder(512);
-            SendMessageW(NativeMethods.GetDlgItem(notice, MessageTextId), 0x000D /* WM_GETTEXT */, new IntPtr(text.Capacity), text);
-            AssertEqual("notice order", text.ToString().StartsWith(message, StringComparison.Ordinal), true);
-            NativeMethods.PostMessageW(notice, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
-            AssertEqual("notice closed", SpinWait.SpinUntil(
-                () => !NativeMethods.IsWindow(notice), TimeSpan.FromSeconds(5)), true);
-        }
-
         void Command(Process peer, uint command)
         {
             AssertEqual("post to viewer", NativeMethods.PostMessageW(hosts[peer.Id], command, IntPtr.Zero, IntPtr.Zero), true);
             AssertEqual($"viewer {peer.Id} command {command}", Reply(peer), "ok");
         }
+    }
+
+    private static string Reply(Process peer) => peer.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(10))
+        .GetAwaiter().GetResult() ?? throw new InvalidOperationException("Window peer exited before replying.");
+
+    private static IntPtr FindDialog(IntPtr viewer)
+    {
+        uint thread = NativeMethods.GetWindowThreadProcessId(viewer, out _);
+        var name = new char[16];
+        IntPtr dialog = IntPtr.Zero;
+        NativeMethods.EnumThreadWindows(thread, (hwnd, _) =>
+        {
+            int length = NativeMethods.GetClassNameW(hwnd, name, name.Length);
+            if (name.AsSpan(0, length).SequenceEqual("#32770") && NativeMethods.IsWindowVisible(hwnd))
+            {
+                dialog = hwnd;
+            }
+
+            return dialog == IntPtr.Zero;
+        }, IntPtr.Zero);
+        return dialog;
+    }
+
+    private static void DismissNotice(IntPtr viewer, string message)
+    {
+        IntPtr notice = IntPtr.Zero;
+        AssertEqual("notice shown: " + message, SpinWait.SpinUntil(
+            () => (notice = FindDialog(viewer)) != IntPtr.Zero, TimeSpan.FromSeconds(5)), true);
+        AssertEqual("notice belongs to the viewer", NativeMethods.GetWindow(notice, NativeMethods.GW_OWNER), viewer);
+
+        const int MessageTextId = 0xFFFF;
+        var text = new System.Text.StringBuilder(512);
+        SendMessageW(NativeMethods.GetDlgItem(notice, MessageTextId), 0x000D /* WM_GETTEXT */, new IntPtr(text.Capacity), text);
+        AssertEqual("notice order", text.ToString().StartsWith(message, StringComparison.Ordinal), true);
+        NativeMethods.PostMessageW(notice, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+        AssertEqual("notice closed", SpinWait.SpinUntil(
+            () => !NativeMethods.IsWindow(notice), TimeSpan.FromSeconds(5)), true);
     }
 
     private static int RunCoordinationWindow(string tempRoot, bool useFile, bool blockPipe = false)

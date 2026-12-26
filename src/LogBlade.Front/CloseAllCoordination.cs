@@ -24,7 +24,15 @@ internal sealed class CoordinationScope(int sessionId, string userSid)
     internal string PipeName(int pid) => $"LogBlade.Coordination.{_key}.{pid}";
 }
 
-// Sent as a single byte. Values 1 and 2 are the coordinator's commands.
+// Commands and replies are sent as a single byte and use distinct values. The 16 bytes
+// after Close identify the operation, so that its windows save one session together.
+internal enum ReservationCommand : byte
+{
+    Reserve = 1,
+    Release = 2,
+    Close = 6
+}
+
 internal enum ReservationReply : byte
 {
     Accepted = 3,
@@ -34,8 +42,6 @@ internal enum ReservationReply : byte
 
 internal static class CloseAllCoordination
 {
-    private const byte Reserve = 1;
-    private const byte Release = 2;
     private const PipeOptions Options = PipeOptions.CurrentUserOnly | PipeOptions.Asynchronous;
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(5);
     internal static readonly CoordinationScope Scope = GetCurrentScope();
@@ -130,9 +136,13 @@ internal static class CloseAllCoordination
         return windows;
     }
 
+    // Throws without closing anything unless every viewer accepts the reservation.
+    internal static Task CloseAllAsync() => RunAsync(static _ => { }, close: true);
+
     // The calling viewer is also a participant. Keep its message loop available and
     // acquire and release the thread-affine mutex on the same worker.
-    internal static Task RunAsync(Action<IReadOnlyList<int>> whileReserved, CancellationToken stop = default) =>
+    internal static Task RunAsync(Action<IReadOnlyList<int>> whileReserved, CancellationToken stop = default,
+        bool close = false) =>
         Task.Run(() =>
         {
             using var mutex = OpenMutex();
@@ -147,7 +157,7 @@ internal static class CloseAllCoordination
 
             try
             {
-                ReserveAllAsync(whileReserved, stop).GetAwaiter().GetResult();
+                ReserveAllAsync(whileReserved, close, stop).GetAwaiter().GetResult();
             }
             finally
             {
@@ -167,7 +177,7 @@ internal static class CloseAllCoordination
         }
     }
 
-    private static async Task ReserveAllAsync(Action<IReadOnlyList<int>> whileReserved, CancellationToken stop)
+    private static async Task ReserveAllAsync(Action<IReadOnlyList<int>> whileReserved, bool close, CancellationToken stop)
     {
         List<(int Pid, IntPtr Hwnd)> windows = FindViewerWindows();
         int[] participants = SelectParticipants(windows);
@@ -185,12 +195,14 @@ internal static class CloseAllCoordination
             }
         }
 
-        var connections = new List<NamedPipeClientStream>();
+        var connections = new List<(int Pid, NamedPipeClientStream Pipe)>();
+        var decision = ReservationCommand.Release;
+        var operation = Guid.NewGuid();
         try
         {
             foreach (int pid in participants)
             {
-                connections.Add(await ReserveAsync(pid, stop).ConfigureAwait(false));
+                connections.Add((pid, await ReserveAsync(pid, stop).ConfigureAwait(false)));
             }
 
             stop.ThrowIfCancellationRequested();
@@ -201,11 +213,20 @@ internal static class CloseAllCoordination
 
             whileReserved(participants);
             stop.ThrowIfCancellationRequested();
+            if (close)
+            {
+                decision = ReservationCommand.Close;
+            }
         }
         finally
         {
             // A broken connection is also a release. One lost peer must not strand the others.
-            await Task.WhenAll(connections.Select(ReleaseAsync)).ConfigureAwait(false);
+            // Closing the calling viewer ends this process, so tell the others first.
+            foreach (var group in connections.ToLookup(connection => connection.Pid == Environment.ProcessId)
+                .OrderBy(group => group.Key))
+            {
+                await Task.WhenAll(group.Select(connection => FinishAsync(connection.Pipe, decision, operation))).ConfigureAwait(false);
+            }
         }
     }
 
@@ -222,7 +243,7 @@ internal static class CloseAllCoordination
                 throw new IOException("The LogBlade process changed while connecting.");
             }
 
-            await ExchangeAsync(pipe, Reserve, timeout.Token).ConfigureAwait(false);
+            await ExchangeAsync(pipe, ReservationCommand.Reserve, default, timeout.Token).ConfigureAwait(false);
             return pipe;
         }
         catch (Exception ex)
@@ -242,27 +263,35 @@ internal static class CloseAllCoordination
         }
     }
 
-    private static async Task ReleaseAsync(NamedPipeClientStream pipe)
+    private static async Task FinishAsync(NamedPipeClientStream pipe, ReservationCommand command, Guid operation)
     {
         using (pipe)
         {
             if (pipe.IsConnected)
             {
                 using var timeout = new CancellationTokenSource(RequestTimeout);
-                try { await ExchangeAsync(pipe, Release, timeout.Token).ConfigureAwait(false); }
+                try { await ExchangeAsync(pipe, command, operation, timeout.Token).ConfigureAwait(false); }
+                catch (IOException) when (command == ReservationCommand.Close)
+                {
+                    // The viewer can finish closing before its reply arrives.
+                }
                 catch (Exception ex) when (ex is IOException or OperationCanceledException)
                 {
-                    AppLog.Instance.Error("coordination.release", "disconnected", new LogField("reason", ex.Message));
+                    AppLog.Instance.Error(command == ReservationCommand.Close ? "coordination.close" : "coordination.release",
+                        "disconnected", new LogField("reason", ex.Message));
                 }
             }
         }
     }
 
-    private static async Task ExchangeAsync(PipeStream pipe, byte command, CancellationToken token)
+    private static async Task ExchangeAsync(PipeStream pipe, ReservationCommand command, Guid operation, CancellationToken token)
     {
-        await pipe.WriteAsync(new byte[] { command }, token).ConfigureAwait(false);
+        byte[] request = command == ReservationCommand.Close
+            ? [(byte)command, .. operation.ToByteArray()]
+            : [(byte)command];
+        await pipe.WriteAsync(request, token).ConfigureAwait(false);
         var reply = (ReservationReply)await ReadAsync(pipe, token).ConfigureAwait(false);
-        if (command == Reserve && reply is ReservationReply.Busy or ReservationReply.UnsavedChanges)
+        if (command == ReservationCommand.Reserve && reply is ReservationReply.Busy or ReservationReply.UnsavedChanges)
         {
             throw new InvalidOperationException(reply == ReservationReply.UnsavedChanges
                 ? "A LogBlade window has unsaved configuration changes. Save or discard them and try again."
@@ -282,8 +311,12 @@ internal static class CloseAllCoordination
         return buffer[0];
     }
 
+    private static async Task<ReservationCommand> ReadCommandAsync(PipeStream pipe, CancellationToken token) =>
+        (ReservationCommand)await ReadAsync(pipe, token).ConfigureAwait(false);
+
     // An error ends the listener. The next coordinator asks the viewer to start it again.
-    internal static async Task ListenAsync(Func<bool, CancellationToken, Task<ReservationReply>> setReserved, CancellationToken stop)
+    internal static async Task ListenAsync(
+        Func<ReservationCommand, Guid, CancellationToken, Task<ReservationReply>> handle, CancellationToken stop)
     {
         while (!stop.IsCancellationRequested)
         {
@@ -294,7 +327,7 @@ internal static class CloseAllCoordination
                 try
                 {
                     await pipe.WaitForConnectionAsync(stop).ConfigureAwait(false);
-                    await ServeAsync(pipe, setReserved, stop).ConfigureAwait(false);
+                    await ServeAsync(pipe, handle, stop).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is IOException or InvalidOperationException or ArgumentException
                     or Win32Exception or OperationCanceledException or UnauthorizedAccessException)
@@ -316,7 +349,7 @@ internal static class CloseAllCoordination
     }
 
     private static async Task ServeAsync(NamedPipeServerStream pipe,
-        Func<bool, CancellationToken, Task<ReservationReply>> setReserved, CancellationToken stop)
+        Func<ReservationCommand, Guid, CancellationToken, Task<ReservationReply>> handle, CancellationToken stop)
     {
         if (!NativeMethods.GetNamedPipeClientProcessId(pipe.SafePipeHandle, out uint client) || !IsParticipant((int)client))
         {
@@ -325,12 +358,12 @@ internal static class CloseAllCoordination
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
         timeout.CancelAfter(RequestTimeout);
-        if (await ReadAsync(pipe, timeout.Token).ConfigureAwait(false) != Reserve)
+        if (await ReadCommandAsync(pipe, timeout.Token).ConfigureAwait(false) != ReservationCommand.Reserve)
         {
             return;
         }
 
-        ReservationReply reply = await setReserved(true, timeout.Token).ConfigureAwait(false);
+        ReservationReply reply = await handle(ReservationCommand.Reserve, default, timeout.Token).ConfigureAwait(false);
         if (reply != ReservationReply.Accepted)
         {
             await pipe.WriteAsync(new[] { (byte)reply }, timeout.Token).ConfigureAwait(false);
@@ -338,17 +371,30 @@ internal static class CloseAllCoordination
         }
 
         // One connection owns one reservation. No timeout on the decision itself.
+        // Only a received command closes the viewer. Losing the coordinator releases it.
+        var decision = ReservationCommand.Release;
+        Guid operation = default;
         try
         {
             await pipe.WriteAsync(new[] { (byte)ReservationReply.Accepted }, timeout.Token).ConfigureAwait(false);
-            if (await ReadAsync(pipe, stop).ConfigureAwait(false) != Release)
+            ReservationCommand received = await ReadCommandAsync(pipe, stop).ConfigureAwait(false);
+            if (received is not (ReservationCommand.Release or ReservationCommand.Close))
             {
                 return;
             }
+
+            if (received == ReservationCommand.Close)
+            {
+                var id = new byte[16];
+                await pipe.ReadExactlyAsync(id, stop).ConfigureAwait(false);
+                operation = new Guid(id);
+            }
+
+            decision = received;
         }
         finally
         {
-            await setReserved(false, stop).ConfigureAwait(false);
+            await handle(decision, operation, stop).ConfigureAwait(false);
         }
 
         await pipe.WriteAsync(new[] { (byte)ReservationReply.Accepted }, stop).ConfigureAwait(false);

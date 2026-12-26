@@ -13,6 +13,9 @@ internal sealed class DocumentSessionBatch
     public required string Id { get; init; }
     public required List<DocumentSessionEntry> Entries { get; init; }
 
+    // Identifies the Close All operation that saved the entries. Null after a single close.
+    public string? Group { get; set; }
+
     // Preserve metadata written by the batch producer, including its per-session decisions.
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? Metadata { get; set; }
@@ -22,7 +25,8 @@ internal sealed record DocumentSessionEntry(
     string Id, LastOpenedFileState File, int ClaimProcessId = 0, long ClaimProcessStart = 0)
 {
     internal bool Matches(DocumentSessionEntry expected) =>
-        Id == expected.Id && File.FilePath == expected.File.FilePath && File.SessionId == expected.File.SessionId;
+        Id == expected.Id && File.FilePath == expected.File.FilePath && File.SessionId == expected.File.SessionId &&
+        ClaimProcessId == expected.ClaimProcessId && ClaimProcessStart == expected.ClaimProcessStart;
 
     internal bool IsClaimed => ClaimProcessId > 0 && ClaimProcessStart > 0 &&
         ProcessStart(ClaimProcessId) == ClaimProcessStart;
@@ -83,32 +87,89 @@ internal sealed class DocumentSessionStore(string path)
         }
     }
 
-    internal DocumentSessionEntry? TryClaim(string batchId, DocumentSessionEntry expected)
+    internal DocumentSessionEntry? TryClaim(string batchId, DocumentSessionEntry expected) =>
+        TryClaim(batchId, [expected]).SingleOrDefault();
+
+    // Claims only entries that did not change since they were read, including their claim.
+    // A child uses this to take over the entry that its parent holds.
+    internal List<DocumentSessionEntry> TryClaim(string batchId, IReadOnlyCollection<DocumentSessionEntry> expected)
     {
-        DocumentSessionEntry? claimed = null;
+        var claimed = new List<DocumentSessionEntry>();
         Update(batch =>
         {
-            int index = batch.Entries.FindIndex(entry => entry.Matches(expected));
-            if (batch.Id != batchId || index < 0 || batch.Entries[index].IsClaimed)
+            bool changed = false;
+            for (int i = 0; batch.Id == batchId && i < batch.Entries.Count; i++)
             {
-                return false;
+                DocumentSessionEntry entry = batch.Entries[i];
+                if (expected.Any(entry.Matches))
+                {
+                    DocumentSessionEntry claim = entry.Claim();
+                    changed |= !entry.Matches(claim);
+                    batch.Entries[i] = claim;
+                    claimed.Add(claim);
+                }
             }
 
-            claimed = batch.Entries[index].Claim();
-            batch.Entries[index] = claimed;
-            return true;
+            return changed;
         });
         return claimed;
     }
 
+    internal void Release(IReadOnlyCollection<DocumentSessionEntry> claims) => Update(batch => Release(batch, claims));
+
+    private static bool Release(DocumentSessionBatch batch, IReadOnlyCollection<DocumentSessionEntry> claims)
+    {
+        bool changed = false;
+        for (int i = 0; i < batch.Entries.Count; i++)
+        {
+            DocumentSessionEntry entry = batch.Entries[i];
+            if (claims.Any(claim => Owns(entry, claim)))
+            {
+                batch.Entries[i] = entry with { ClaimProcessId = 0, ClaimProcessStart = 0 };
+                changed = true;
+            }
+        }
+
+        return changed;
+    }
+
     internal void DiscardMissing(string batchId, IReadOnlyCollection<DocumentSessionEntry> missing) =>
-        Update(batch => batch.Id == batchId &&
-            batch.Entries.RemoveAll(entry => missing.Any(entry.Matches) && !entry.IsClaimed) > 0);
+        Update(batch => batch.Id == batchId && batch.Entries.RemoveAll(entry => missing.Any(entry.Matches)) > 0);
 
     internal bool Consume(DocumentSessionEntry claim) =>
         Update(batch => batch.Entries.RemoveAll(entry => Owns(entry, claim)) > 0);
 
-    internal bool SaveWindow(DocumentSessionEntry? claim, LastOpenedFileState snapshot) =>
+    // Each close replaces what the next start restores. Windows closed by the same
+    // Close All operation share a group: the first one replaces and the others join it.
+    // Claimed entries belong to windows that are still opening, so they always stay.
+    private static bool ReplacePending(DocumentSessionBatch batch, string? group, string? keepId = null)
+    {
+        if (group is not null && batch.Group == group)
+        {
+            return false;
+        }
+
+        bool changed = batch.Group != group;
+        batch.Group = group;
+        return batch.Entries.RemoveAll(entry => entry.Id != keepId && !entry.IsClaimed) > 0 || changed;
+    }
+
+    internal bool DiscardPending() => Update(batch => ReplacePending(batch, group: null));
+
+    // A window closed before choosing its entry adds everything it holds to the group.
+    internal bool KeepPending(IReadOnlyCollection<DocumentSessionEntry> claims, string group) =>
+        Update(batch =>
+        {
+            if (!batch.Entries.Any(entry => claims.Any(claim => Owns(entry, claim))))
+            {
+                return false;
+            }
+
+            ReplacePending(batch, group);
+            return Release(batch, claims);
+        });
+
+    internal bool SaveWindow(DocumentSessionEntry? claim, LastOpenedFileState snapshot, string? group = null) =>
         Update(batch =>
         {
             string id = claim?.Id ?? Guid.NewGuid().ToString("N");
@@ -118,6 +179,8 @@ internal sealed class DocumentSessionStore(string path)
                 return false;
             }
 
+            ReplacePending(batch, group, id);
+            index = batch.Entries.FindIndex(entry => entry.Id == id);
             // Even an unchanged snapshot returned while opening is a new generation.
             var returned = new DocumentSessionEntry(id, snapshot with { SessionId = Guid.NewGuid().ToString("N") });
             if (index >= 0)
@@ -133,8 +196,7 @@ internal sealed class DocumentSessionStore(string path)
         });
 
     private static bool Owns(DocumentSessionEntry entry, DocumentSessionEntry claim) =>
-        entry.Matches(claim) && entry.ClaimProcessId == Environment.ProcessId &&
-        entry.ClaimProcessId == claim.ClaimProcessId && entry.ClaimProcessStart == claim.ClaimProcessStart;
+        entry.Matches(claim) && entry.ClaimProcessId == Environment.ProcessId;
 
     private bool Update(Func<DocumentSessionBatch, bool> change) =>
         WindowStateStore.WithWriteLock(path, () =>

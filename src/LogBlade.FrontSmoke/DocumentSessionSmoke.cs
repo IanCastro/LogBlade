@@ -57,6 +57,8 @@ internal static partial class Program
         return id;
     }
 
+    private const string SharedClose = "shared-close";
+
     private static void RunDocumentSessionStore(string tempRoot)
     {
         string path = Path.Combine(tempRoot, "document-batch.json");
@@ -85,14 +87,23 @@ internal static partial class Program
         AssertEqual("window consumes only its own entry", store.Consume(first), true);
         AssertEqual("second window still pending", store.Read()!.Entries.Single().Id, b.Id);
         AssertEqual("return captured session", store.SaveWindow(first, first.File), true);
+        AssertEqual("closing one window replaces the pending ones", store.Read()!.Entries.Single().Id, a.Id);
         AssertEqual("a delayed child cannot claim a newer snapshot", store.TryClaim(batchId, a), null);
         AssertEqual("a stale window cannot overwrite the newer snapshot", store.SaveWindow(first, b.File), false);
         store.DiscardMissing(batchId, [a]);
-        AssertEqual("a delayed missing-file check cannot remove a newer snapshot", store.Read()!.Entries.Count, 2);
+        AssertEqual("a delayed missing-file check cannot remove a newer snapshot", store.Read()!.Entries.Count, 1);
+
+        store.SaveWindow(null, a.File, "earlier");
+        store.SaveWindow(b, b.File, SharedClose);
+        AssertEqual("closing all replaces an earlier close", store.Read()!.Entries.Single().Id, b.Id);
+        store.SaveWindow(a, a.File, SharedClose);
         DocumentSessionBatch current = store.Read()!;
+        AssertEqual("windows closed together are saved together", current.Entries.Count, 2);
         AssertEqual("preserve batch identity", current.Id, batchId);
         AssertEqual("preserve producer metadata", current.Metadata!["CommittedOperations"].GetProperty("Desktop").GetString(), "old-decision");
 
+        // The first process holds every entry until each child takes over its own.
+        AssertEqual("hold both entries", store.TryClaim(batchId, current.Entries).Count, 2);
         Race(a.Id, a.Id, 1);
         Race(a.Id, b.Id, 2);
         var restored = store.Read()!.Entries.ToDictionary(entry => entry.Id);
@@ -105,6 +116,21 @@ internal static partial class Program
             AssertEqual("Filters, Detached and layout survive", actual.File.Session!.Value.GetRawText(),
                 current.Entries.Single(entry => entry.Id == expected.Id).File.Session!.Value.GetRawText());
         }
+
+        // Entries of windows that are still opening survive every kind of close.
+        batchId = WriteDocumentBatch(path, a, b);
+        var opening = store.TryClaim(batchId, b)!;
+        store.SaveWindow(null, a.File);
+        AssertEqual("a single close keeps the opening window",
+            store.Read()!.Entries.Count == 2 && store.Read()!.Entries.Any(opening.Matches), true);
+        store.DiscardPending();
+        AssertEqual("only the opening window remains", store.Read()!.Entries.Single().Matches(opening), true);
+        store.SaveWindow(null, a.File, SharedClose);
+        AssertEqual("the opening window joins the group", store.KeepPending([opening], SharedClose), true);
+        AssertEqual("both are available to the next start", store.Read()!.Entries.Count(entry => !entry.IsClaimed), 2);
+        AssertEqual("a released entry cannot be kept again", store.KeepPending([opening], "later"), false);
+        store.DiscardPending();
+        AssertEqual("nothing is left to restore", store.Read()!.Entries.Count, 0);
 
         WriteDocumentBatch(path, a, a);
         AssertThrows<JsonException>("duplicate window IDs are rejected", () => store.Read());
@@ -225,12 +251,23 @@ internal static partial class Program
         AssertEqual("discovery for partial launch", partial.Ready.Wait(5000), true);
         var warnings = new List<string>();
         int count = 0;
-        var parent = partial.Complete(warnings.Add, argument => ++count == 1
-            ? new FileWindowLaunchResult(false, 0, "test", "launch failed") : CaptureLaunch(argument))!;
+        string? failedId = null;
+        // Files are checked in parallel, so the first child to launch is not always the same entry.
+        var parent = partial.Complete(warnings.Add, argument =>
+        {
+            if (++count > 1)
+            {
+                return CaptureLaunch(argument);
+            }
+
+            failedId = argument.Split(':')[1];
+            return new FileWindowLaunchResult(false, 0, "test", "launch failed");
+        })!;
         AssertEqual("failed child reported once", warnings.Count, 1);
         AssertEqual("the remaining child is still launched", count, 2);
         store.Consume(parent);
-        AssertEqual("the failed child remains available", store.Read()!.Entries.Count(entry => !entry.IsClaimed), 2);
+        AssertEqual("only the failed child is available to another start",
+            store.Read()!.Entries.Single(entry => !entry.IsClaimed).Id, failedId);
 
         FileWindowLaunchResult CaptureLaunch(string argument)
         {
@@ -246,6 +283,8 @@ internal static partial class Program
     {
         Restore,
         CloseWhileLoading,
+        CloseAllDuringDiscovery,
+        CloseAllAfterFailedHold,
         ReplaceFile,
         OpenBeforeDiscovery,
         OpenWhileReading,
@@ -297,16 +336,19 @@ internal static partial class Program
         AssertSequence("session path with spaces stays one argument", launched[0], "--session", replacement);
         AssertSequence("a repeated path opens a separate window", launched[1], "--session", file);
         AssertEqual("opening does not save until the window closes", store.Read(), null);
-        CheckViewer(fresh: source);
+        CheckViewer(fresh: source, closeGroup: SharedClose);
         foreach (string[] arguments in launched)
         {
-            CheckViewer(fresh: DocumentSessionStartup.OpenFiles(arguments, message => throw new InvalidOperationException(message)));
+            CheckViewer(fresh: DocumentSessionStartup.OpenFiles(arguments, message => throw new InvalidOperationException(message)),
+                closeGroup: SharedClose);
         }
 
         var created = store.Read()!.Entries;
         AssertEqual("three separate windows saved", created.Select(item => item.Id).Distinct().Count(), 3);
         AssertEqual("two different entries for the same file", created.Count(item => item.File.FilePath == file), 2);
         AssertEqual("a new session uses automatic parser selection", created.All(item => item.File.ParserRuleId == automatic.Id), true);
+        CheckViewer(fresh: source);
+        AssertEqual("closing a session window alone replaces the group", store.Read()!.Entries.Single().File.FilePath, file);
 
         var entry = SessionEntry(file, "second", 7);
         entry = entry with { File = entry.File with { ParserRuleId = renamed.Id } };
@@ -325,6 +367,15 @@ internal static partial class Program
         AssertEqual("successful replacement is returned instead", store.Read()!.Entries.Single().File.FilePath, replacement);
         CheckViewer(SessionAction.OpenBeforeDiscovery);
         AssertEqual("opening explicitly during discovery does not consume a session", store.Read()!.Entries.Single().File.FilePath, replacement);
+
+        foreach (var action in new[] { SessionAction.CloseAllDuringDiscovery, SessionAction.CloseAllAfterFailedHold })
+        {
+            WriteDocumentBatch(path, entry);
+            CheckViewer(action);
+            AssertEqual($"{action}: closing all keeps the window that was still opening",
+                string.Join("|", store.Read()!.Entries.Where(item => !item.IsClaimed).Select(item => item.File.FilePath).Order()),
+                string.Join("|", new[] { file, replacement }.Order()));
+        }
 
         WriteDocumentBatch(path, entry);
         CheckViewer(SessionAction.CancelOpen);
@@ -439,11 +490,13 @@ internal static partial class Program
         }.ToJson();
 
         void CheckViewer(SessionAction action = SessionAction.Restore, LogContentSource? fresh = null,
-            string? expectedRow = "Renamed:second")
+            string? expectedRow = "Renamed:second", string? closeGroup = null)
         {
             using var gate = new ManualResetEventSlim();
             var viewer = new ViewerWindow(fresh ?? LogContentSource.FromMemory("Untitled", []),
                 ThemeSettingsStore.DefaultThemeName, parserRulesPath: rules, documentSessionStore: fresh is null ? null : store);
+            // Saving the session also clears the individual file. Never touch the user's state.
+            Field("_windowStatePath").SetValue(viewer, path + ".window");
             var host = NativeMethods.CreateWindowExW(0, "STATIC", "", NativeMethods.WS_OVERLAPPEDWINDOW,
                 -10000, -10000, 900, 640, IntPtr.Zero, IntPtr.Zero, NativeMethods.GetModuleHandleW(null), IntPtr.Zero);
             AssertEqual("session viewer host created", host != IntPtr.Zero, true);
@@ -472,6 +525,7 @@ internal static partial class Program
                         AssertEqual("explicit opens use the current parser", Reader()!.CurrentRows[0], "Renamed:first");
                     }
 
+                    Field("_closeAllGroup").SetValue(viewer, closeGroup);
                     AssertEqual("new session window saves on normal close", Invoke("TrySaveDocumentSession"), true);
                     return;
                 }
@@ -479,7 +533,11 @@ internal static partial class Program
                 var batch = store.Read()!;
                 var pending = batch.Entries.Single();
                 bool child = action is SessionAction.MissingChild or SessionAction.ReplaceMissingChild;
-                string[] args = child ? [$"--restore-document={batch.Id}:{pending.Id}:{pending.File.SessionId}"] : [];
+                string[] args = child ? [$"--restore-document={batch.Id}:{pending.Id}:{pending.File.SessionId}:{pending.ClaimProcessId}"] : [];
+                // A reader that blocks replacing the file makes the first claim fail.
+                using var blocked = action == SessionAction.CloseAllAfterFailedHold
+                    ? new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read)
+                    : null;
                 var startup = DocumentSessionStartup.Begin(args, store, _ =>
                 {
                     gate.Wait();
@@ -490,6 +548,25 @@ internal static partial class Program
                 Invoke("ShowInitialWindow", NativeMethods.SW_SHOWNOACTIVATE);
                 AssertEqual("the host is usable before discovery finishes", startup.Ready.IsCompleted, false);
                 CheckControls(false);
+                if (blocked is not null)
+                {
+                    AssertEqual("the first claim failed", store.Read()!.Entries.Single().IsClaimed, false);
+                    AssertEqual("closing all is refused while the entry is not held", Invoke("TryReserveWindows"), ReservationReply.Busy);
+                    AssertEqual("a refusal leaves the window usable", NativeMethods.IsWindowEnabled(host), true);
+                    blocked.Dispose();
+                    AssertEqual("closing all holds the entry first", Invoke("TryReserveWindows"), ReservationReply.Accepted);
+                    Invoke("ReleaseWindows", (object)null!);
+                }
+
+                AssertEqual("a second start cannot restore the same window", DocumentSessionStartup.Begin([], store), null);
+                if (action is SessionAction.CloseAllDuringDiscovery or SessionAction.CloseAllAfterFailedHold)
+                {
+                    store.SaveWindow(null, new LastOpenedFileState(replacement, null), SharedClose);
+                    Field("_closeAllGroup").SetValue(viewer, SharedClose);
+                    AssertEqual("close all during discovery", Invoke("TrySaveDocumentSession"), true);
+                    Field("_closing").SetValue(viewer, true);
+                    return;
+                }
 
                 void ShowPicker() => Invoke("PauseDocumentRestore");
                 void ClosePicker() => Invoke("EndRestorePause", false);
@@ -502,7 +579,7 @@ internal static partial class Program
                     {
                         // The probe is done, but its window message has not been dispatched yet.
                         ClosePicker();
-                        AssertEqual("closing a picker cannot claim an undispatched session", store.Read()!.Entries.Single().IsClaimed, false);
+                        AssertEqual("closing a picker cannot present an undispatched session", Field("_restoredEntry").GetValue(viewer), null);
                         ShowPicker();
                     }
                     Invoke("BeginInitialOpen");
@@ -512,10 +589,11 @@ internal static partial class Program
                 {
                     ShowPicker();
                     FinishDiscovery();
-                    AssertEqual("the picker defers discovery", store.Read()!.Entries.Single().IsClaimed, false);
+                    AssertEqual("the picker defers discovery", Field("_restoredEntry").GetValue(viewer), null);
                     if (action != SessionAction.CancelOpen)
                     {
                         OpenExplicitly();
+                        AssertEqual("another start can restore the replaced session", store.Read()!.Entries.Single().IsClaimed, false);
                     }
 
                     ClosePicker();
@@ -928,7 +1006,10 @@ internal static partial class Program
                     AssertEqual($"{action}: S without Ctrl passes through (Shift={shift})", Shortcut(NativeMethods.VK_S, false, shift), false);
                 }
 
-                AssertEqual($"{action}: Ctrl+Shift+W passes through", Shortcut(NativeMethods.VK_W, true, true), false);
+                // Hold the operation so that this check only covers the routing of the key.
+                Field("_closeAllRunning").SetValue(viewer, 1);
+                AssertEqual($"{action}: Ctrl+Shift+W is handled", Shortcut(NativeMethods.VK_W, true, true), true);
+                Field("_closeAllRunning").SetValue(viewer, 0);
                 AssertEqual($"{action}: Ctrl+Alt+W passes through", Shortcut(NativeMethods.VK_W, true, false, alt: true), false);
                 AssertEqual($"{action}: Ctrl+W still works", Shortcut(NativeMethods.VK_W, true, false), true);
                 AssertEqual($"{action}: Ctrl+W requests a close", PeekMessageW(out _, host, NativeMethods.WM_CLOSE, NativeMethods.WM_CLOSE, 1), true);
@@ -1032,7 +1113,7 @@ internal static partial class Program
 
         if (store.TryClaim(batch.Id, entry) is { } claim)
         {
-            if (!store.Consume(claim) || !store.SaveWindow(claim, claim.File))
+            if (!store.Consume(claim) || !store.SaveWindow(claim, claim.File, SharedClose))
             {
                 return 1;
             }

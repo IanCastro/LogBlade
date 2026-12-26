@@ -139,6 +139,8 @@ internal static partial class Program
             var viewer = new ViewerWindow(LogContentSource.FromFile(entry.File.FilePath),
                 ThemeSettingsStore.DefaultThemeName, documentSessionStore: store);
             typeof(ViewerWindow).GetField("_hwnd", instance)!.SetValue(viewer, owner);
+            // Saving the session also clears the individual file. Never touch the user's state.
+            typeof(ViewerWindow).GetField("_windowStatePath", instance)!.SetValue(viewer, path + ".window");
             typeof(ViewerWindow).GetField("_restoredEntry", instance)!.SetValue(viewer, entry);
             var save = typeof(ViewerWindow).GetMethod("TrySaveDocumentSession", instance)!.CreateDelegate<Func<bool>>(viewer);
 
@@ -166,9 +168,7 @@ internal static partial class Program
                 Press(dialog, NativeMethods.VK_TAB);
                 Press(dialog, NativeMethods.VK_RETURN);
             }, save);
-            var entries = store.Read()!.Entries;
-            AssertEqual("retry keeps the pending window", entries.Single(item => item.Id == pending.Id).Matches(pending), true);
-            AssertEqual("retry saves this window exactly once", entries.Count(item => item.Id == entry.Id), 1);
+            AssertEqual("retry replaces the pending window with this one", store.Read()!.Entries.Single().Id, entry.Id);
         }
 
         void Check(string name, UnsavedConfigurationChoice expected, Action<IntPtr> choose) =>

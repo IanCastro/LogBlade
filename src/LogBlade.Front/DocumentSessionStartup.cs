@@ -11,16 +11,18 @@ internal sealed class DocumentSessionStartup
     internal DocumentSessionStore Store { get; }
     private readonly string _batchId;
     private readonly (DocumentSessionEntry Entry, Task<bool> Available)[] _checks;
+    private bool _held;
 
     internal bool IsChild { get; }
     internal Task Ready { get; }
 
-    private DocumentSessionStartup(DocumentSessionStore store, string batchId, bool child,
+    private DocumentSessionStartup(DocumentSessionStore store, string batchId, bool child, bool held,
         IEnumerable<DocumentSessionEntry> entries, Func<string, bool> canRestore)
     {
         Store = store;
         _batchId = batchId;
         IsChild = child;
+        _held = held;
         _checks = entries.Select(entry => (entry, Task.Run(() => canRestore(entry.File.FilePath)))).ToArray();
         Ready = WaitForFirstFile();
     }
@@ -61,14 +63,78 @@ internal sealed class DocumentSessionStartup
             return null;
         }
 
-        var entries = batch.Entries.Where(entry =>
-            (!child || Argument(batch.Id, entry) == args[0]) && !entry.IsClaimed).ToArray();
-        return entries.Length == 0 ? null :
-            new DocumentSessionStartup(store, batch.Id, child, entries, canRestore ?? CanRestore);
+        IReadOnlyCollection<DocumentSessionEntry> entries = batch.Entries.Where(entry =>
+            child ? Argument(batch.Id, entry) == args[0] : !entry.IsClaimed).ToArray();
+        bool held = false;
+        if (entries.Count != 0)
+        {
+            try
+            {
+                // Hold the entries, so that another window closing meanwhile does not replace them.
+                entries = store.TryClaim(batch.Id, entries);
+                held = true;
+            }
+            catch (Exception ex) when (IsSessionError(ex))
+            {
+                // Complete claims again before using an entry, and TryHold before closing all.
+                AppLog.Instance.Error("document_session.hold", "failed", new LogField("reason", ex.Message));
+            }
+        }
+
+        return entries.Count == 0 ? null :
+            new DocumentSessionStartup(store, batch.Id, child, held, entries, canRestore ?? CanRestore);
     }
 
+    // Repeats a claim that failed at startup. Use it only before Complete, which passes
+    // entries on to other windows.
+    internal bool TryHold()
+    {
+        if (_held)
+        {
+            return true;
+        }
+
+        try
+        {
+            // An entry that is not returned has already changed and belongs to another window.
+            foreach (DocumentSessionEntry claim in Store.TryClaim(_batchId, Entries))
+            {
+                _checks[Array.FindIndex(_checks, check => check.Entry.Id == claim.Id)].Entry = claim;
+            }
+
+            _held = true;
+        }
+        catch (Exception ex) when (IsSessionError(ex))
+        {
+            AppLog.Instance.Error("document_session.hold", "failed", new LogField("reason", ex.Message));
+        }
+
+        return _held;
+    }
+
+    // The process holding the entry is part of the request, so only its child can take it over.
     private static string Argument(string batchId, DocumentSessionEntry entry) =>
-        $"{ArgumentPrefix}{batchId}:{entry.Id}:{entry.File.SessionId}";
+        $"{ArgumentPrefix}{batchId}:{entry.Id}:{entry.File.SessionId}:{entry.ClaimProcessId}";
+
+    private DocumentSessionEntry[] Entries => _checks.Select(item => item.Entry).ToArray();
+
+    internal bool KeepPending(string group) => Store.KeepPending(Entries, group);
+
+    // Entries that this process did not restore become available to the next start.
+    internal void Release() => Release(Entries);
+
+    private void Release(IReadOnlyCollection<DocumentSessionEntry> entries)
+    {
+        try
+        {
+            Store.Release(entries);
+        }
+        catch (Exception ex) when (IsSessionError(ex))
+        {
+            // The entries become available when this process ends.
+            AppLog.Instance.Error("document_session.release", "failed", new LogField("reason", ex.Message));
+        }
+    }
 
     private async Task WaitForFirstFile()
     {
@@ -135,6 +201,7 @@ internal sealed class DocumentSessionStartup
             return null;
         }
 
+        var failed = new List<DocumentSessionEntry>();
         foreach (var entry in siblings)
         {
             string argument = Argument(_batchId, entry);
@@ -144,7 +211,13 @@ internal sealed class DocumentSessionStartup
             if (!result.Success)
             {
                 warn($"Could not open {entry.File.FilePath}: {result.ErrorMessage}");
+                failed.Add(entry);
             }
+        }
+
+        if (failed.Count != 0)
+        {
+            Release(failed);
         }
 
         return claim;

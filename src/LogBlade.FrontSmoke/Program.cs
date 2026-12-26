@@ -40,6 +40,11 @@ internal static partial class Program
                     return RunCoordinationWindow(tempRoot, useFile: false);
                 case ["--coordination-file-window"]:
                     return RunCoordinationWindow(tempRoot, useFile: true);
+                case ["--close-all-shortcut"]:
+                    RunCloseAllShortcut(tempRoot);
+                    return 0;
+                case ["--close-all-window", string session, string log]:
+                    return RunCloseAllPeer(tempRoot, session, log);
                 case ["--coordination-blocked-window"]:
                     return RunCoordinationWindow(tempRoot, useFile: false, blockPipe: true);
                 case ["--parser-identity"]:
@@ -64,7 +69,7 @@ internal static partial class Program
                     RunDocumentSessionTests(tempRoot);
                     return 0;
                 case ["--close-all-coordination"]:
-                    RunCoordinationTests();
+                    RunCoordinationTests(tempRoot);
                     return 0;
             }
 
@@ -121,7 +126,7 @@ internal static partial class Program
             RunWindowStateTests(tempRoot);
             Run("saved file session", () => RunSavedFileSession(tempRoot));
             RunDocumentSessionTests(tempRoot);
-            RunCoordinationTests();
+            RunCoordinationTests(tempRoot);
             Run("restored Detached filter controls", () => RunRestoredDetachedFilterControls(tempRoot));
             Run("startup content selection", RunStartupContentSelection);
             Run("application settings store", () => RunApplicationSettingsStore(tempRoot));

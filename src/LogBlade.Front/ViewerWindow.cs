@@ -186,6 +186,8 @@ internal sealed partial class ViewerWindow
     private bool _memoryEditDrainPosted;
     private LastOpenedFileState? _lastSuccessfullyOpenedFileState;
     private LastOpenedFileState? _savedFileStateToConsumeOnInitialOpen;
+    // Closing all windows saves this one if no file has loaded, because the other windows clear its candidate.
+    private readonly LastOpenedFileState? _individualFileToRestore;
     private bool _currentContentLoadedSuccessfully;
     private ContentFileSizeState _contentFileSize;
     private string _configuredThemeName;
@@ -219,6 +221,7 @@ internal sealed partial class ViewerWindow
     private bool _exportWindowOpen;
     private bool _resourcesDisposed;
     private bool _windowStateSaved;
+    private readonly string _windowStatePath = WindowStateStore.StorePath;
     private readonly WindowFocusRestore _focusRestore = new();
     private bool _updatingParserCombo;
     private bool _updatingSearchControls;
@@ -636,6 +639,7 @@ internal sealed partial class ViewerWindow
         _parserRulesPath = parserRulesPath ?? DisplayParserRuleStore.StorePath;
         _documentSessionStore = documentSessionStore;
         _savedFileStateToConsumeOnInitialOpen = savedFileStateToConsumeOnInitialOpen;
+        _individualFileToRestore = savedFileStateToConsumeOnInitialOpen;
         _startupFileSession = SavedFileSession.FromJson(savedFileStateToConsumeOnInitialOpen?.Session);
         _contentFileSize = contentSource.IsFile
             ? default
@@ -906,6 +910,9 @@ internal sealed partial class ViewerWindow
                 case NativeMethods.WM_APP_COORDINATION_LISTEN:
                     self.ResumeCoordinationListener();
                     return IntPtr.Zero;
+                case NativeMethods.WM_APP_CLOSE_ALL_FAILED:
+                    self.ShowCloseAllError();
+                    return IntPtr.Zero;
                 case NativeMethods.WM_APP_RESERVATION_RELEASED:
                     self.ResumeAfterReservation();
                     return IntPtr.Zero;
@@ -948,6 +955,7 @@ internal sealed partial class ViewerWindow
                         AuxiliaryWindowRegistry.TryCloseTopConfigurationWindow();
                     if (configurationClose == ConfigurationWindowCloseResult.KeptOpen)
                     {
+                        self.EndCloseAll();
                         return IntPtr.Zero;
                     }
 
@@ -959,6 +967,7 @@ internal sealed partial class ViewerWindow
 
                     if (!self.TrySaveDocumentSession())
                     {
+                        self.EndCloseAll();
                         return IntPtr.Zero;
                     }
 
@@ -1878,7 +1887,7 @@ internal sealed partial class ViewerWindow
         int key = message.wParam.ToInt32();
         if (key == NativeMethods.VK_W)
         {
-            if (!control || shift || alt || _hwnd == IntPtr.Zero || message.hwnd == IntPtr.Zero ||
+            if (!control || alt || _hwnd == IntPtr.Zero || message.hwnd == IntPtr.Zero ||
                 (!IsViewerShortcutTarget(message.hwnd) &&
                     !AuxiliaryWindowRegistry.IsConfigurationControl(_hwnd, message.hwnd)))
             {
@@ -1887,7 +1896,14 @@ internal sealed partial class ViewerWindow
 
             if ((message.lParam.ToInt64() & NativeMethods.KEYDOWN_PREVIOUS_STATE) == 0)
             {
-                NativeMethods.PostMessageW(_hwnd, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+                if (shift)
+                {
+                    RequestCloseAll(message.hwnd);
+                }
+                else
+                {
+                    NativeMethods.PostMessageW(_hwnd, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+                }
             }
 
             return true;
@@ -3728,7 +3744,7 @@ internal sealed partial class ViewerWindow
 
         if (ShouldDeferOpen)
         {
-            result.DeferredByReservation |= _windowReservation is not null;
+            result.DeferredByReservation |= _windowReservation is not null || _closeAllPending;
             _deferredRestoreResult = result;
             return;
         }
@@ -4023,23 +4039,67 @@ internal sealed partial class ViewerWindow
 
         _windowStateSaved = true;
         WindowStateSettings settings = WindowStateStore.CapturePlacement(_hwnd)
-            ?? WindowStateStore.Load()
+            ?? WindowStateStore.Load(_windowStatePath)
             ?? new WindowStateSettings();
         try
         {
             CaptureCurrentSuccessfulFileState(settings);
-            WindowStateStore.SavePreservingLastOpenedFileState(
-                settings,
-                _lastSuccessfullyOpenedFileState);
+            WithRestoreStateLock(() =>
+            {
+                WindowStateStore.SavePreservingLastOpenedFileState(
+                    _windowStatePath,
+                    settings,
+                    _lastSuccessfullyOpenedFileState);
+                if (_lastSuccessfullyOpenedFileState is not null)
+                {
+                    DiscardPendingSession();
+                }
+
+                return true;
+            });
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             AppLog.Instance.Error(
                 "window.state.save_failed",
                 "failed",
-                new LogField("path", WindowStateStore.StorePath),
+                new LogField("path", _windowStatePath),
                 new LogField("type", ex.GetType().FullName ?? ex.GetType().Name),
                 new LogField("reason", ex.Message));
+        }
+    }
+
+    // Each step changes a different file. Without one lock over both, two windows
+    // closing together can each clear what the other has just saved.
+    private bool WithRestoreStateLock(Func<bool> replace) =>
+        WindowStateStore.WithWriteLock(_windowStatePath, replace, "Global\\LogBlade.RestoreState.");
+
+    // The next start uses the session first and then the individual candidate. Each close
+    // replaces both, but only after its own state is saved.
+    private void ClearIndividualCandidate()
+    {
+        try
+        {
+            if (WindowStateStore.LoadLastOpenedFileState(_windowStatePath) is { } candidate)
+            {
+                WindowStateStore.ClearLastOpenedFileStateIfMatches(_windowStatePath, candidate);
+            }
+        }
+        catch (Exception ex) when (DocumentSessionStartup.IsSessionError(ex))
+        {
+            AppLog.Instance.Error("window.state.file_clear_failed", "failed", new LogField("reason", ex.Message));
+        }
+    }
+
+    private void DiscardPendingSession()
+    {
+        try
+        {
+            new DocumentSessionStore(_documentSessionPath).DiscardPending();
+        }
+        catch (Exception ex) when (DocumentSessionStartup.IsSessionError(ex))
+        {
+            AppLog.Instance.Error("document_session.discard", "failed", new LogField("reason", ex.Message));
         }
     }
 

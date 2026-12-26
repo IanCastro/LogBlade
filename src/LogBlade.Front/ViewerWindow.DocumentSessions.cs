@@ -33,6 +33,7 @@ internal sealed partial class ViewerWindow
     private bool _fileChangedDuringRestore;
     private DocumentSessionStore? _documentSessionStore;
     private DocumentSessionEntry? _restoredEntry;
+    private readonly string _documentSessionPath = DocumentSessionStore.StorePath;
 
     private void SetSessionControlsEnabled(bool enabled)
     {
@@ -59,6 +60,11 @@ internal sealed partial class ViewerWindow
             return;
         }
 
+        if (_restoredEntry is null)
+        {
+            _documentStartup.Release();
+        }
+
         _documentStartup = null;
         _initialPlacement = null;
         SetSessionControlsEnabled(true);
@@ -66,14 +72,15 @@ internal sealed partial class ViewerWindow
 
     // Native dialogs and reservations keep pumping messages. Do not publish
     // a reader, open Detached windows or report a read error over either.
-    private bool ShouldDeferOpen => _windowReservation is not null ||
+    private bool ShouldDeferOpen => _windowReservation is not null || _closeAllPending ||
         (_documentStartup is not null && _restorePauseDepth != 0);
 
     private void PauseDocumentRestore() => _restorePauseDepth++;
 
     private void EndRestorePause(bool closing)
     {
-        if (--_restorePauseDepth == 0)
+        // EndCloseAll resumes an opening that was held by the reservation.
+        if (--_restorePauseDepth == 0 && (closing || !_closeAllPending))
         {
             ResumeDeferredOpen(discard: closing || _documentStartup is null);
         }
@@ -256,7 +263,29 @@ internal sealed partial class ViewerWindow
 
     private bool TrySaveDocumentSession()
     {
-        if (_documentSessionStore is not { } store)
+        // Closing all windows adds every one that loaded a file, or was still restoring one, to the batch.
+        bool joining = _closeAllPending && _documentSessionStore is null &&
+            (_lastSuccessfullyOpenedFileState ?? _individualFileToRestore) is not null;
+        if (joining)
+        {
+            _documentSessionStore = new DocumentSessionStore(_documentSessionPath);
+        }
+
+        Func<bool> save;
+        if (_documentSessionStore is { } store)
+        {
+            save = () =>
+            {
+                CaptureCurrentSuccessfulFileState();
+                LastOpenedFileState? snapshot = _lastSuccessfullyOpenedFileState ?? _restoredEntry?.File ?? _individualFileToRestore;
+                return snapshot is { } file && store.SaveWindow(_restoredEntry, file, _closeAllGroup);
+            };
+        }
+        else if (_closeAllGroup is { } group && _documentStartup is { } startup)
+        {
+            save = () => startup.KeepPending(group);
+        }
+        else
         {
             return true;
         }
@@ -265,26 +294,39 @@ internal sealed partial class ViewerWindow
         PauseDocumentRestore();
         try
         {
-            closing = SaveDocumentSessionForClose(store);
+            closing = SaveDocumentSessionForClose(save);
             return closing;
         }
         finally
         {
+            if (joining && !closing)
+            {
+                _documentSessionStore = null;
+            }
+
             EndRestorePause(closing);
         }
     }
 
-    private bool SaveDocumentSessionForClose(DocumentSessionStore store)
+    private bool SaveDocumentSessionForClose(Func<bool> save)
     {
         while (true)
         {
             try
             {
-                CaptureCurrentSuccessfulFileState();
-                LastOpenedFileState? snapshot = _lastSuccessfullyOpenedFileState ?? _restoredEntry?.File;
-                if (snapshot is { } file && !store.SaveWindow(_restoredEntry, file))
+                bool saved = WithRestoreStateLock(() =>
                 {
-                    AppLog.Instance.Info("document_session.return", "superseded");
+                    if (!save())
+                    {
+                        return false;
+                    }
+
+                    ClearIndividualCandidate();
+                    return true;
+                });
+                if (!saved)
+                {
+                    AppLog.Instance.Info("document_session.return", "unchanged");
                 }
 
                 return true;

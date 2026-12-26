@@ -48,19 +48,14 @@ internal static class WindowStateStore
         "LogBlade",
         "window-state.json");
 
-    public static WindowStateSettings? Load()
-        => Load(StorePath, RectIntersectsAnyMonitor);
+    public static WindowStateSettings? Load(string? path = null)
+        => Load(path ?? StorePath, RectIntersectsAnyMonitor);
 
     public static LastOpenedFileState? LoadLastOpenedFileState()
         => LoadLastOpenedFileState(StorePath);
 
     public static bool ClearLastOpenedFileStateIfMatches(LastOpenedFileState expectedState)
         => ClearLastOpenedFileStateIfMatches(StorePath, expectedState);
-
-    public static void SavePreservingLastOpenedFileState(
-        WindowStateSettings settings,
-        LastOpenedFileState? successfullyOpenedFileState)
-        => SavePreservingLastOpenedFileState(StorePath, settings, successfullyOpenedFileState);
 
     internal static WindowStateSettings? Load(string path, Func<NativeMethods.RECT, bool> rectValidator)
     {

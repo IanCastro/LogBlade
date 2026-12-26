@@ -230,6 +230,7 @@ internal static class NativeMethods
     public const int WM_APP_COORDINATION = WM_APP + 10;
     public const int WM_APP_RESERVATION_RELEASED = WM_APP + 11;
     public const int WM_APP_COORDINATION_LISTEN = WM_APP + 12;
+    public const int WM_APP_CLOSE_ALL_FAILED = WM_APP + 13;
     public const int SB_LINEUP = 0;
     public const int SB_LINEDOWN = 1;
     public const int SB_PAGEUP = 2;
