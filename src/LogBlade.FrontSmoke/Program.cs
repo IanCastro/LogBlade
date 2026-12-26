@@ -12,6 +12,11 @@ internal static partial class Program
 {
     private static int Main(string[] args)
     {
+        if (IsolatedDesktop.Run(ref args) is int exitCode)
+        {
+            return exitCode;
+        }
+
         if (args is ["--parser-id-peer", string path])
         {
             return RunParserIdentityPeer(path);

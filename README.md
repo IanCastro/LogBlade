@@ -81,6 +81,8 @@ Requirements: Windows x64 and the .NET 8 SDK with the NativeAOT build prerequisi
 
 The final ZIP and checksum file are written to `artifacts\release`.
 
+The front-end tests open their windows on a hidden desktop, so you can keep using the computer. Use `.\test-front.ps1 -Visible` to see them.
+
 ## Português
 
 O LogBlade abre logs de texto grandes sem precisar criar um índice global de linhas antes de mostrar a primeira tela. O aplicativo é um executável desktop nativo para Windows, sem web view, instalador, telemetria ou instalação separada do .NET.

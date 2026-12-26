@@ -1,3 +1,8 @@
+param(
+    # Show the test windows. Do not use the computer meanwhile: many tests need the focus.
+    [switch]$Visible
+)
+
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -13,7 +18,7 @@ $env:LOGBLADE_TEST_TEMP = $testTemp
 $env:TEMP = $processTemp
 $env:TMP = $processTemp
 
-& dotnet run --project $project -c Release --nologo -p:RestoreIgnoreFailedSources=true
+& dotnet run --project $project -c Release -p:RestoreIgnoreFailedSources=true -- $(if ($Visible) { '--visible' })
 if ($LASTEXITCODE -ne 0) {
     throw "LogBlade.FrontSmoke failed with exit code $LASTEXITCODE"
 }
