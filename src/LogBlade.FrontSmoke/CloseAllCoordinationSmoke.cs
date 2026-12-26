@@ -53,9 +53,16 @@ internal static partial class Program
 
         // Windows protects this process even from administrators, without needing a UAC prompt.
         Process[] system = Process.GetProcessesByName("csrss");
-        int restricted = system.First(process => process.SessionId == CloseAllCoordination.Scope.SessionId).Id;
+        int? restricted = system.FirstOrDefault(process => process.SessionId == CloseAllCoordination.Scope.SessionId)?.Id;
         Array.ForEach(system, process => process.Dispose());
-        AssertRefused("inaccessible process", () => CloseAllCoordination.IsParticipant(restricted));
+        if (restricted is not int id)
+        {
+            // Isolated environments can hide it, and no other process is sure to be protected.
+            Console.WriteLine("Skipped inaccessible process check: csrss is not visible in this session.");
+            return;
+        }
+
+        AssertRefused("inaccessible process", () => CloseAllCoordination.IsParticipant(id));
     }
 
     private static void CheckInaccessiblePipe()
