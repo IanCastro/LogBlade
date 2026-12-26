@@ -155,7 +155,7 @@ internal static partial class Program
 
             if (reserve && Volatile.Read(ref refuse))
             {
-                return Task.FromResult(false);
+                return Task.FromResult(ReservationReply.Busy);
             }
 
             if (reserve)
@@ -167,7 +167,7 @@ internal static partial class Program
                 held.Reset();
                 released.Set();
             }
-            return Task.FromResult(true);
+            return Task.FromResult(ReservationReply.Accepted);
         }, stop.Token);
 
         try
@@ -239,6 +239,9 @@ internal static partial class Program
     private const uint CloseEditorWithKeys = CheckReserved + 22;
     private const uint CheckEditorOpen = CheckReserved + 23;
     private const uint ReturnToHost = CheckReserved + 24;
+    private const uint ChangeDraft = CheckReserved + 25;
+    private const uint UndoDraft = CheckReserved + 26;
+    private const uint OpenPrompt = CheckReserved + 27;
 
     private static void RunCoordinationWindows()
     {
@@ -329,18 +332,32 @@ internal static partial class Program
             hosts.Clear();
         }
 
-        using (var editing = StartCoordinationProcess("--coordination-window"))
+        using (var one = StartCoordinationProcess("--coordination-window"))
+        using (var two = StartCoordinationProcess("--coordination-window"))
         {
-            using (editing.StandardInput)
+            // Reservations follow the process order, so the other viewer is reserved first.
+            Process editing = one.Id > two.Id ? one : two;
+            Process other = editing == one ? two : one;
+            using (one.StandardInput)
+            using (two.StandardInput)
             {
                 hosts.Add(editing.Id, new IntPtr(long.Parse(Reply(editing))));
+                hosts.Add(other.Id, new IntPtr(long.Parse(Reply(other))));
                 Command(editing, OpenEditor);
+                CloseAllCoordination.RunAsync(_ => { }).GetAwaiter().GetResult();
+                Command(editing, ChangeDraft);
+                AssertReservationRefused("a draft refuses coordination", "unsaved configuration changes");
+                AssertEqual("the viewer reserved first is released", NativeMethods.IsWindowEnabled(hosts[other.Id]), true);
+                AssertEqual("the viewer with the draft stays enabled", NativeMethods.IsWindowEnabled(hosts[editing.Id]), true);
+                Command(editing, UndoDraft);
                 CloseAllCoordination.RunAsync(_ => Command(editing, IgnoreEditorKeys)).GetAwaiter().GetResult();
                 Command(editing, CloseEditorWithKeys);
             }
 
             AssertEqual("editing viewer exited", editing.WaitForExit(5000), true);
             AssertEqual("editing viewer completed all checks", editing.ExitCode, 0);
+            AssertEqual("other viewer exited", other.WaitForExit(5000), true);
+            AssertEqual("other viewer completed all checks", other.ExitCode, 0);
             hosts.Clear();
         }
 
@@ -416,14 +433,16 @@ internal static partial class Program
             Command(first, CheckReleased);
             Command(second, CheckReleased);
 
-            Command(last, OpenNativeDialog);
-            AssertThrows<InvalidOperationException>("a native dialog behind another window refuses coordination", () =>
-                CloseAllCoordination.RunAsync(_ => throw new Exception("Reserved a viewer with an open dialog.")).GetAwaiter().GetResult());
-            Command(first, CheckReleased);
-            Command(second, CheckReleased);
-            Command(last, CloseNativeDialog);
-            CloseAllCoordination.RunAsync(_ => { }).GetAwaiter().GetResult();
-            Command(last, CheckReleased);
+            foreach (uint open in new[] { OpenNativeDialog, OpenPrompt })
+            {
+                Command(last, open);
+                AssertReservationRefused("a dialog behind another window refuses coordination", "cannot be reserved right now");
+                Command(first, CheckReleased);
+                Command(second, CheckReleased);
+                Command(last, CloseNativeDialog);
+                CloseAllCoordination.RunAsync(_ => { }).GetAwaiter().GetResult();
+                Command(last, CheckReleased);
+            }
 
             Command(last, HoldRequest);
             AssertThrows<TimeoutException>("an unresponsive viewer aborts coordination", () =>
@@ -448,6 +467,21 @@ internal static partial class Program
         {
             AssertEqual("window peer exited", peer.WaitForExit(5000), true);
             AssertEqual("window peer completed all checks", peer.ExitCode, 0);
+        }
+
+        static void AssertReservationRefused(string name, string reason)
+        {
+            string message = "accepted";
+            try
+            {
+                CloseAllCoordination.RunAsync(_ => { }).GetAwaiter().GetResult();
+            }
+            catch (InvalidOperationException ex)
+            {
+                message = ex.Message;
+            }
+
+            AssertEqual($"{name}: {message}", message.Contains(reason, StringComparison.Ordinal), true);
         }
 
         static string Reply(Process peer) => peer.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(10))
@@ -706,10 +740,16 @@ internal static partial class Program
                         failed.Message = "test failure";
                         break;
                     case OpenNativeDialog:
+                    case OpenPrompt:
                         // Same window class and owner as a MessageBox opened by a Detached window.
                         dialog = NativeMethods.CreateWindowExW(0, "#32770", "", NativeMethods.WS_POPUP | NativeMethods.WS_VISIBLE,
                             -10000, -10000, 200, 50, detached.Hwnd, IntPtr.Zero, NativeMethods.GetModuleHandleW(null), IntPtr.Zero);
                         AssertEqual("create native dialog", dialog != IntPtr.Zero, true);
+                        if (msg.message == OpenPrompt)
+                        {
+                            // LogBlade's own prompts also join the registry while they wait for an answer.
+                            AuxiliaryWindowRegistry.RegisterConfigurationWindow(dialog, static () => false);
+                        }
                         NativeMethods.SetActiveWindow(dialog);
                         AssertEqual("native dialog was active", NativeMethods.GetActiveWindow(), dialog);
                         // Another auxiliary window becomes the last active popup.
@@ -745,7 +785,7 @@ internal static partial class Program
                         break;
                     case OpenEditor:
                         // The editor runs its own message loop. Its callback receives the next commands.
-                        var manager = new HighlightRuleManagerWindow([]);
+                        var manager = new HighlightRuleManagerWindow([new HighlightRule { Pattern = "saved" }]);
                         NativeMethods.PostMessageW(host, EditorOpened, IntPtr.Zero, IntPtr.Zero);
                         manager.ShowModal(host, message => HandleEditorCommand(manager, message));
                         break;
@@ -800,10 +840,25 @@ internal static partial class Program
                 case CheckEditorOpen:
                     Console.WriteLine("ok");
                     return true;
+                case ChangeDraft:
+                    SetPattern("draft");
+                    Console.WriteLine("ok");
+                    return true;
+                case UndoDraft:
+                    AssertEqual("refusal keeps the editor open", NativeMethods.IsWindowEnabled(window), true);
+                    AssertEqual("refusal keeps the draft", ReadWindowText(PatternEdit()), "draft");
+                    SetPattern("saved");
+                    Console.WriteLine("ok");
+                    return true;
                 case IgnoreEditorKeys:
                     AssertEqual("editor disabled while reserved", NativeMethods.IsWindowEnabled(window), false);
                     NativeMethods.PostMessageW(window, NativeMethods.WM_KEYDOWN, new IntPtr(NativeMethods.VK_ESCAPE), IntPtr.Zero);
                     NativeMethods.PostMessageW(host, CheckEditorOpen, IntPtr.Zero, IntPtr.Zero);
+                    return true;
+                case FinishPeer:
+                    // The runner stopped early. End this loop so that the outer one can exit.
+                    NativeMethods.DestroyWindow(window);
+                    NativeMethods.PostMessageW(host, FinishPeer, IntPtr.Zero, IntPtr.Zero);
                     return true;
                 case CloseEditorWithKeys:
                     // Closing returns to the outer loop, which acknowledges OpenEditor.
@@ -812,6 +867,10 @@ internal static partial class Program
                 default:
                     return false;
             }
+
+            IntPtr PatternEdit() =>
+                (IntPtr)typeof(HighlightRuleManagerWindow).GetField("_patternEdit", Instance)!.GetValue(manager)!;
+            void SetPattern(string text) => NativeMethods.SetWindowTextW(PatternEdit(), text);
         }
 
         void DispatchNext(uint message)

@@ -12,7 +12,7 @@ internal static class AuxiliaryWindowRegistry
 {
     private static readonly List<IntPtr> s_openWindows = new();
     private static readonly HashSet<IntPtr> s_hiddenByMainWindow = new();
-    private static readonly Dictionary<IntPtr, Func<bool>?> s_configurationCloseHandlers = new();
+    private static readonly Dictionary<IntPtr, (Func<bool>? TryClose, Func<bool>? HasUnsavedChanges)> s_configurationWindows = new();
     private static bool s_mainWindowMinimized;
 
     public static void Register(IntPtr hwnd)
@@ -31,20 +31,35 @@ internal static class AuxiliaryWindowRegistry
     }
 
     // The parser manager participates in shortcuts but has no uncommitted draft to resolve.
-    public static void RegisterConfigurationWindow(IntPtr hwnd, Func<bool>? tryClose = null)
+    public static void RegisterConfigurationWindow(
+        IntPtr hwnd, Func<bool>? tryClose = null, Func<bool>? hasUnsavedChanges = null)
     {
         Register(hwnd);
         if (hwnd != IntPtr.Zero)
         {
-            s_configurationCloseHandlers[hwnd] = tryClose;
+            s_configurationWindows[hwnd] = (tryClose, hasUnsavedChanges);
         }
+    }
+
+    // Answers without closing an editor or asking the user.
+    public static bool HasUnsavedChanges()
+    {
+        foreach (IntPtr hwnd in GetOpenWindowsSnapshot())
+        {
+            if (s_configurationWindows.TryGetValue(hwnd, out var window) && window.HasUnsavedChanges?.Invoke() == true)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public static bool IsConfigurationControl(IntPtr document, IntPtr control)
     {
         IntPtr window = NativeMethods.GetAncestor(control, NativeMethods.GA_ROOT);
         // An editor's owner can be another top-level editor rather than its parent control.
-        while (s_configurationCloseHandlers.ContainsKey(window))
+        while (s_configurationWindows.ContainsKey(window))
         {
             window = NativeMethods.GetWindow(window, NativeMethods.GW_OWNER);
             if (window == document)
@@ -60,7 +75,7 @@ internal static class AuxiliaryWindowRegistry
     {
         s_openWindows.Remove(hwnd);
         s_hiddenByMainWindow.Remove(hwnd);
-        s_configurationCloseHandlers.Remove(hwnd);
+        s_configurationWindows.Remove(hwnd);
     }
 
     public static IntPtr[] GetOpenWindowsSnapshot()
@@ -75,7 +90,7 @@ internal static class AuxiliaryWindowRegistry
 
             s_openWindows.RemoveAt(i);
             s_hiddenByMainWindow.Remove(hwnd);
-            s_configurationCloseHandlers.Remove(hwnd);
+            s_configurationWindows.Remove(hwnd);
         }
 
         return s_openWindows.ToArray();
@@ -86,7 +101,7 @@ internal static class AuxiliaryWindowRegistry
         for (int i = s_openWindows.Count - 1; i >= 0; i--)
         {
             IntPtr hwnd = s_openWindows[i];
-            if (!s_configurationCloseHandlers.TryGetValue(hwnd, out Func<bool>? tryClose) || tryClose is null)
+            if (!s_configurationWindows.TryGetValue(hwnd, out var window) || window.TryClose is not { } tryClose)
             {
                 continue;
             }
@@ -95,7 +110,7 @@ internal static class AuxiliaryWindowRegistry
             {
                 s_openWindows.RemoveAt(i);
                 s_hiddenByMainWindow.Remove(hwnd);
-                s_configurationCloseHandlers.Remove(hwnd);
+                s_configurationWindows.Remove(hwnd);
                 continue;
             }
 
@@ -113,7 +128,7 @@ internal static class AuxiliaryWindowRegistry
         IntPtr[] openWindows = s_openWindows.ToArray();
         s_openWindows.Clear();
         s_hiddenByMainWindow.Clear();
-        s_configurationCloseHandlers.Clear();
+        s_configurationWindows.Clear();
         s_mainWindowMinimized = false;
 
         for (int i = openWindows.Length - 1; i >= 0; i--)

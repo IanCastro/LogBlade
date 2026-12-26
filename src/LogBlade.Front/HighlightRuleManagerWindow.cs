@@ -94,7 +94,8 @@ internal sealed class HighlightRuleManagerWindow
             NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_SHOWDEFAULT);
             AuxiliaryWindowRegistry.RegisterConfigurationWindow(
                 modalHwnd,
-                TryCloseWithUnsavedChanges);
+                TryCloseWithUnsavedChanges,
+                HasUnsavedChanges);
             registered = true;
             NativeMethods.UpdateWindow(_hwnd);
             while (!_closed && NativeMethods.GetMessageW(out NativeMethods.MSG msg, IntPtr.Zero, 0, 0) > 0)
@@ -1031,9 +1032,11 @@ internal sealed class HighlightRuleManagerWindow
 
     private void ShowError(string message) => NativeMethods.MessageBoxW(_hwnd, message, Program.AppTitle, NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
 
+    private bool HasUnsavedChanges() => !ConfigurationSnapshotComparer.AreEquivalent(_initialRules, _rules);
+
     private bool TryCloseWithUnsavedChanges()
     {
-        if (ConfigurationSnapshotComparer.AreEquivalent(_initialRules, _rules))
+        if (!HasUnsavedChanges())
         {
             Close();
             return _closed;

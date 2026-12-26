@@ -24,12 +24,18 @@ internal sealed class CoordinationScope(int sessionId, string userSid)
     internal string PipeName(int pid) => $"LogBlade.Coordination.{_key}.{pid}";
 }
 
+// Sent as a single byte. Values 1 and 2 are the coordinator's commands.
+internal enum ReservationReply : byte
+{
+    Accepted = 3,
+    Busy = 4,
+    UnsavedChanges = 5
+}
+
 internal static class CloseAllCoordination
 {
     private const byte Reserve = 1;
     private const byte Release = 2;
-    private const byte Accepted = 3;
-    private const byte Refused = 4;
     private const PipeOptions Options = PipeOptions.CurrentUserOnly | PipeOptions.Asynchronous;
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(5);
     internal static readonly CoordinationScope Scope = GetCurrentScope();
@@ -255,13 +261,15 @@ internal static class CloseAllCoordination
     private static async Task ExchangeAsync(PipeStream pipe, byte command, CancellationToken token)
     {
         await pipe.WriteAsync(new byte[] { command }, token).ConfigureAwait(false);
-        byte reply = await ReadAsync(pipe, token).ConfigureAwait(false);
-        if (reply == Refused && command == Reserve)
+        var reply = (ReservationReply)await ReadAsync(pipe, token).ConfigureAwait(false);
+        if (command == Reserve && reply is ReservationReply.Busy or ReservationReply.UnsavedChanges)
         {
-            throw new InvalidOperationException("A LogBlade window cannot be reserved right now.");
+            throw new InvalidOperationException(reply == ReservationReply.UnsavedChanges
+                ? "A LogBlade window has unsaved configuration changes. Save or discard them and try again."
+                : "A LogBlade window cannot be reserved right now.");
         }
 
-        if (reply != Accepted)
+        if (reply != ReservationReply.Accepted)
         {
             throw new IOException("Invalid LogBlade coordination response.");
         }
@@ -275,7 +283,7 @@ internal static class CloseAllCoordination
     }
 
     // An error ends the listener. The next coordinator asks the viewer to start it again.
-    internal static async Task ListenAsync(Func<bool, CancellationToken, Task<bool>> setReserved, CancellationToken stop)
+    internal static async Task ListenAsync(Func<bool, CancellationToken, Task<ReservationReply>> setReserved, CancellationToken stop)
     {
         while (!stop.IsCancellationRequested)
         {
@@ -308,7 +316,7 @@ internal static class CloseAllCoordination
     }
 
     private static async Task ServeAsync(NamedPipeServerStream pipe,
-        Func<bool, CancellationToken, Task<bool>> setReserved, CancellationToken stop)
+        Func<bool, CancellationToken, Task<ReservationReply>> setReserved, CancellationToken stop)
     {
         if (!NativeMethods.GetNamedPipeClientProcessId(pipe.SafePipeHandle, out uint client) || !IsParticipant((int)client))
         {
@@ -322,16 +330,17 @@ internal static class CloseAllCoordination
             return;
         }
 
-        if (!await setReserved(true, timeout.Token).ConfigureAwait(false))
+        ReservationReply reply = await setReserved(true, timeout.Token).ConfigureAwait(false);
+        if (reply != ReservationReply.Accepted)
         {
-            await pipe.WriteAsync(new byte[] { Refused }, timeout.Token).ConfigureAwait(false);
+            await pipe.WriteAsync(new[] { (byte)reply }, timeout.Token).ConfigureAwait(false);
             return;
         }
 
         // One connection owns one reservation. No timeout on the decision itself.
         try
         {
-            await pipe.WriteAsync(new byte[] { Accepted }, timeout.Token).ConfigureAwait(false);
+            await pipe.WriteAsync(new[] { (byte)ReservationReply.Accepted }, timeout.Token).ConfigureAwait(false);
             if (await ReadAsync(pipe, stop).ConfigureAwait(false) != Release)
             {
                 return;
@@ -342,6 +351,6 @@ internal static class CloseAllCoordination
             await setReserved(false, stop).ConfigureAwait(false);
         }
 
-        await pipe.WriteAsync(new byte[] { Accepted }, stop).ConfigureAwait(false);
+        await pipe.WriteAsync(new[] { (byte)ReservationReply.Accepted }, stop).ConfigureAwait(false);
     }
 }

@@ -136,7 +136,8 @@ internal sealed class RuleEditorWindow
             NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_SHOWDEFAULT);
             AuxiliaryWindowRegistry.RegisterConfigurationWindow(
                 modalHwnd,
-                TryCloseWithUnsavedChanges);
+                TryCloseWithUnsavedChanges,
+                HasUnsavedChanges);
             registered = true;
             NativeMethods.UpdateWindow(_hwnd);
 
@@ -588,6 +589,9 @@ internal sealed class RuleEditorWindow
         Sample = GetWindowText(_sampleEdit)
     };
 
+    private bool HasUnsavedChanges() =>
+        !ConfigurationSnapshotComparer.AreEquivalent(_initialSnapshot, CreateCurrentSnapshot());
+
     private bool TryCloseWithUnsavedChanges()
     {
         if (_stageEditorOpen)
@@ -595,7 +599,7 @@ internal sealed class RuleEditorWindow
             return false;
         }
 
-        if (ConfigurationSnapshotComparer.AreEquivalent(_initialSnapshot, CreateCurrentSnapshot()))
+        if (!HasUnsavedChanges())
         {
             Close();
             return _closed;

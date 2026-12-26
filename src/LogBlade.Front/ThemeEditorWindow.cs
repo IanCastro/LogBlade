@@ -89,7 +89,7 @@ internal sealed class ThemeEditorWindow
             throw new InvalidOperationException("Could not open the theme editor.");
         }
 
-        AuxiliaryWindowRegistry.RegisterConfigurationWindow(window, TryClose);
+        AuxiliaryWindowRegistry.RegisterConfigurationWindow(window, TryClose, () => HasChanges);
         try
         {
             SelectTheme(_index, rememberSelection: SameName(_names[_index], _initialThemeName));

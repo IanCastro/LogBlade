@@ -205,7 +205,8 @@ internal sealed class ParserStageEditorWindow
             NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_SHOWDEFAULT);
             AuxiliaryWindowRegistry.RegisterConfigurationWindow(
                 modalHwnd,
-                TryCloseWithUnsavedChanges);
+                TryCloseWithUnsavedChanges,
+                HasUnsavedChanges);
             registered = true;
             NativeMethods.UpdateWindow(_hwnd);
             if (_createRuleMode && _nameEdit != IntPtr.Zero)
@@ -614,16 +615,17 @@ internal sealed class ParserStageEditorWindow
         };
     }
 
+    private bool HasUnsavedChanges() => !(_createRuleMode
+        ? ConfigurationSnapshotComparer.AreEquivalent(
+            _initialRuleSnapshot,
+            CreateCurrentRuleSnapshot())
+        : ConfigurationSnapshotComparer.AreEquivalent(
+            _initialStageSnapshot,
+            CreateStageFromControls()));
+
     private bool TryCloseWithUnsavedChanges()
     {
-        bool unchanged = _createRuleMode
-            ? ConfigurationSnapshotComparer.AreEquivalent(
-                _initialRuleSnapshot,
-                CreateCurrentRuleSnapshot())
-            : ConfigurationSnapshotComparer.AreEquivalent(
-                _initialStageSnapshot,
-                CreateStageFromControls());
-        if (unchanged)
+        if (!HasUnsavedChanges())
         {
             Close();
             return _closed;

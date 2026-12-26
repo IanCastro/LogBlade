@@ -28,16 +28,16 @@ internal sealed partial class ViewerWindow
 
     // The listener awaits each request before accepting the next one. The window
     // message only wakes the UI thread; no pointers or commands come from its sender.
-    private Task<bool> RequestReservationAsync(bool reserve, CancellationToken token)
+    private Task<ReservationReply> RequestReservationAsync(bool reserve, CancellationToken token)
     {
-        var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var completion = new TaskCompletionSource<ReservationReply>(TaskCreationOptions.RunContinuationsAsynchronously);
         void Dispatch()
         {
             try
             {
                 if (_closing || _resourcesDisposed || token.IsCancellationRequested)
                 {
-                    completion.TrySetResult(false);
+                    completion.TrySetResult(ReservationReply.Busy);
                     return;
                 }
 
@@ -48,7 +48,7 @@ internal sealed partial class ViewerWindow
                 else
                 {
                     ReleaseWindows();
-                    completion.TrySetResult(true);
+                    completion.TrySetResult(ReservationReply.Accepted);
                 }
             }
             catch (Exception ex)
@@ -68,7 +68,7 @@ internal sealed partial class ViewerWindow
             }
 
             Interlocked.Exchange(ref _coordinationRequest, null);
-            completion.TrySetResult(false);
+            completion.TrySetResult(ReservationReply.Busy);
         }
 
         return completion.Task.WaitAsync(_coordinationStop.Token);
@@ -76,20 +76,27 @@ internal sealed partial class ViewerWindow
 
     private void DispatchCoordinationRequest() => Interlocked.Exchange(ref _coordinationRequest, null)?.Invoke();
 
-    private bool TryReserveWindows()
+    private ReservationReply TryReserveWindows()
     {
         // Disabling a window mid-drag can release capture without delivering the button-up.
         if (_windowReservation is not null || _restorePauseDepth != 0 || !NativeMethods.IsWindow(_hwnd) ||
             NativeMethods.GetCapture() != IntPtr.Zero)
         {
-            return false;
+            return ReservationReply.Busy;
+        }
+
+        // Check before the dialogs: an open Save, Discard and Cancel prompt has the same cause.
+        if (AuxiliaryWindowRegistry.HasUnsavedChanges())
+        {
+            return ReservationReply.UnsavedChanges;
+        }
+
+        if (HasOpenDialog())
+        {
+            return ReservationReply.Busy;
         }
 
         IntPtr[] windows = [_hwnd, .. AuxiliaryWindowRegistry.GetOpenWindowsSnapshot()];
-        if (HasUnregisteredDialog(windows))
-        {
-            return false;
-        }
 
         foreach (IntPtr window in windows)
         {
@@ -97,23 +104,24 @@ internal sealed partial class ViewerWindow
             if (popup != IntPtr.Zero && !windows.Contains(popup) && NativeMethods.IsWindowVisible(popup))
             {
                 // Other native popups do not participate in the registry.
-                return false;
+                return ReservationReply.Busy;
             }
         }
 
         _windowReservation = new WindowReservation(windows);
         if (_windowReservation.Block())
         {
-            return true;
+            return ReservationReply.Accepted;
         }
 
         ReleaseWindows();
-        return false;
+        return ReservationReply.Busy;
     }
 
     // GetLastActivePopup misses a dialog behind another popup or owned by an auxiliary
     // window. Include hidden dialogs: minimizing the viewer hides them without closing them.
-    private static bool HasUnregisteredDialog(IntPtr[] windows)
+    // Include LogBlade's own prompts too, although they are in the registry.
+    private static bool HasOpenDialog()
     {
         const string DialogClass = "#32770";
         var name = new char[DialogClass.Length + 2];
@@ -121,7 +129,7 @@ internal sealed partial class ViewerWindow
         NativeMethods.EnumThreadWindows(NativeMethods.GetCurrentThreadId(), (hwnd, _) =>
         {
             int length = NativeMethods.GetClassNameW(hwnd, name, name.Length);
-            found = name.AsSpan(0, length).SequenceEqual(DialogClass) && !windows.Contains(hwnd);
+            found = name.AsSpan(0, length).SequenceEqual(DialogClass);
             return !found;
         }, IntPtr.Zero);
         return found;

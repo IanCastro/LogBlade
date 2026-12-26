@@ -888,6 +888,8 @@ internal static partial class Program
     private static void RunUnsavedConfigurationTests()
     {
         Run("unsaved configuration tracking", RunUnsavedConfigurationTracking);
+        Run("unsaved editor detection", () => Task.Factory.StartNew(
+            RunUnsavedEditorDetection, TaskCreationOptions.LongRunning).GetAwaiter().GetResult());
         Run("unsaved configuration dialog", () => Task.Factory.StartNew(
             RunConfigurationChangesDialog, TaskCreationOptions.LongRunning).GetAwaiter().GetResult());
     }
