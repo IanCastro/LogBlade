@@ -21,7 +21,7 @@ Navegacao entre registros consulta o source do backend. Navegacao entre segmento
 
 - `LogBlade.exe --session A.log "B com espacos.log"` abre uma janela por argumento. Aceita um ou mais arquivos, inclusive o mesmo caminho repetido. Cada janela nova segue a selecao normal por `FileNameRegex` e e gravada no lote desta instalacao ao fechar, se tiver carregado um arquivo com sucesso. Abrir nao fecha outras janelas nem altera as entradas pendentes.
 - Cada fechamento substitui o que a proxima inicializacao sem argumentos restaura. `Ctrl+W` ou o `X` deixam somente a janela fechada, mesmo que ela tenha vindo de um lote ou de `--session`. `Ctrl+Shift+W` deixa as janelas fechadas por aquela operacao. Uma janela restaurada do lote tambem substitui, mesmo que a leitura do arquivo tenha falhado ou ainda esteja em curso. As demais janelas que nao carregaram um arquivo com sucesso nao substituem nada.
-- A substituicao preserva as entradas de janelas que ainda estao sendo restauradas em um processo ativo.
+- A substituicao preserva as entradas de janelas que ainda estao sendo restauradas em um processo ativo. Se uma janela nao conseguiu reservar as entradas ao iniciar, ela sinaliza a restauracao pelo Windows, e nenhum fechamento remove entradas pendentes ate ela conseguir reserva-las, abandonar a restauracao ou encerrar.
 
 ## Coordenacao entre documentos
 

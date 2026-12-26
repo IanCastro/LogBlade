@@ -17,6 +17,7 @@ internal static partial class Program
         Run("document session save dialog", () => Task.Factory.StartNew(
             () => RunChangesDialogTests(tempRoot), TaskCreationOptions.LongRunning).GetAwaiter().GetResult());
         Run("document session discovery", () => RunDocumentSessionDiscovery(tempRoot));
+        Run("document session failed hold", () => RunDocumentSessionFailedHold(tempRoot));
         // Keep the minimize/restore activation messages out of the next viewer's input queue.
         Run("document session viewer", () => Task.Factory.StartNew(
             () => RunDocumentSessionViewer(tempRoot), TaskCreationOptions.LongRunning).GetAwaiter().GetResult());
@@ -140,8 +141,8 @@ internal static partial class Program
 
         void Race(string left, string right, int expectedWinners)
         {
-            using var peer1 = Start(left);
-            using var peer2 = Start(right);
+            using var peer1 = StartSessionPeer(path, left);
+            using var peer2 = StartSessionPeer(path, right);
             peer1.StandardInput.WriteLine("restore");
             peer2.StandardInput.WriteLine("restore");
             int winners = 0;
@@ -157,18 +158,87 @@ internal static partial class Program
 
             AssertEqual("exactly one process restores each window", winners, expectedWinners);
         }
+    }
 
-        Process Start(string id)
+    private static Process StartSessionPeer(string path, string id)
+    {
+        var info = new ProcessStartInfo(Path.ChangeExtension(Assembly.GetExecutingAssembly().Location, ".exe"))
         {
-            var info = new ProcessStartInfo(Path.ChangeExtension(Assembly.GetExecutingAssembly().Location, ".exe"))
-            {
-                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardInput = true,
-                ArgumentList = { "--document-session-peer", path, id }
-            };
-            Process peer = Process.Start(info)!;
-            AssertEqual("session peer loaded the original snapshot",
-                peer.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(10)).Result, "ready");
-            return peer;
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardInput = true,
+            ArgumentList = { "--document-session-peer", path, id }
+        };
+        Process peer = Process.Start(info)!;
+        AssertEqual("session peer loaded the original snapshot",
+            peer.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(10)).Result, "ready");
+        return peer;
+    }
+
+    // A window that could not claim its entries at startup still protects them while it restores.
+    private static void RunDocumentSessionFailedHold(string tempRoot)
+    {
+        string path = Path.Combine(tempRoot, "session-failed-hold.json");
+        var store = new DocumentSessionStore(path);
+        string file = WriteLog(tempRoot, "failed-hold.log", "ready");
+        var first = SessionEntry(file, "A", 0);
+        var second = SessionEntry(file, "B", 0);
+
+        WriteDocumentBatch(path, first, second);
+        DocumentSessionStartup startup = BeginBlocked();
+        CloseElsewhere("discard");
+        AssertEqual("another process closing keeps both entries", Restoring(), 2);
+        CloseElsewhere("save");
+        AssertEqual("a close that saves its own window keeps both entries", Restoring(), 2);
+        AssertEqual("the window that closed is saved too", store.Read()!.Entries.Count, 3);
+
+        AssertEqual("discovery after a failed hold", startup.Ready.Wait(5000), true);
+        int launched = 0;
+        var restored = startup.Complete(warning => throw new InvalidOperationException(warning), _ =>
+        {
+            launched++;
+            return new FileWindowLaunchResult(true, 1, null, null);
+        });
+        AssertEqual("one window is restored here", restored is not null, true);
+        AssertEqual("the other window is launched", launched, 1);
+        CloseElsewhere("discard");
+        AssertEqual("the launched window is protected until it takes over its entry", Restoring(), 2);
+        AssertEqual("closing replaces the other entries again", store.Read()!.Entries.Count, 2);
+
+        WriteDocumentBatch(path, first, second);
+        startup = BeginBlocked();
+        AssertEqual("discovery before a second failure", startup.Ready.Wait(5000), true);
+        using (Block())
+        {
+            Exception? error = null;
+            try { startup.Complete(_ => { }, _ => throw new InvalidOperationException("Unexpected child")); }
+            catch (Exception ex) when (DocumentSessionStartup.IsSessionError(ex)) { error = ex; }
+            AssertEqual("a second failure is reported", error is not null, true);
+        }
+
+        CloseElsewhere("discard");
+        AssertEqual("a second failure keeps both entries", Restoring(), 2);
+        startup.Release();
+        CloseElsewhere("discard");
+        AssertEqual("an abandoned restore no longer protects its entries", store.Read()!.Entries.Count, 0);
+
+        int Restoring() => store.Read()!.Entries.Count(entry => entry.Id == first.Id || entry.Id == second.Id);
+
+        // A reader that blocks replacing the file makes the claim fail.
+        FileStream Block() => new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+
+        DocumentSessionStartup BeginBlocked()
+        {
+            using FileStream blocked = Block();
+            DocumentSessionStartup started = DocumentSessionStartup.Begin([], store)!;
+            AssertEqual("the claim failed", store.Read()!.Entries.Any(entry => entry.IsClaimed), false);
+            return started;
+        }
+
+        void CloseElsewhere(string command)
+        {
+            using Process peer = StartSessionPeer(path, first.Id);
+            peer.StandardInput.WriteLine(command);
+            AssertEqual("closing peer finished", peer.WaitForExit(12000), true);
+            AssertEqual("closing peer succeeded", peer.ExitCode, 0);
         }
     }
 
@@ -1106,9 +1176,17 @@ internal static partial class Program
         var batch = store.Read()!;
         var entry = batch.Entries.Single(item => item.Id == entryId);
         Console.WriteLine("ready");
-        if (Console.ReadLine() != "restore")
+        switch (Console.ReadLine())
         {
-            return 1;
+            case "restore":
+                break;
+            case "discard":
+                store.DiscardPending();
+                return 0;
+            case "save":
+                return store.SaveWindow(null, entry.File) ? 0 : 1;
+            default:
+                return 1;
         }
 
         if (store.TryClaim(batch.Id, entry) is { } claim)

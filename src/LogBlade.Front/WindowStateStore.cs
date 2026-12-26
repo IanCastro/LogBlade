@@ -219,9 +219,7 @@ internal static class WindowStateStore
     internal static T WithWriteLock<T>(string path, Func<T> action, string prefix = "Local\\LogBlade.WindowState.")
     {
         // Match and update the candidate under the same lock, including across instances.
-        string canonicalPath = Path.GetFullPath(path).ToUpperInvariant();
-        string name = prefix + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonicalPath)));
-        using var mutex = new Mutex(initiallyOwned: false, name);
+        using var mutex = new Mutex(initiallyOwned: false, KernelObjectName(prefix, path));
         try
         {
             if (!mutex.WaitOne(TimeSpan.FromSeconds(2)))
@@ -242,6 +240,9 @@ internal static class WindowStateStore
             mutex.ReleaseMutex();
         }
     }
+
+    internal static string KernelObjectName(string prefix, string path) =>
+        prefix + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(path).ToUpperInvariant())));
 
     internal static NativeMethods.WINDOWPLACEMENT? GetNativePlacement(IntPtr hwnd)
     {

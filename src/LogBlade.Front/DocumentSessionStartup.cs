@@ -13,16 +13,20 @@ internal sealed class DocumentSessionStartup
     private readonly (DocumentSessionEntry Entry, Task<bool> Available)[] _checks;
     private bool _held;
 
+    // Protects the entries while they are not held.
+    private readonly IDisposable? _restoring;
+
     internal bool IsChild { get; }
     internal Task Ready { get; }
 
     private DocumentSessionStartup(DocumentSessionStore store, string batchId, bool child, bool held,
-        IEnumerable<DocumentSessionEntry> entries, Func<string, bool> canRestore)
+        IDisposable? restoring, IEnumerable<DocumentSessionEntry> entries, Func<string, bool> canRestore)
     {
         Store = store;
         _batchId = batchId;
         IsChild = child;
         _held = held;
+        _restoring = restoring;
         _checks = entries.Select(entry => (entry, Task.Run(() => canRestore(entry.File.FilePath)))).ToArray();
         Ready = WaitForFirstFile();
     }
@@ -58,13 +62,32 @@ internal sealed class DocumentSessionStartup
             return null;
         }
 
+        DocumentSessionStartup? startup = null;
+        IDisposable? restoring = store.SignalRestoring();
+        try
+        {
+            startup = Begin(child ? args[0] : null, store, restoring, canRestore ?? CanRestore);
+            return startup;
+        }
+        finally
+        {
+            if (startup is not { _held: false })
+            {
+                restoring?.Dispose();
+            }
+        }
+    }
+
+    private static DocumentSessionStartup? Begin(string? childArgument, DocumentSessionStore store,
+        IDisposable? restoring, Func<string, bool> canRestore)
+    {
         if (store.Read() is not { Entries.Count: > 0 } batch)
         {
             return null;
         }
 
         IReadOnlyCollection<DocumentSessionEntry> entries = batch.Entries.Where(entry =>
-            child ? Argument(batch.Id, entry) == args[0] : !entry.IsClaimed).ToArray();
+            childArgument is not null ? Argument(batch.Id, entry) == childArgument : !entry.IsClaimed).ToArray();
         bool held = false;
         if (entries.Count != 0)
         {
@@ -77,32 +100,22 @@ internal sealed class DocumentSessionStartup
             catch (Exception ex) when (IsSessionError(ex))
             {
                 // Complete claims again before using an entry, and TryHold before closing all.
+                // Until then, the signal keeps other windows from replacing them.
                 AppLog.Instance.Error("document_session.hold", "failed", new LogField("reason", ex.Message));
             }
         }
 
         return entries.Count == 0 ? null :
-            new DocumentSessionStartup(store, batch.Id, child, held, entries, canRestore ?? CanRestore);
+            new DocumentSessionStartup(store, batch.Id, childArgument is not null, held, restoring, entries, canRestore);
     }
 
     // Repeats a claim that failed at startup. Use it only before Complete, which passes
     // entries on to other windows.
     internal bool TryHold()
     {
-        if (_held)
-        {
-            return true;
-        }
-
         try
         {
-            // An entry that is not returned has already changed and belongs to another window.
-            foreach (DocumentSessionEntry claim in Store.TryClaim(_batchId, Entries))
-            {
-                _checks[Array.FindIndex(_checks, check => check.Entry.Id == claim.Id)].Entry = claim;
-            }
-
-            _held = true;
+            Hold();
         }
         catch (Exception ex) when (IsSessionError(ex))
         {
@@ -110,6 +123,23 @@ internal sealed class DocumentSessionStartup
         }
 
         return _held;
+    }
+
+    private void Hold()
+    {
+        if (_held)
+        {
+            return;
+        }
+
+        // An entry that is not returned has already changed and belongs to another window.
+        foreach (DocumentSessionEntry claim in Store.TryClaim(_batchId, Entries))
+        {
+            _checks[Array.FindIndex(_checks, check => check.Entry.Id == claim.Id)].Entry = claim;
+        }
+
+        _held = true;
+        _restoring?.Dispose();
     }
 
     // The process holding the entry is part of the request, so only its child can take it over.
@@ -121,7 +151,11 @@ internal sealed class DocumentSessionStartup
     internal bool KeepPending(string group) => Store.KeepPending(Entries, group);
 
     // Entries that this process did not restore become available to the next start.
-    internal void Release() => Release(Entries);
+    internal void Release()
+    {
+        Release(Entries);
+        _restoring?.Dispose();
+    }
 
     private void Release(IReadOnlyCollection<DocumentSessionEntry> entries)
     {
@@ -159,6 +193,9 @@ internal sealed class DocumentSessionStartup
         {
             throw new InvalidOperationException("Document discovery did not complete.");
         }
+
+        // A launched window takes over its entry later, so this process must hold it until then.
+        Hold();
 
         var missing = new List<DocumentSessionEntry>();
         var siblings = new List<DocumentSessionEntry>();

@@ -7,6 +7,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Threading;
 
 internal sealed class DocumentSessionBatch
 {
@@ -87,6 +88,40 @@ internal sealed class DocumentSessionStore(string path)
         }
     }
 
+    private string RestoringName => WindowStateStore.KernelObjectName("Global\\LogBlade.Restoring.", path);
+
+    // Tells other processes that this one is restoring entries that it may not have claimed.
+    // Only the existence of the mutex matters: nobody waits for it. It does not depend on
+    // the file, and Windows removes it if this process ends.
+    internal IDisposable? SignalRestoring()
+    {
+        try
+        {
+            return new Mutex(initiallyOwned: false, RestoringName);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The claims still protect the entries.
+            AppLog.Instance.Error("document_session.signal", "failed", new LogField("reason", ex.Message));
+            return null;
+        }
+    }
+
+    private bool IsRestoring()
+    {
+        try
+        {
+            bool exists = Mutex.TryOpenExisting(RestoringName, out Mutex? signal);
+            signal?.Dispose();
+            return exists;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // It exists, but belongs to a process with other permissions.
+            return true;
+        }
+    }
+
     internal DocumentSessionEntry? TryClaim(string batchId, DocumentSessionEntry expected) =>
         TryClaim(batchId, [expected]).SingleOrDefault();
 
@@ -141,8 +176,9 @@ internal sealed class DocumentSessionStore(string path)
 
     // Each close replaces what the next start restores. Windows closed by the same
     // Close All operation share a group: the first one replaces and the others join it.
-    // Claimed entries belong to windows that are still opening, so they always stay.
-    private static bool ReplacePending(DocumentSessionBatch batch, string? group, string? keepId = null)
+    // Claimed entries belong to windows that are still opening, so they always stay. So do
+    // all entries while a window that could not claim its own is still restoring them.
+    private bool ReplacePending(DocumentSessionBatch batch, string? group, string? keepId = null)
     {
         if (group is not null && batch.Group == group)
         {
@@ -151,7 +187,7 @@ internal sealed class DocumentSessionStore(string path)
 
         bool changed = batch.Group != group;
         batch.Group = group;
-        return batch.Entries.RemoveAll(entry => entry.Id != keepId && !entry.IsClaimed) > 0 || changed;
+        return !IsRestoring() && batch.Entries.RemoveAll(entry => entry.Id != keepId && !entry.IsClaimed) > 0 || changed;
     }
 
     internal bool DiscardPending() => Update(batch => ReplacePending(batch, group: null));
