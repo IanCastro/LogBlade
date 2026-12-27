@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -42,6 +43,27 @@ public sealed class DisplayParserTable
             _columns[i] = definitions.GetName(_columns[i]);
         }
     }
+
+    private DisplayParserTable(DisplayParserTable source, int[] columns)
+    {
+        _definitions = source._definitions;
+        _regex = source._regex;
+        _keyGroup = source._keyGroup;
+        _valueGroup = source._valueGroup;
+        _columns = [.. columns.Select(column => source._columns[column])];
+        _columnIndices = new Dictionary<string, int>(columns.Length, StringComparer.Ordinal);
+        foreach ((string key, int column) in source._columnIndices)
+        {
+            int index = Array.IndexOf(columns, column);
+            if (index >= 0)
+            {
+                _columnIndices.Add(key, index);
+            }
+        }
+    }
+
+    /// <summary>Returns a table that reads only these columns, in this order.</summary>
+    public DisplayParserTable WithColumns(int[] columns) => new(this, columns);
 
     /// <summary>The names to show. A key without a name is shown as it is.</summary>
     public IReadOnlyList<string> Columns => _columns;

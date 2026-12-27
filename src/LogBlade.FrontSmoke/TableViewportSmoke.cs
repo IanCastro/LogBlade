@@ -15,6 +15,7 @@ internal static partial class Program
         Run("table projection", RunTableProjection);
         Run("table navigation", RunTableNavigation);
         Run("table regex reuse", RunTableRegexReuse);
+        Run("table copy memory", RunTableCopyMemory);
         Run("table export", () => RunTableExport(tempRoot));
         Run("stage preview keeps the records of the viewer", RunStagePreviewRecords);
         RunOnDedicatedThread("table viewport pane", RunTableViewportPane);
@@ -57,7 +58,8 @@ internal static partial class Program
         AssertEqual("the source has no columns", table.Source.ColumnHeaders.Count, 0);
 
         IReadOnlyList<ViewportSelectedRow> selected = table.ReadSelectedRows(selectAll: true, [], []);
-        AssertEqual("copied rows have only the text", selected.All(row => row.Cells is null), true);
+        AssertSequence("copied cells", selected[0].Cells!, "PETR4", "D", "35=D|55=PETR4|");
+        AssertSequence("copied Text keeps its line breaks", selected[3].Cells!, "", "A", "35=A|\r\n55=x\r\ny|");
         AssertEqual("copied text", selected[0].Text, "35=D|55=PETR4|");
 
         AssertEqual("text selection finds the row", table.TryReadTextSelectionContext(table.CurrentTextSegmentKeys[3], out var context), true);
@@ -146,6 +148,31 @@ internal static partial class Program
         current.Dispose();
     }
 
+    private static void RunTableCopyMemory()
+    {
+        const int Rows = 1000;
+        LogContentSource source = MemorySource(string.Join("\r\n", Enumerable.Range(0, Rows).Select(i => $"35=D{i}|55=PETR{i}|38={i}|")));
+        AssertSequence("only the requested columns are copied", Read("35, 55, 38", [2, 3], out _)[7].Cells!, "PETR7", "7");
+        AssertSequence("a value can be copied with Text", Read("35, 55, 38", [1, 4], out _)[7].Cells!, "D7", "35=D7|55=PETR7|38=7|");
+        AssertSequence("Text can be copied alone", Read("35, 55, 38", [4], out long onlyText)[7].Cells!, "35=D7|55=PETR7|38=7|");
+        Read("35", [1], out long oneColumn);
+        Read(string.Join(",", Enumerable.Range(1, 256)), [35], out long manyColumns);
+        AssertEqual($"columns that are not copied use no memory ({oneColumn}, {manyColumns} bytes)", manyColumns < oneColumn + (oneColumn / 4), true);
+        AssertEqual($"copying only Text does not run the Regex ({onlyText}, {oneColumn} bytes)", onlyText < oneColumn / 2, true);
+
+        IReadOnlyList<ViewportSelectedRow> Read(string columns, int[] selected, out long allocated)
+        {
+            using TableProjectedViewport table = TableViewport(source, TableRule(columns));
+            table.ReadFromPercentage(0d, 10);
+            table.ReadSelectedRows(true, [], [], selected);
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            IReadOnlyList<ViewportSelectedRow> rows = table.ReadSelectedRows(true, [], [], selected);
+            allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            AssertEqual("every row is read", rows.Count, Rows);
+            return rows;
+        }
+    }
+
     private static void RunTableExport(string tempRoot)
     {
         using TableProjectedViewport table = TableViewport(MemorySource("35=D|\r\nplain\r\n"), TableRule("35"));
@@ -184,7 +211,11 @@ internal static partial class Program
         try
         {
             List<string> copied = [];
+            string[] lines = [.. Enumerable.Range(0, 60).Select(i => $"35=D{i}|55=PETR{i}|")];
+            LogContentSource source = MemorySource(string.Join("\r\n", lines));
+            var edits = new MemoryDocumentEdits(source, () => { }, () => null, (_, _) => { });
             using var pane = new ViewportPaneWindow(NativeMethods.GetStockObject(NativeMethods.SYSTEM_FIXED_FONT), LineHeight, CharWidth,
+                reserveMemoryEdit: (kind, origin) => edits.Reserve(kind, origin),
                 clipboardWriter: (text, _) =>
                 {
                     copied.Add(text);
@@ -193,8 +224,7 @@ internal static partial class Program
             pane.Create(host, instance);
             pane.SetBounds(new NativeMethods.RECT { right = 1650, bottom = 200 }, visible: true);
             DisplayParserRule rule = TableRule("35, 55");
-            string[] lines = [.. Enumerable.Range(0, 60).Select(i => $"35=D|55=PETR{i}|")];
-            TableProjectedViewport reader = TableViewport(MemorySource(string.Join("\r\n", lines)), rule);
+            TableProjectedViewport reader = TableViewport(source, rule);
             int plainLines = pane.VisibleDataLineCount;
             int visible = pane.GetVisibleDataLineCount(reader);
             AssertEqual("the header uses one line", visible, plainLines - 1);
@@ -209,35 +239,145 @@ internal static partial class Program
             int symbol = (widths[0] + widths[1]) * CharWidth;
             int text = symbol + (widths[2] * CharWidth);
 
-            WithModifiers(control: false, alt: false, shift: false, () =>
-            {
-                Click(symbol + 20, row: 2);
-                AssertEqual("a click on any column selects the row", SelectedText(), lines[2]);
-                Click(2, row: 1);
-                AssertEqual("a click on the empty column selects the row", SelectedText(), lines[1]);
-                Click(symbol + 20, row: -1);
-                AssertEqual("a click on the header selects nothing", pane.HasSelection, false);
+            string row1 = "D1\tPETR1\t" + lines[1];
+            string allRows = string.Join("\r\n", lines.Select((line, i) => $"D{i}\tPETR{i}\t{line}"));
+            Mouse(() => Click(symbol + 20, row: 2));
+            AssertEqual("a click selects one cell", Copy(), "PETR2");
+            AssertEqual("a copied cell can include its column", Copy(headers: true), "55\r\nPETR2");
+            AssertEqual("a selected cell gives its row to Delete", SelectedOffsets().Single(), Offset(2));
+            Mouse(() => Click(2, row: 1));
+            AssertEqual("a click on the empty column selects the whole row", Copy(), row1);
+            AssertEqual("a copied row can include every column", Copy(headers: true), "35\t55\tText\r\n" + row1);
+            Mouse(() => Click(symbol + 20, row: -1));
+            AssertEqual("a click on a header selects the column", Copy(),
+                string.Join("\r\n", Enumerable.Range(0, 60).Select(i => $"PETR{i}")));
+            Mouse(() => Click(text + 20, row: -1));
+            AssertEqual("the Text column copies the original log", Copy(), string.Join("\r\n", lines));
+            Mouse(() => Click(2, row: -1));
+            AssertEqual("a click on the corner selects everything", Copy(), allRows);
 
-                Press(NativeMethods.VK_DOWN);
-                Press(NativeMethods.VK_DOWN);
-                AssertEqual("arrows move between rows", SelectedText(), lines[1]);
-                Press(NativeMethods.VK_NEXT);
-                AssertEqual("PgDn moves by the rows below the header", SelectedText(), lines[1 + visible]);
-                Press(NativeMethods.VK_END);
-                Press(NativeMethods.VK_HOME);
-                AssertEqual("Home and End keep the row", SelectedText(), lines[1 + visible]);
-            });
+            Mouse(() => DragTo(symbol - 20, row: 1, symbol + 20, toRow: 3));
+            AssertEqual("dragging selects a range of cells", Copy(), "D1\tPETR1\r\nD2\tPETR2\r\nD3\tPETR3");
+            Mouse(() => Click(symbol + 20, row: 0));
+            Mouse(() => Click(text + 20, row: 1), shift: true);
+            AssertEqual("Shift+click extends the cells", Copy(), $"PETR0\t{lines[0]}\r\nPETR1\t{lines[1]}");
+            Mouse(() => Click(symbol - 20, row: 0));
+            Mouse(() => Click(symbol + 20, row: 2), control: true);
+            AssertEqual("Ctrl+click adds rows and columns", Copy(), "D0\tPETR0\r\nD2\tPETR2");
 
-            WithModifiers(control: true, alt: false, shift: false, () => Press(NativeMethods.VK_C));
-            AssertEqual("Ctrl+C copies the text", copied[^1], lines[1 + visible]);
-            WithModifiers(control: true, alt: false, shift: true, () => Press(NativeMethods.VK_C));
-            AssertEqual("Ctrl+Shift+C of a row adds no header", copied[^1], lines[1 + visible]);
-            WithModifiers(control: true, alt: false, shift: false, () =>
+            Mouse(() => Click(symbol + 20, row: 0));
+            AssertKey(NativeMethods.VK_RIGHT, lines[0]);
+            AssertKey(NativeMethods.VK_LEFT, "PETR0");
+            AssertKey(NativeMethods.VK_HOME, "D0");
+            AssertKey(NativeMethods.VK_DOWN, "D1");
+            AssertKey(NativeMethods.VK_END, lines[1]);
+            AssertKey(NativeMethods.VK_LEFT, "D1", control: true);
+            AssertKey(NativeMethods.VK_RIGHT, lines[1], control: true);
+            AssertKey(NativeMethods.VK_LEFT, "PETR1");
+            AssertKey(NativeMethods.VK_NEXT, "PETR" + (1 + visible));
+            AssertKey(NativeMethods.VK_PRIOR, "PETR1");
+            AssertKey(NativeMethods.VK_DOWN, "PETR59", control: true);
+            AssertKey(NativeMethods.VK_UP, "PETR0", control: true);
+            AssertKey(NativeMethods.VK_RIGHT, "PETR0", alt: true);
+            AssertKey(NativeMethods.VK_LEFT, "D0\tPETR0", shift: true);
+            AssertKey(NativeMethods.VK_DOWN, "D0\tPETR0\r\nD1\tPETR1", shift: true);
+            AssertKey(NativeMethods.VK_END, $"PETR0\t{lines[0]}\r\nPETR1\t{lines[1]}", shift: true);
+            AssertKey(NativeMethods.VK_A, allRows, control: true);
+
+            // The selected cell stays outside the screen while the log scrolls. A key starts from it, not from the screen.
+            foreach (bool below in new[] { false, true })
             {
-                Press(NativeMethods.VK_A);
-                Press(NativeMethods.VK_C);
-            });
-            AssertEqual("Ctrl+A copies every line without columns", copied[^1], string.Join("\r\n", lines));
+                int start = below ? 57 : 2;
+                foreach ((int key, bool control, bool shift, int row, string expected) in new[]
+                {
+                    (NativeMethods.VK_LEFT, false, false, start, $"D{start}"),
+                    (NativeMethods.VK_RIGHT, false, false, start, lines[start]),
+                    (NativeMethods.VK_UP, false, false, start - 1, $"PETR{start - 1}"),
+                    (NativeMethods.VK_DOWN, false, false, start + 1, $"PETR{start + 1}"),
+                    (NativeMethods.VK_HOME, false, false, start, $"D{start}"),
+                    (NativeMethods.VK_END, false, false, start, lines[start]),
+                    (NativeMethods.VK_LEFT, true, false, start, $"D{start}"),
+                    (NativeMethods.VK_LEFT, false, true, start, $"D{start}\tPETR{start}"),
+                    (NativeMethods.VK_RIGHT, false, true, start, $"PETR{start}\t{lines[start]}"),
+                    (NativeMethods.VK_UP, false, true, start - 1, $"PETR{start - 1}\r\nPETR{start}"),
+                    (NativeMethods.VK_DOWN, false, true, start + 1, $"PETR{start}\r\nPETR{start + 1}"),
+                    (NativeMethods.VK_HOME, false, true, start, $"D{start}\tPETR{start}"),
+                    (NativeMethods.VK_END, false, true, start, $"PETR{start}\t{lines[start]}")
+                })
+                {
+                    Keys(below ? NativeMethods.VK_END : NativeMethods.VK_HOME, control: true);
+                    Mouse(() => Click(symbol + 20, row: 2));
+                    int current = below ? 60 - visible + 2 : 2;
+                    for (; current < start; current++)
+                    {
+                        Keys(NativeMethods.VK_DOWN);
+                    }
+
+                    AssertEqual("the starting cell is selected", Copy(), $"PETR{start}");
+                    Keys(below ? NativeMethods.VK_HOME : NativeMethods.VK_END, control: true, alt: true);
+                    AssertEqual("the selected row is outside the screen", pane.Reader!.CurrentRows.Contains(lines[start]), false);
+                    AssertKey(key, expected, control, shift);
+                    AssertEqual("the row returns at the nearest edge",
+                        pane.Reader!.CurrentRows[below ? visible - 1 : 0], lines[row]);
+                }
+            }
+
+            Mouse(() => Click(symbol + 20, row: 1));
+            string deleted = Copy()["PETR".Length..];
+            Keys(NativeMethods.VK_DELETE);
+            edits.Drain();
+            AssertBytes("Delete removes the row of the selected cell", edits.Source,
+                string.Join("\r\n", lines.Where(line => line != $"35=D{deleted}|55=PETR{deleted}|")));
+
+            // A record with a line break uses one row when several columns are copied.
+            DisplayParserStage lineBreak = new() { Mode = DisplayParserMode.RegexReplace, Rule = ";", Template = @"\r\n" };
+            SetTable(MemorySource("35=D|;55=x|\r\nplain\r\n35=8|99=y|"), TableRule("35, 99, 55", lineBreak));
+            Keys(NativeMethods.VK_A, control: true);
+            AssertEqual("records with line breaks use one copied row", Copy(headers: true),
+                "35\t99\t55\tText\r\nD\t\tx\t35=D|  55=x|\r\n\t\t\tplain\r\n8\ty\t\t35=8|99=y|");
+            Mouse(() => Click(2, row: 1));
+            AssertEqual("empty cells are not copied", Copy(headers: true), "Text\r\nplain");
+            Mouse(() => Click(2, row: 0));
+            AssertEqual("an empty column is not copied", Copy(), "D\tx\t35=D|  55=x|");
+            Keys(NativeMethods.VK_END);
+            AssertEqual("only Text keeps its line breaks", Copy(), "35=D|\r\n55=x|");
+
+            // A wide column shows its other edge before the selection moves, also when its row is outside the screen.
+            string[] wide = [.. lines.Select(line => line + new string('x', ProjectedViewport.VisibleSegmentChars * 2))];
+            SetTable(MemorySource(string.Join("\r\n", wide)), rule);
+            pane.RestoreSessionPresentation(new SavedViewportState { ColumnHeaders = ["", "35", "55", "Text"], ColumnWidths = [0, 0, 0, 400] });
+            Mouse(() => Click(text + 20, row: 2));
+            Keys(NativeMethods.VK_RIGHT);
+            int right = pane.CaptureSessionView()!.HorizontalOffset;
+            AssertEqual("Right shows the end of a wide column", right > 0, true);
+            Keys(NativeMethods.VK_END, control: true, alt: true);
+            AssertKey(NativeMethods.VK_LEFT, wide[2]);
+            AssertEqual("Left shows the start of the wide column", pane.CaptureSessionView()!.HorizontalOffset < right, true);
+            AssertEqual("the row of the wide column returns", pane.Reader!.CurrentRows[0], wide[2]);
+            AssertKey(NativeMethods.VK_LEFT, "PETR2");
+
+            // A new parser keeps the rows. The columns are kept only when they are the same.
+            SetTable(source, rule);
+            Mouse(() => Click(symbol + 20, row: 2));
+            SetTable(source, TableRule("35, 55"), preserveSelection: true);
+            AssertEqual("the same columns keep the cell", Copy(), "PETR2");
+            SetTable(source, TableRule("55"), preserveSelection: true);
+            AssertEqual("other columns select the whole row", Copy(), "PETR2\t" + lines[2]);
+            AssertKey(NativeMethods.VK_DOWN, "PETR3");
+            var plain = new ProjectedViewport(new LogRecordSource(source, Encoding.UTF8, 0), wrapLongLines: true);
+            plain.ReadFromPercentage(0d, plainLines);
+            pane.SetReader(plain, plainLines, preserveSelection: true);
+            AssertEqual("without a table the row stays selected", Copy(headers: true), lines[3]);
+            Keys(NativeMethods.VK_DOWN);
+            AssertEqual("arrows continue from the row", Copy(), lines[4]);
+            SetTable(source, rule, preserveSelection: true);
+            AssertEqual("a table selects every column of the row", Copy(), "D4\tPETR4\t" + lines[4]);
+            AssertKey(NativeMethods.VK_DOWN, "D5");
+            pane.SetReader(reader = TableViewport(source, rule), visible);
+            reader.ReadFromPercentage(0d, visible);
+            SetTable(source, TableRule("55"), preserveSelection: true);
+            AssertEqual("a new table selects nothing by itself", pane.HasSelection, false);
+            SetTable(source, rule);
 
             WithModifiers(control: false, alt: false, shift: false, () => DoubleClick(symbol + 12, row: 0));
             string value = ((IColumnViewportReader)pane.Reader!).CurrentCells[0][2];
@@ -256,10 +396,16 @@ internal static partial class Program
             NativeMethods.UpdateWindow(pane.Hwnd);
 
             DisplayParserRule other = TableRule("55, 35");
-            TableProjectedViewport otherReader = TableViewport(MemorySource(string.Join("\r\n", lines)), other);
-            otherReader.ReadFromPercentage(0d, visible);
-            pane.SetReader(otherReader, visible, preserveSelection: true);
+            SetTable(source, other, preserveSelection: true);
             AssertEqual("text selected in a column is cleared with the columns", pane.HasSelection, false);
+
+            void SetTable(LogContentSource content, DisplayParserRule parser, bool preserveSelection = false)
+            {
+                TableProjectedViewport next = TableViewport(content, parser);
+                next.ReadFromPercentage(0d, visible);
+                pane.SetReader(next, visible, preserveSelection: preserveSelection);
+                WaitForTablePane(pane);
+            }
 
             object? Call(string name, params object?[] arguments) => typeof(ViewportPaneWindow)
                 .GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(pane, arguments);
@@ -286,17 +432,39 @@ internal static partial class Program
                 NativeMethods.SendMessageW(pane.Hwnd, NativeMethods.WM_LBUTTONUP, IntPtr.Zero, Point(to, row));
             }
 
+            void DragTo(int x, int row, int toX, int toRow)
+            {
+                NativeMethods.SendMessageW(pane.Hwnd, NativeMethods.WM_LBUTTONDOWN, IntPtr.Zero, Point(x, row));
+                NativeMethods.SendMessageW(pane.Hwnd, NativeMethods.WM_MOUSEMOVE, new IntPtr(1), Point(toX, toRow));
+                NativeMethods.SendMessageW(pane.Hwnd, NativeMethods.WM_LBUTTONUP, IntPtr.Zero, Point(toX, toRow));
+            }
+
+            void Mouse(Action action, bool control = false, bool shift = false) => WithModifiers(control, alt: false, shift, action);
+            void Keys(int key, bool control = false, bool alt = false, bool shift = false) =>
+                WithModifiers(control, alt, shift, () => Press(key));
+
+            void AssertKey(int key, string expected, bool control = false, bool shift = false, bool alt = false)
+            {
+                Keys(key, control, alt, shift);
+                AssertEqual($"cell selection after key {key:X2}, Ctrl={control}, Shift={shift}, Alt={alt}", Copy(), expected);
+            }
+
+            string Copy(bool headers = false)
+            {
+                copied.Clear();
+                Keys(NativeMethods.VK_C, control: true, shift: headers);
+                return copied.SingleOrDefault() ?? "";
+            }
+
+            long Offset(int row) => lines.Take(row).Sum(line => (long)line.Length + 2);
+            IEnumerable<long> SelectedOffsets() => pane.TryGetSelectedRowKeys(out var keys) ? keys.Select(key => key.StartOffset) : [];
+
             void Press(int key)
             {
                 NativeMethods.SendMessageW(pane.Hwnd, NativeMethods.WM_KEYDOWN, new IntPtr(key), IntPtr.Zero);
                 WaitForTablePane(pane);
             }
 
-            string SelectedText()
-            {
-                AssertEqual("one row is selected", pane.TryGetSelectedRowKeys(out var keys) && keys.Count == 1, true);
-                return ((ISelectableViewportReader)pane.Reader!).ReadSelectedRows(false, [new(keys[0], keys[0])], [])[0].Text;
-            }
 
             string Selected(bool headers) => pane.TryGetTextSelectionForClipboard(headers, out string selected) ? selected : "";
         }
@@ -340,6 +508,7 @@ internal static partial class Program
             pane.SynchronizeToSourceOffset(offset, long.MaxValue);
             WaitForTablePane(pane);
             AssertSequence("a Filter result opens its table row", Cells(0), "", "S50", "D", lines[50]);
+            AssertSelection("a Filter result selects the whole table row", 1, 2, 3);
             SetWidths([0, 25, 0, 60]);
             SavedViewportState saved = pane.CaptureSessionView()!;
             AssertEqual("session saves the reading position", saved.SourceOffset, offset);
@@ -350,14 +519,17 @@ internal static partial class Program
             AssertSequence("session restores the reading position", Cells(0), "", "S50", "D", lines[50]);
             AssertEqual("session restores the column widths", Widths()!.SequenceEqual([0, 25, 0, 60]), true);
 
+            pane.SelectRowByOffset(offset);
             SetField("_parserPreviewActive", true);
             Reload(null);
+            AssertSelection("removing the parser keeps the row selected");
             AssertEqual("without the parser the viewer shows only text", pane.Reader is IColumnViewportReader, false);
             AssertEqual("removing the parser keeps the position", pane.Reader!.TopOffset, offset);
             AssertEqual("text uses the line of the header", pane.Reader.CurrentRows.Count, pane.VisibleLineCount);
             AssertEqual("text view saves its position", pane.CaptureSessionView()!.SourceOffset, offset);
             Reload(TableRule("35"));
             AssertSequence("another table replaces the text", Cells(0), "", "D", lines[50]);
+            AssertSelection("another table selects the whole row", 1, 2);
             AssertEqual("new columns start with their default widths", Widths(), null);
             SetField("_parserPreviewActive", false);
             SetField("_previewParserRule", null);
@@ -506,6 +678,13 @@ internal static partial class Program
             SetField("_previewParserRule", next);
             AssertEqual("parser applied", type.GetMethod("ReloadMainReaderWithSelectedParser", instance)!.Invoke(viewer, null), true);
             WaitForTablePane(pane);
+        }
+
+        void AssertSelection(string label, params int[] columns)
+        {
+            AssertEqual(label + ": row", pane.TryGetSelectedRowKeys(out var keys) ? keys.Single().StartOffset : -1, pane.Reader!.TopOffset);
+            var selected = (HashSet<int>)typeof(ViewportPaneWindow).GetField("_cellSelectionColumns", instance)!.GetValue(pane)!;
+            AssertEqual(label + ": columns", selected.SetEquals(columns), true);
         }
 
         IReadOnlyList<string> Headers() => ((IColumnViewportReader)pane.Reader!).ColumnHeaders;

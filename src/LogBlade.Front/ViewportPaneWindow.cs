@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -425,6 +426,11 @@ internal sealed class ViewportPaneWindow : IDisposable
             ClearTextSelection(invalidate: false);
         }
 
+        if (preserveSelection && (reader is TableProjectedViewport || _reader is TableProjectedViewport))
+        {
+            MoveSelectionToColumns(reader as TableProjectedViewport);
+        }
+
         _reader?.Dispose();
         _reader = reader;
         _highlightStyleCache.Clear();
@@ -448,6 +454,41 @@ internal sealed class ViewportPaneWindow : IDisposable
         }
 
         NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
+    }
+
+    // A row has the same key with and without a table. Cells keep their meaning only while the columns are the same.
+    private void MoveSelectionToColumns(TableProjectedViewport? table)
+    {
+        if (table is not null && _reader is TableProjectedViewport previous &&
+            previous.ColumnHeaders.SequenceEqual(table.ColumnHeaders))
+        {
+            return;
+        }
+
+        bool selectAllRows = _selectionSelectAllRows;
+        ViewportRowSelectionRange[] ranges = [.. _selectionRanges];
+        ViewportRowSelectionKey[] excluded = [.. _selectionExcludedRows];
+        ViewportRowSelectionKey? anchor = _cellSelectionAnchorKey?.RowKey ?? _selectionAnchorKey;
+        ViewportRowSelectionKey? focus = _cellSelectionFocusKey?.RowKey ?? _selectionFocusKey;
+        ClearSelection(invalidate: false);
+        if (!selectAllRows && ranges.Length == 0)
+        {
+            return;
+        }
+
+        _selectionSelectAllRows = selectAllRows;
+        _selectionRanges.AddRange(ranges);
+        _selectionExcludedRows.UnionWith(excluded);
+        if (table is null)
+        {
+            _selectionAnchorKey = anchor;
+            _selectionFocusKey = focus;
+            return;
+        }
+
+        AddAllCopyableColumns(_cellSelectionColumns, table);
+        _cellSelectionAnchorKey = anchor is { } anchorRow ? new GridCellKey(anchorRow, 1) : null;
+        _cellSelectionFocusKey = focus is { } focusRow ? new GridCellKey(focusRow, 1) : null;
     }
 
     public void RefreshReaderDisplayState()
@@ -1272,19 +1313,9 @@ internal sealed class ViewportPaneWindow : IDisposable
             return;
         }
 
-        if (IsSearchCellSelectionMode && TryHandleGridAxisClick(x, y))
+        if (IsCellSelectionMode)
         {
-            return;
-        }
-
-        if (IsFixedLineNumberColumnHit(x))
-        {
-            return;
-        }
-
-        if (IsSearchCellSelectionMode)
-        {
-            if (!BeginCellSelection(x, y))
+            if (!TryHandleGridAxisClick(x, y) && !BeginCellSelection(x, y))
             {
                 ClearSelection(invalidate: true);
             }
@@ -1380,7 +1411,7 @@ internal sealed class ViewportPaneWindow : IDisposable
             return;
         }
 
-        if (IsSearchCellSelectionMode)
+        if (IsCellSelectionMode)
         {
             SelectSingleGridRow(0, key);
         }
@@ -2061,7 +2092,7 @@ internal sealed class ViewportPaneWindow : IDisposable
         rowIndex = -1;
         rowKey = default;
         text = string.Empty;
-        if (IsSearchCellSelectionMode || IsFixedLineNumberColumnHit(x))
+        if (IsCellSelectionMode)
         {
             return false;
         }
@@ -2130,11 +2161,6 @@ internal sealed class ViewportPaneWindow : IDisposable
 
     private bool BeginRowSelection(int x, int y)
     {
-        if (IsFixedLineNumberColumnHit(x))
-        {
-            return false;
-        }
-
         int rowIndex = GetDataRowIndexFromY(y, clamp: false);
         if (rowIndex < 0 || !TryGetCurrentRowSelection(rowIndex, out ViewportRowSelectionKey rowKey, out _))
         {
@@ -2555,7 +2581,7 @@ internal sealed class ViewportPaneWindow : IDisposable
 
         if (y >= 0 && y < _lineHeight)
         {
-            if (IsFixedLineNumberColumnHit(x))
+            if (IsFixedColumnHit(x))
             {
                 ToggleAllGridCellsFromHeader();
                 return true;
@@ -2569,7 +2595,7 @@ internal sealed class ViewportPaneWindow : IDisposable
             return columnIndex >= 0;
         }
 
-        if (!IsFixedLineNumberColumnHit(x))
+        if (!IsFixedColumnHit(x))
         {
             return false;
         }
@@ -3161,6 +3187,12 @@ internal sealed class ViewportPaneWindow : IDisposable
         }
 
         ViewportRowSelectionKey rowKey = keys[selectedIndex];
+        if (IsCellSelectionMode)
+        {
+            SelectSingleGridRow(selectedIndex, rowKey, preserveColumns: true);
+            return;
+        }
+
         _selectionSelectAllRows = false;
         _selectionRanges.Clear();
         _selectionRanges.Add(new ViewportRowSelectionRange(rowKey, rowKey));
@@ -3347,7 +3379,7 @@ internal sealed class ViewportPaneWindow : IDisposable
     }
 
     private bool IsDataRowSelected(int dataRowIndex) =>
-        !IsSearchCellSelectionMode &&
+        !IsCellSelectionMode &&
         TryGetCurrentRowSelection(dataRowIndex, out ViewportRowSelectionKey key, out _) &&
         IsSelectionKeySelected(key);
 
@@ -3522,11 +3554,11 @@ internal sealed class ViewportPaneWindow : IDisposable
 
     private bool HasTextSelectionRange => HasTextSelection && _textSelectionAnchorChar != _textSelectionFocusChar;
 
-    private bool IsSearchCellSelectionMode => _onRowActivated is not null && _reader is IColumnViewportReader;
+    private bool IsCellSelectionMode => _reader is IColumnViewportReader;
 
     private bool IsGridCellSelected(int dataRowIndex, int columnIndex)
     {
-        if (!IsSearchCellSelectionMode ||
+        if (!IsCellSelectionMode ||
             columnIndex <= 0 ||
             !TryGetCurrentRowSelection(dataRowIndex, out ViewportRowSelectionKey rowKey, out _))
         {
@@ -3547,12 +3579,12 @@ internal sealed class ViewportPaneWindow : IDisposable
     }
 
     private bool IsSearchColumnAxisSelected(int columnIndex) =>
-        IsSearchCellSelectionMode &&
+        IsCellSelectionMode &&
         columnIndex > 0 &&
         _cellSelectionColumns.Contains(columnIndex);
 
     private bool IsSearchRowAxisSelected(int dataRowIndex) =>
-        IsSearchCellSelectionMode &&
+        IsCellSelectionMode &&
         dataRowIndex >= 0 &&
         TryGetCurrentRowSelection(dataRowIndex, out ViewportRowSelectionKey rowKey, out _) &&
         IsSelectionKeySelected(rowKey);
@@ -3918,7 +3950,7 @@ internal sealed class ViewportPaneWindow : IDisposable
         var (key, control, shift, alt, _, copy, _) = command;
         bool homeEndKey = key is NativeMethods.VK_HOME or NativeMethods.VK_END;
         if ((key is NativeMethods.VK_LEFT or NativeMethods.VK_RIGHT || (homeEndKey && !control)) &&
-            (!shift || IsSearchCellSelectionMode))
+            (!shift || IsCellSelectionMode))
         {
             _keepKeyboardHorizontalOffset = false;
         }
@@ -3943,7 +3975,7 @@ internal sealed class ViewportPaneWindow : IDisposable
 
         if (key == NativeMethods.VK_A)
         {
-            if (IsSearchCellSelectionMode)
+            if (IsCellSelectionMode)
             {
                 SelectAllGridCells();
             }
@@ -3973,7 +4005,7 @@ internal sealed class ViewportPaneWindow : IDisposable
             return;
         }
 
-        if (IsSearchCellSelectionMode)
+        if (IsCellSelectionMode)
         {
             if (shift)
             {
@@ -4006,7 +4038,7 @@ internal sealed class ViewportPaneWindow : IDisposable
             return;
         }
 
-        int columnCount = IsSearchCellSelectionMode && _reader is IColumnViewportReader columns
+        int columnCount = IsCellSelectionMode && _reader is IColumnViewportReader columns
             ? GetGridColumnCount(columns)
             : 0;
         int selectedColumn = columnCount > 1 ? ResolveKeyboardCellSelectionFocusColumn(columnCount) : -1;
@@ -4096,7 +4128,7 @@ internal sealed class ViewportPaneWindow : IDisposable
             return false;
         }
 
-        if (IsSearchCellSelectionMode && TryHandleControlCellArrowKey(key, extendSelection))
+        if (IsCellSelectionMode && TryHandleControlCellArrowKey(key, extendSelection))
         {
             return true;
         }
@@ -4200,6 +4232,11 @@ internal sealed class ViewportPaneWindow : IDisposable
                 activate: false,
                 revealNearestEdge: true,
                 alignFirstColumnStart: alignFirstColumnStart);
+        }
+
+        if (TryMoveFromOffscreenLogCell(0, targetColumn, extendSelection, alignFirstColumnStart))
+        {
+            return true;
         }
 
         int currentRow = ResolveKeyboardCellSelectionFocusRow();
@@ -4308,7 +4345,9 @@ internal sealed class ViewportPaneWindow : IDisposable
                             revealEdgeToLeft: moveLeft, revealNearestEdge: true);
                     }
 
-                    return !focusOutside || SelectSingleGridCell(0, currentColumn, activate: false);
+                    return !focusOutside ||
+                        TryMoveFromOffscreenLogCell(0, currentColumn, extendSelection: false, revealEdgeToLeft: moveLeft) ||
+                        SelectSingleGridCell(0, currentColumn, activate: false);
                 }
             }
 
@@ -4325,6 +4364,11 @@ internal sealed class ViewportPaneWindow : IDisposable
                     revealNearestEdge: true);
             }
 
+            if (TryMoveFromOffscreenLogCell(0, nextColumn, extendSelection: false))
+            {
+                return true;
+            }
+
             int visibleCurrentRow = focusOutside ? 0 : ResolveKeyboardCellSelectionFocusRow();
             return SelectSingleGridCell(visibleCurrentRow, nextColumn, activate: false);
         }
@@ -4334,19 +4378,23 @@ internal sealed class ViewportPaneWindow : IDisposable
             return SelectSingleGridCell(0, currentColumn, activate: true, ensureColumnVisible: !_keepKeyboardHorizontalOffset);
         }
 
+        int direction = key == NativeMethods.VK_UP ? -1 : 1;
         if (TryGetOffscreenGridCellFocusOrdinal(out long currentRowOrdinal, requireVisibleRow: true))
         {
-            int offscreenDirection = key == NativeMethods.VK_UP ? -1 : 1;
             return QueueSearchKeyboardSelectionAtRowOrdinal(
-                Math.Max(0, currentRowOrdinal + offscreenDirection),
+                Math.Max(0, currentRowOrdinal + direction),
                 currentColumn,
                 extendSelection: false,
                 activate: true,
                 revealNearestEdge: true);
         }
 
+        if (TryMoveFromOffscreenLogCell(direction, currentColumn, extendSelection: false))
+        {
+            return true;
+        }
+
         int currentRow = ResolveKeyboardCellSelectionFocusRow();
-        int direction = key == NativeMethods.VK_UP ? -1 : 1;
         int target = FindAdjacentSelectionRowIndex(currentRow, direction);
         if (target != currentRow)
         {
@@ -4587,6 +4635,45 @@ internal sealed class ViewportPaneWindow : IDisposable
         return ordinalReader.TryGetRowOrdinal(focusKey.RowKey, out rowOrdinal);
     }
 
+    /// <summary>
+    /// Starts from a selected cell of the main log that is not on the screen. The log has no row numbers,
+    /// so the row is found by its offset. A direction of zero keeps the row and only brings it back.
+    /// </summary>
+    private bool TryMoveFromOffscreenLogCell(
+        int direction,
+        int column,
+        bool extendSelection,
+        bool alignFirstColumnStart = false,
+        bool? revealEdgeToLeft = null)
+    {
+        if (_cellSelectionFocusKey is not { } focus ||
+            IsSelectionRowVisible(focus.RowKey) ||
+            _reader is not ProjectedViewport { Source: LogRecordSource })
+        {
+            return false;
+        }
+
+        if (direction <= 0)
+        {
+            SuspendTailFollow();
+        }
+
+        return QueueSearchKeyboardSelectionRequest(
+            ViewportRequestKind.MoveAdjacentRecordSelection,
+            revealEdgeToLeft switch
+            {
+                true => PendingSearchKeyboardSelection.RevealGridColumnStart,
+                false => PendingSearchKeyboardSelection.RevealGridColumnEnd,
+                _ => PendingSearchKeyboardSelection.ComputedRow
+            },
+            deltaLines: direction,
+            selectedColumn: column,
+            extendSelection: extendSelection,
+            activate: false,
+            selectionFocus: focus.RowKey,
+            alignFirstColumnStart: alignFirstColumnStart);
+    }
+
     private bool QueueSearchKeyboardSelectionScroll(int direction, int selectedColumn = -1, bool extendSelection = false, bool activate = true)
     {
         PendingSearchKeyboardSelection pendingSelection = direction < 0
@@ -4660,7 +4747,8 @@ internal sealed class ViewportPaneWindow : IDisposable
         bool extendSelection = false,
         bool activate = true,
         ViewportRowSelectionKey? selectionFocus = null,
-        int selectionFocusSegment = 0)
+        int selectionFocusSegment = 0,
+        bool alignFirstColumnStart = false)
     {
         long requestId = QueueViewportRequest(
             kind,
@@ -4679,6 +4767,7 @@ internal sealed class ViewportPaneWindow : IDisposable
         _pendingSearchKeyboardSelectionColumn = selectedColumn;
         _pendingSearchKeyboardSelectionExtend = extendSelection;
         _pendingSearchKeyboardSelectionActivate = activate;
+        _pendingSearchKeyboardSelectionAlignFirstColumnStart = alignFirstColumnStart;
         return true;
     }
 
@@ -4706,7 +4795,7 @@ internal sealed class ViewportPaneWindow : IDisposable
         bool revealGridEdge = pendingSelection is PendingSearchKeyboardSelection.RevealGridColumnStart
             or PendingSearchKeyboardSelection.RevealGridColumnEnd;
         int rowIndex;
-        if (pendingSelection == PendingSearchKeyboardSelection.ComputedRow)
+        if (pendingSelection == PendingSearchKeyboardSelection.ComputedRow || (revealGridEdge && selectionIndex >= 0))
         {
             if (selectionIndex < 0)
             {
@@ -4745,7 +4834,7 @@ internal sealed class ViewportPaneWindow : IDisposable
 
         if (pendingSelection == PendingSearchKeyboardSelection.SynchronizedRowOrdinal)
         {
-            if (IsSearchCellSelectionMode && TryGetCurrentRowSelection(rowIndex, out ViewportRowSelectionKey rowKey, out _))
+            if (IsCellSelectionMode && TryGetCurrentRowSelection(rowIndex, out ViewportRowSelectionKey rowKey, out _))
             {
                 SelectSingleGridRow(rowIndex, rowKey, preserveColumns: true);
                 return true;
@@ -4754,7 +4843,7 @@ internal sealed class ViewportPaneWindow : IDisposable
             return SelectSingleCurrentRow(rowIndex, activate: false);
         }
 
-        if (IsSearchCellSelectionMode && _reader is IColumnViewportReader columnReader)
+        if (IsCellSelectionMode && _reader is IColumnViewportReader columnReader)
         {
             int column = pendingColumn > 0
                 ? Math.Clamp(pendingColumn, 1, Math.Max(1, GetGridColumnCount(columnReader) - 1))
@@ -4877,6 +4966,19 @@ internal sealed class ViewportPaneWindow : IDisposable
                 extendSelection: true,
                 activate: activate,
                 revealNearestEdge: true);
+        }
+
+        (int rowDirection, int columnDirection) = key switch
+        {
+            NativeMethods.VK_UP => (-1, 0),
+            NativeMethods.VK_DOWN => (1, 0),
+            NativeMethods.VK_LEFT => (0, -1),
+            _ => (0, 1)
+        };
+        if (TryMoveFromOffscreenLogCell(
+                rowDirection, Math.Clamp(currentColumn + columnDirection, 1, columnCount - 1), extendSelection: true))
+        {
+            return true;
         }
 
         int currentRow = ResolveKeyboardCellSelectionFocusRow();
@@ -5205,7 +5307,7 @@ internal sealed class ViewportPaneWindow : IDisposable
             return;
         }
 
-        if (IsSearchCellSelectionMode)
+        if (IsCellSelectionMode)
         {
             CopyCellSelectionToClipboard(includeHeaders, copy);
             return;
@@ -5235,15 +5337,6 @@ internal sealed class ViewportPaneWindow : IDisposable
         }
 
         StringBuilder clipboard = new();
-        if (includeHeaders &&
-            selected[0].Cells is not null &&
-            _reader is IColumnViewportReader columnReader &&
-            columnReader.ColumnHeaders.Count > 0)
-        {
-            clipboard.Append(FormatClipboardHeader(columnReader.ColumnHeaders));
-            clipboard.Append("\r\n");
-        }
-
         for (int i = 0; i < selected.Count; i++)
         {
             if (i > 0)
@@ -5251,7 +5344,7 @@ internal sealed class ViewportPaneWindow : IDisposable
                 clipboard.Append("\r\n");
             }
 
-            AppendClipboardRow(clipboard, selected[i]);
+            clipboard.Append(NormalizeClipboardCell(selected[i].Text));
         }
 
         SetClipboardText(clipboard.ToString(), copy);
@@ -5339,7 +5432,7 @@ internal sealed class ViewportPaneWindow : IDisposable
         IReadOnlyList<ViewportSelectedRow> selected;
         try
         {
-            selected = selectableReader.ReadSelectedRows(_selectionSelectAllRows, _selectionRanges, excluded);
+            selected = selectableReader.ReadSelectedRows(_selectionSelectAllRows, _selectionRanges, excluded, selectedColumns);
         }
         catch (FilteredLineStaleException)
         {
@@ -5355,7 +5448,7 @@ internal sealed class ViewportPaneWindow : IDisposable
             bool rowHasValue = false;
             for (int i = 0; i < selectedColumns.Count; i++)
             {
-                string value = GetClipboardCellValue(row, selectedColumns[i]);
+                string value = GetClipboardCellValue(row, selectedColumns, i);
                 if (value.Length > 0)
                 {
                     rowHasValue = true;
@@ -5374,6 +5467,7 @@ internal sealed class ViewportPaneWindow : IDisposable
             return;
         }
 
+        bool oneLinePerRow = includedColumns.Count(included => included) > 1;
         StringBuilder clipboard = new();
         if (includeHeaders)
         {
@@ -5411,8 +5505,8 @@ internal sealed class ViewportPaneWindow : IDisposable
                     clipboard.Append('\t');
                 }
 
-                clipboard.Append(NormalizeClipboardCell(
-                    GetClipboardCellValue(selectedRow, selectedColumns[column])));
+                string value = NormalizeClipboardCell(GetClipboardCellValue(selectedRow, selectedColumns, column));
+                clipboard.Append(oneLinePerRow ? value.Replace('\r', ' ').Replace('\n', ' ') : value);
                 firstColumn = false;
             }
         }
@@ -5489,39 +5583,16 @@ internal sealed class ViewportPaneWindow : IDisposable
         return IsGridCellSelected(new GridCellKey(rowKey, columnIndex));
     }
 
-    private string GetClipboardCellValue(ViewportSelectedRow row, int columnIndex)
+    private string GetClipboardCellValue(ViewportSelectedRow row, List<int> columns, int index)
     {
-        if (!IsGridCellSelectedForClipboard(row.Key, columnIndex))
+        if (!IsGridCellSelectedForClipboard(row.Key, columns[index]))
         {
             return string.Empty;
         }
 
-        int copyColumn = columnIndex - 1;
-        if (row.Cells is not null && copyColumn >= 0 && copyColumn < row.Cells.Count)
-        {
-            return row.Cells[copyColumn];
-        }
-
-        return columnIndex == 1 ? row.Text : string.Empty;
-    }
-
-    private void AppendClipboardRow(StringBuilder target, ViewportSelectedRow row)
-    {
-        if (_reader is not IColumnViewportReader || row.Cells is null || row.Cells.Count == 0)
-        {
-            target.Append(NormalizeClipboardCell(row.Text));
-            return;
-        }
-
-        for (int i = 0; i < row.Cells.Count; i++)
-        {
-            if (i > 0)
-            {
-                target.Append('\t');
-            }
-
-            target.Append(NormalizeClipboardCell(row.Cells[i]));
-        }
+        return row.Cells is not null
+            ? row.Cells[index]
+            : columns[index] == 1 ? row.Text : string.Empty;
     }
 
     private static string NormalizeClipboardCell(string value) =>
@@ -6893,9 +6964,9 @@ internal sealed class ViewportPaneWindow : IDisposable
         return _visibleColumnCount;
     }
 
-    private bool IsFixedLineNumberColumnHit(int x)
+    private bool IsFixedColumnHit(int x)
     {
-        if (_reader is not ILineNumberColumnViewportReader columnReader)
+        if (_reader is not IColumnViewportReader columnReader)
         {
             return false;
         }

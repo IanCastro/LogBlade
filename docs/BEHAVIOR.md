@@ -104,7 +104,7 @@ As listas ficam em `column-lists.json`, ao lado de `parser-rules.json`, e podem 
 
 Criar, alterar e excluir listas so tem efeito em `Save`, que grava todas de uma vez e atualiza a tabela aberta. Se o parser ainda nao tinha uma lista valida, ele passa a usar a que estava aberta na janela. Outras instancias leem as listas ao abrir o ComboBox de parser. As gravacoes seguem o bloqueio e a substituicao atomica das regras, e a ultima substitui o arquivo inteiro. Uma lista ausente ou invalida, ou um arquivo de listas ilegivel na abertura, nao impede abrir o log: a tabela mostra as chaves e os valores originais. O editor mostra `List not found` e mantem a referencia ate outra escolha. Exportar, importar, copiar e colar parsers levam somente o `ColumnListId`, sem a lista.
 
-A grade seleciona linhas inteiras, como o viewer sem tabela. Copiar linhas, exportar e usar Filters manuais consideram somente o texto. Um duplo clique em uma celula permite selecionar e copiar o que aparece nela. A sessao salva a posicao de leitura e as larguras ajustadas; as larguras so voltam se os nomes exibidos forem os mesmos.
+A grade seleciona celulas, colunas e linhas como os resultados. A primeira coluna, vazia, seleciona a linha inteira. A copia leva os nomes e significados exibidos, e `Text` leva o texto original. Exportar e usar Filters manuais consideram somente o texto. Ao trocar de parser, as linhas selecionadas sao mantidas; se as colunas exibidas mudarem, todas as colunas novas ficam selecionadas. Clicar em um resultado seleciona a linha na tabela e mantem as colunas que ja estavam selecionadas; sem selecao anterior, seleciona todas. A sessao salva a posicao de leitura e as larguras ajustadas; as larguras so voltam se os nomes exibidos forem os mesmos.
 
 Todos os patterns Regex do Search, Filter, Table, stage Regex e Regex Replace usam o engine `NonBacktracking` com `CultureInvariant` e sem timeout. Grupos numerados e nomeados sao suportados, inclusive em replacements, mas construcoes incompativeis com `NonBacktracking`, como backreferences no pattern e lookarounds, sao rejeitadas na validacao.
 
@@ -199,6 +199,8 @@ Alterar um nivel inferior, continuar uma busca, processar append ou retomar um c
 
 ## Selecao e copia
 
+- Nesta secao, o que vale para as colunas dos resultados vale tambem para a tabela do viewer principal. A diferenca e que selecionar na tabela nao sincroniza outros panes.
+- Nos resultados, um clique seleciona uma celula, e arrastar ou usar `Shift` seleciona um intervalo. O header seleciona a coluna em todas as linhas, a primeira coluna seleciona a linha e o canto seleciona tudo. `Ctrl` adiciona ou remove linhas e colunas. Um duplo clique seleciona o texto de uma celula.
 - Com foco num pane, `Ctrl+Tab` percorre a principal e as Detached na ordem dos numeros, e `Ctrl+Shift+Tab` percorre no sentido inverso. O ciclo pula panes ocultos ou desabilitados e janelas minimizadas ou sem panes disponiveis.
 - A partir de um Filter, os atalhos procuram um pane na direcao solicitada dentro da janela antes de passar para outra. Na barra superior, `Ctrl+Tab` entra no primeiro pane disponivel e `Ctrl+Shift+Tab` parte da ultima Detached elegivel. Sem outra janela elegivel, o ciclo continua local; sem nenhum pane disponivel, o foco nao muda.
 - No viewer e nos resultados, `Up/Down` movem a selecao entre linhas. `Left/Right` rolam o viewer um caractere por vez ou movem a selecao entre colunas nos resultados.
@@ -212,11 +214,12 @@ Alterar um nivel inferior, continuar uma busca, processar append ou retomar um c
 - `Alt+PgUp/PgDown` rolam uma pagina no pane focado sem mudar a selecao nem sincronizar outros panes. As demais combinacoes de modificadores com `PgUp/PgDown` nao tem acao nesses panes.
 - `Home/End` e `Ctrl+Left/Right` vao as extremidades laterais no viewer sem mudar a selecao. Nos resultados, selecionam a primeira ou a ultima coluna de dados na mesma linha; com `Shift`, selecionam da coluna ancora ate o extremo e substituem o intervalo anterior ao inverter a direcao. `Home` e `Ctrl+Left` mostram o inicio da primeira coluna, mesmo quando ela ja esta selecionada. A linha volta pela borda mais proxima se estiver fora da tela, sem sincronizar outros panes. No viewer, `Shift+Home/End` nao tem acao.
 - `Ctrl+Up/Down` e `Ctrl+Home/End` selecionam a primeira ou a ultima linha do conteudo, mantendo a coluna nos resultados. Com `Shift`, selecionam da ancora original ate o extremo; inverter a direcao substitui o intervalo anterior. `Alt+Home/End` rolam ate as bordas laterais e `Alt+Ctrl+Home/End` ate os extremos verticais, sem mudar a selecao nem sincronizar outros panes.
-- Quebras de linha geradas pelo parser sao preservadas ao copiar o texto exibido.
+- Quebras de linha geradas pelo parser sao preservadas ao copiar o texto exibido. Ao copiar mais de uma coluna, elas viram espacos, para cada registro ocupar uma linha.
+- Celulas copiadas sao separadas por tab. Linhas e colunas sem nenhum valor selecionado ficam fora da copia.
 - Segmentos visuais de 4096 caracteres sao reunidos sem inserir quebras de linha.
 - Ao copiar varias linhas ou resultados, cada item selecionado continua separado por uma quebra de linha do clipboard.
 - Tabs continuam sendo convertidos em um espaco na copia.
-- `Ctrl+Shift+C` inclui os headers correspondentes as colunas copiadas dos resultados de search; no viewer principal, equivale a `Ctrl+C` para linhas inteiras. Com texto selecionado em uma celula da tabela, inclui o header da coluna.
+- `Ctrl+Shift+C` inclui os headers correspondentes as colunas copiadas; no viewer sem tabela, equivale a `Ctrl+C`. Com texto selecionado em uma celula, inclui o header da coluna.
 - Uma nova copia por teclado cancela as copias ainda pendentes nos paines da mesma instancia, sem cancelar a navegacao.
 
 ## Exportacao com Ctrl+S

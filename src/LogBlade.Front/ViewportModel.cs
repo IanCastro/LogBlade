@@ -57,11 +57,6 @@ internal interface IColumnViewportReader : IViewportReader
     IReadOnlyList<IReadOnlyList<string>> CurrentCells { get; }
 }
 
-internal interface ILineNumberColumnViewportReader : IColumnViewportReader
-{
-    long MaxLineNumber { get; }
-}
-
 internal interface IFileOffsetViewportReader : IViewportReader
 {
     long TopRowOrdinal { get; }
@@ -80,10 +75,13 @@ internal interface ISelectableViewportReader : IViewportReader
         bool selectAll,
         IReadOnlyList<ViewportRowSelectionRange> ranges,
         IReadOnlyList<ViewportRowSelectionKey> excludedKeys);
+
+    /// <summary>The cells of each row follow the requested columns. Without them, every column is read.</summary>
     IReadOnlyList<ViewportSelectedRow> ReadSelectedRows(
         bool selectAll,
         IReadOnlyList<ViewportRowSelectionRange> ranges,
-        IReadOnlyList<ViewportRowSelectionKey> excludedKeys);
+        IReadOnlyList<ViewportRowSelectionKey> excludedKeys,
+        IReadOnlyList<int>? columns = null);
 }
 
 internal interface IHighlightGroupViewportReader : IViewportReader

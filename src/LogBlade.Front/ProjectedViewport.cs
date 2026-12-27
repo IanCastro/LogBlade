@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 internal class ProjectedViewport :
     IViewportReader,
@@ -437,6 +438,7 @@ internal class ProjectedViewport :
     public static long GetNearestTopRowOrdinal(long currentTop, long target, int visibleLines) =>
         target < currentTop ? target : Math.Max(currentTop, target - (visibleLines - 1));
 
+    /// <summary>Moves to the record before or after the focus. A direction of zero only brings the focus back into view.</summary>
     public int MoveAdjacentRecordSelection(ViewportRowSelectionKey focus, int focusSegment, int direction, int visibleLines)
     {
         ThrowIfDisposed();
@@ -445,7 +447,11 @@ internal class ProjectedViewport :
 
         var segment = new ViewportTextSegmentKey(new(focus.StartOffset, focus.EndOffset), focusSegment);
         bool found = TryPositionAtOffscreenSegment(segment);
-        if (direction < 0)
+        if (direction == 0)
+        {
+            BuildProjection();
+        }
+        else if (direction < 0)
         {
             ReadPrevious(found ? _topVisualIndex + 1 : 1);
         }
@@ -628,7 +634,8 @@ internal class ProjectedViewport :
     public IReadOnlyList<ViewportSelectedRow> ReadSelectedRows(
         bool selectAll,
         IReadOnlyList<ViewportRowSelectionRange> ranges,
-        IReadOnlyList<ViewportRowSelectionKey> excludedKeys)
+        IReadOnlyList<ViewportRowSelectionKey> excludedKeys,
+        IReadOnlyList<int>? columns = null)
     {
         ThrowIfDisposed();
         if (!selectAll && ranges.Count == 0)
@@ -636,29 +643,19 @@ internal class ProjectedViewport :
             return Array.Empty<ViewportSelectedRow>();
         }
 
+        Func<LogViewportRecord, string[]?> readCells = CreateSelectedCellReader(
+            columns ?? [.. Enumerable.Range(1, Math.Max(0, ColumnHeaders.Count - 1))]);
         List<ViewportSelectedRow> selected = new();
         foreach (LogViewportRecord record in EnumerateSelectedRecords(
             selectAll,
             ranges,
             excludedKeys))
         {
-            IReadOnlyList<string>? cells = null;
-            if (record.Cells is not null && record.Cells.Count > 1)
-            {
-                string[] copy = new string[record.Cells.Count - 1];
-                for (int i = 1; i < record.Cells.Count; i++)
-                {
-                    copy[i - 1] = record.Cells[i];
-                }
-
-                cells = copy;
-            }
-
             int selectionIndex = _wrapLongLines ? 0 : record.Key.ExplicitRowIndex;
             selected.Add(new ViewportSelectedRow(
                 new ViewportRowSelectionKey(record.Key.StartOffset, record.Key.EndOffset, selectionIndex),
                 record.DisplayText,
-                cells));
+                readCells(record)));
         }
 
         if (!selectAll && ranges.Count > 1)
@@ -795,6 +792,12 @@ internal class ProjectedViewport :
     }
 
     protected virtual IReadOnlyList<string>? GetCells(LogViewportRecord record) => record.Cells;
+
+    /// <summary>A selection can cover the whole log, so only the cells to copy are read.</summary>
+    protected virtual Func<LogViewportRecord, string[]?> CreateSelectedCellReader(IReadOnlyList<int> columns) =>
+        record => record.Cells is { Count: > 1 } cells
+            ? [.. columns.Select(column => column < cells.Count ? cells[column] : string.Empty)]
+            : null;
 
     IViewportReader IViewportReader.CloneForWorker() => CloneForWorker();
 
@@ -1225,7 +1228,6 @@ internal class ProjectedViewport :
 internal sealed class FilteredProjectedViewport :
     ProjectedViewport,
     IColumnViewportReader,
-    ILineNumberColumnViewportReader,
     IFileOffsetViewportReader,
     IRowOrdinalViewportReader
 {
@@ -1278,6 +1280,24 @@ internal sealed class TableProjectedViewport : ProjectedViewport, IColumnViewpor
         }
 
         return cells;
+    }
+
+    protected override Func<LogViewportRecord, string[]?> CreateSelectedCellReader(IReadOnlyList<int> columns)
+    {
+        // Text is not a column of the parser, so it can be copied without the Regex.
+        int[] parserColumns = [.. columns.Where(column => column < TextColumnIndex).Select(column => column - 1)];
+        if (parserColumns.Length == 0)
+        {
+            return record => [record.DisplayText];
+        }
+
+        DisplayParserTable table = _table.WithColumns(parserColumns);
+        bool includeText = parserColumns.Length < columns.Count;
+        return record =>
+        {
+            IEnumerable<string> values = table.GetValues(record.DisplayText).Select(ToSingleLine);
+            return includeText ? [.. values, record.DisplayText] : [.. values];
+        };
     }
 
     protected override ProjectedViewport CreateClone(ILogRecordSource source)
