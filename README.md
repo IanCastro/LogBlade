@@ -70,7 +70,7 @@ Application logs are stored under `%LOCALAPPDATA%\LogBlade\logs`, with `%TEMP%\L
 
 ### Build from source
 
-Requirements: Windows x64 and the .NET 8 SDK with the NativeAOT build prerequisites.
+Requirements: Windows x64 and the .NET 10 SDK with the NativeAOT build prerequisites.
 
 ```powershell
 .\test-back.ps1
