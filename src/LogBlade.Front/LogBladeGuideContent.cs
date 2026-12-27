@@ -24,6 +24,7 @@ A parser runs its stages in order:
   JSON            Formats JSON properties using an output template.
   Filter          Keeps only matching lines.
   Table           Shows chosen keys as columns. It must be the last stage and cannot be used with Filter.
+                  Names can replace the keys and values with the text of a shared column list.
 
 The Before and Preview fields show the input and output of the stage being edited.
 
@@ -153,6 +154,7 @@ A parser runs its stages in order:
   JSON            Formats JSON properties using an output template.
   Filter          Keeps only matching lines.
   Table           Shows chosen keys as columns. It must be the last stage and cannot be used with Filter.
+                  Names can replace the keys and values with the text of a shared column list.
 
 Regex Display, Regex Replace and JSON share LogBlade output templates such as $0, ${name} and ${upper:name}.
 

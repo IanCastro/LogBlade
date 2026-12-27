@@ -23,6 +23,7 @@ internal sealed class RuleManagerWindow
 
     private readonly List<DisplayParserRule> _rules;
     private readonly string _rulesPath;
+    private readonly ColumnListStore _columnLists;
     private readonly string _defaultRuleSample;
     private readonly Action<DisplayParserRule?>? _onPreviewChanged;
     private readonly Action? _onActiveRuleSelectionChanged;
@@ -66,10 +67,12 @@ internal sealed class RuleManagerWindow
         string defaultRuleSample,
         Action<DisplayParserRule?>? onPreviewChanged,
         Action? onActiveRuleSelectionChanged = null,
-        string? rulesPath = null)
+        string? rulesPath = null,
+        ColumnListStore? columnLists = null)
     {
         _rules = new List<DisplayParserRule>(rules);
         _rulesPath = rulesPath ?? DisplayParserRuleStore.StorePath;
+        _columnLists = columnLists ?? ColumnListStore.ForRules(_rulesPath);
         _activeRuleName = activeRuleName;
         _defaultRuleSample = defaultRuleSample;
         _onPreviewChanged = onPreviewChanged;
@@ -362,7 +365,10 @@ internal sealed class RuleManagerWindow
             _defaultRuleSample,
             string.Empty,
             _onPreviewChanged,
-            TrySaveNewRule);
+            TrySaveNewRule)
+        {
+            ColumnLists = _columnLists
+        };
         DisplayParserRule? saved;
         _ruleEditorOpen = true;
         _openRuleEditorTarget = null;
@@ -414,7 +420,10 @@ internal sealed class RuleManagerWindow
             _rules,
             target,
             _onPreviewChanged,
-            savedRule => TrySaveEditedRule(target, savedRule));
+            savedRule => TrySaveEditedRule(target, savedRule))
+        {
+            ColumnLists = _columnLists
+        };
         DisplayParserRule? saved;
         _ruleEditorOpen = true;
         _openRuleEditorTarget = target;
@@ -444,7 +453,10 @@ internal sealed class RuleManagerWindow
             _rules,
             target,
             _onPreviewChanged,
-            savedRule => TrySaveEditedRule(target, savedRule));
+            savedRule => TrySaveEditedRule(target, savedRule))
+        {
+            ColumnLists = _columnLists
+        };
         DisplayParserRule? saved;
         _ruleEditorOpen = true;
         _openRuleEditorTarget = target;

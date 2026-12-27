@@ -68,6 +68,7 @@ internal static class Program
             RunDisplayParserTableKeepsText();
             RunDisplayParserTablePreview();
             RunDisplayParserTableValidation();
+            RunColumnDefinitions();
             RunDisplayParserFilterEvaluatesExplicitLines();
             RunDisplayParserFilterOptions();
             RunDisplayParserCreatesMainRuleBeforeFirstFilter();
@@ -3765,6 +3766,57 @@ internal static class Program
             DisplayParserEvaluator.EvaluateTablePreview(multiline, "35=D|"),
             string.Join(Environment.NewLine, "35 | 55", "D | PETR4"));
         AssertEqual("table preview without a sample", DisplayParserEvaluator.EvaluateTablePreview(rule, ""), "");
+    }
+
+    private static void RunColumnDefinitions()
+    {
+        const string text = "35=MsgType\r\n  D=New Order Single\r\n\t8 = Execution Report\n\n55=Symbol\n447=PartyIDSource\n D=Proprietary=Custom\n54=\n 1=Buy\n 2=\n";
+        ColumnDefinitions definitions = ColumnDefinitions.Parse(text);
+        AssertEqual("column name", definitions.GetName("35"), "MsgType");
+        AssertEqual("a key without a definition keeps its text", definitions.GetName("99"), "99");
+        AssertEqual("an empty name keeps the key", definitions.GetName("54"), "54");
+        AssertEqual("value meaning", definitions.GetMeaning("35", "8"), "Execution Report");
+        AssertEqual("the same value has another meaning in another column", definitions.GetMeaning("447", "D"), "Proprietary=Custom");
+        AssertEqual("a value without a meaning keeps its text", definitions.GetMeaning("35", "d"), "d");
+        AssertEqual("an empty meaning keeps the value", definitions.GetMeaning("54", "2"), "2");
+        AssertEqual("empty definitions are valid", ColumnDefinitions.Parse(null).GetName("35"), "35");
+
+        Reject("Line 2: write the column", "35=MsgType\nSymbol");
+        Reject("Line 1: write the column", "=MsgType");
+        Reject("Line 2: write the value", "35=MsgType\n  New Order Single");
+        Reject("Line 2: a value must be below a column", "\n  D=New Order Single");
+        Reject("Line 3: key \"35\" is repeated", "35=MsgType\n55=Symbol\n35=Type");
+        Reject("Line 3: value \"D\" is repeated", "35=MsgType\n D=New\n D=Other");
+
+        DisplayParserStage stage = TableStage("35, 447, 55");
+        stage.ColumnDefinitions = text;
+        DisplayParserTable table = DisplayParserTable.Create(ParserRule(stage))!;
+        AssertSequence("table shows names", table.Columns, "MsgType", "PartyIDSource", "Symbol");
+        AssertSequence("table shows the meaning of each repeated value",
+            table.GetValues("35=D|447=D|447=X|55=D|"), "New Order Single", "Proprietary=Custom; X", "D");
+        AssertEqual("table preview shows names",
+            DisplayParserEvaluator.EvaluateTablePreview(ParserRule(stage), "35=8|55=PETR4|"),
+            string.Join(Environment.NewLine, "MsgType | PartyIDSource | Symbol", "Execution Report |  | PETR4"));
+
+        stage.ColumnDefinitions = "35=MsgType\n35=Type";
+        DisplayParserEvaluator.ValidateStage(stage);
+        table = DisplayParserTable.Create(ParserRule(stage))!;
+        AssertSequence("an invalid list shows the keys", table.Columns, "35", "447", "55");
+        AssertSequence("an invalid list shows the values", table.GetValues("35=D|"), "D", "", "");
+
+        static void Reject(string expected, string text)
+        {
+            try
+            {
+                ColumnDefinitions.Parse(text);
+            }
+            catch (ArgumentException ex) when (ex.Message.StartsWith(expected, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            throw new InvalidOperationException("Column definitions accepted: " + text);
+        }
     }
 
     private static void RunDisplayParserTableValidation()

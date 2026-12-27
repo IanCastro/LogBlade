@@ -5,6 +5,7 @@ using System.Text.Json.Serialization;
 [JsonSerializable(typeof(DisplayParserRule))]
 [JsonSerializable(typeof(List<DisplayParserRule>))]
 [JsonSerializable(typeof(List<HighlightRule>))]
+[JsonSerializable(typeof(List<ColumnList>))]
 [JsonSerializable(typeof(DisplayParserRulesExportPackage))]
 [JsonSerializable(typeof(HighlightRulesExportPackage))]
 [JsonSerializable(typeof(ApplicationSettings))]

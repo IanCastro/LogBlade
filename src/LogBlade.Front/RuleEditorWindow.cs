@@ -120,6 +120,7 @@ internal sealed class RuleEditorWindow
             : initialRule.Stages.ConvertAll(stage => stage.Clone());
     }
 
+    public ColumnListStore ColumnLists { get; init; } = ColumnListStore.ForRules(DisplayParserRuleStore.StorePath);
     public DisplayParserRule? SavedRule { get; private set; }
 
     public DisplayParserRule? ShowModal(IntPtr owner, Func<NativeMethods.MSG, bool>? handleDocumentCloseShortcut)
@@ -418,7 +419,10 @@ internal sealed class RuleEditorWindow
             _stages,
             GetWindowText(_sampleEdit),
             stageIndex,
-            stage => PublishStagePreview(target: null, stage));
+            stage => PublishStagePreview(target: null, stage))
+        {
+            ColumnLists = ColumnLists
+        };
         DisplayParserStage? saved;
         _stageEditorOpen = true;
         _openStageEditorTarget = null;
@@ -463,7 +467,10 @@ internal sealed class RuleEditorWindow
             _stages,
             GetWindowText(_sampleEdit),
             index,
-            stage => PublishStagePreview(target, stage));
+            stage => PublishStagePreview(target, stage))
+        {
+            ColumnLists = ColumnLists
+        };
         DisplayParserStage? saved;
         _stageEditorOpen = true;
         _openStageEditorTarget = target;
@@ -728,6 +735,7 @@ internal sealed class RuleEditorWindow
             Stages = CloneStages(),
             Sample = GetWindowText(_sampleEdit)
         };
+        ColumnLists.Resolve(previewRule);
         string result = EvaluateSample(previewRule);
         NativeMethods.SetWindowTextW(_previewEdit, MultilineEditText.Normalize(result));
         _updatingPreview = false;

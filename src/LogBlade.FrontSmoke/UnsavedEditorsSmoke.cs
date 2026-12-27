@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using System.Text;
 
@@ -11,6 +12,9 @@ internal static partial class Program
         NativeMethods.GetWindowTextW(window, text, text.Capacity);
         return text.ToString();
     }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern int GetDlgCtrlID(IntPtr hwnd);
 
     // Runs the real editors in their own message loops. A prompt would block the next step.
     private static void RunUnsavedEditorDetection()
@@ -75,6 +79,7 @@ internal static partial class Program
 
             CheckNestedStage();
             CheckTableStage();
+            CheckColumnLists();
             AssertUnsaved("closed editors", false);
         }
         finally
@@ -164,6 +169,172 @@ internal static partial class Program
             AssertEqual("table editor saves one stage", savedRule!.Stages.Count, 1);
             AssertEqual("table editor saves the mode", savedRule.Stages[0].Mode, DisplayParserMode.Table);
             AssertEqual("table editor saves the columns", savedRule.Stages[0].Template, "55, 35");
+        }
+
+        void CheckColumnLists()
+        {
+            string folder = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "logblade-lists-" + Guid.NewGuid().ToString("N"));
+            ColumnListStore store = ColumnListStore.ForRules(System.IO.Path.Combine(folder, "parser-rules.json"));
+            DisplayParserRule? savedRule = null;
+            DisplayParserStage table = new()
+            {
+                Mode = DisplayParserMode.Table, Rule = @"(?<Key>\d+)=(?<Value>.*?)\|", Template = "35, 55", ColumnListId = "missing"
+            };
+            var rule = new DisplayParserRule { Name = "Orders", Stages = [table], Sample = "35=D|55=PETR4|" };
+            var editor = new ParserStageEditorWindow([rule], rule, null, next =>
+            {
+                savedRule = next;
+                return null;
+            })
+            {
+                ColumnLists = store
+            };
+            string longText = "35=MsgType\r\n  D=New Order Single\r\n" +
+                string.Concat(Enumerable.Range(1000, 5000).Select(key => $"{key}=Name {key}\r\n"));
+            IntPtr lists = IntPtr.Zero;
+            string chosenId = "";
+            try
+            {
+                Run(() => editor.ShowModal(host, null),
+                    () =>
+                    {
+                        AssertEqual("the editor shows a missing list", ComboText(Handle(editor, "_columnListCombo")), "List not found");
+                        AssertUnsaved("a missing list is not a change", false);
+                        SelectList(0);
+                        AssertUnsaved("the missing list can be removed", true);
+                        SelectList(1);
+                        AssertUnsaved("the missing list can be chosen again", false);
+                        EscapeOpenList(Handle(editor, "_columnListCombo"));
+                    },
+                    () =>
+                    {
+                        AssertEqual("Esc in the open list keeps the stage editor", NativeMethods.IsWindow(Handle(editor, "_hwnd")), true);
+                        AssertEqual("Esc closes the list of the stage editor", IsDropped(Handle(editor, "_columnListCombo")), false);
+                        NativeMethods.PostMessageW(Handle(editor, "_editColumnListsButton"), NativeMethods.BM_CLICK, IntPtr.Zero, IntPtr.Zero);
+                    },
+                    () =>
+                    {
+                        lists = AuxiliaryWindowRegistry.GetOpenWindowsSnapshot()[^1];
+                        AssertEqual("the lists window opened", ReadWindowText(lists), "Column Lists");
+                        EscapeOpenList(Child(101));
+                    },
+                    () =>
+                    {
+                        AssertEqual("Esc in the open list keeps the lists window", NativeMethods.IsWindow(lists), true);
+                        AssertEqual("Esc closes the list of the lists window", IsDropped(Child(101)), false);
+                        AssertEqual("the stage editor waits for it", NativeMethods.IsWindowEnabled(Handle(editor, "_hwnd")), false);
+                        AssertUnsaved("a new empty list is not a change yet", false);
+                        AssertEqual("a first list is ready to use", ReadWindowText(Child(104)), "New list");
+                        NativeMethods.SetWindowTextW(Child(104), "FIX");
+                        // Replacing the selection is limited like typing and pasting. Setting the text is not.
+                        NativeMethods.SendMessageW(Child(105), 0x00C2, IntPtr.Zero, longText);
+                        AssertEqual("a complete list can be pasted", NativeMethods.GetWindowTextLengthW(Child(105)), longText.Length);
+                        AssertUnsaved("list changed", true);
+
+                        Click(Child(102));
+                        AssertEqual("a second list is empty", NativeMethods.GetWindowTextLengthW(Child(105)), 0);
+                        AssertEqual("the second list has a name", ReadWindowText(Child(104)), "New list");
+                        NativeMethods.SendMessageW(Child(101), NativeMethods.CB_SETCURSEL, IntPtr.Zero, IntPtr.Zero);
+                        NativeMethods.SendMessageW(lists, NativeMethods.WM_COMMAND,
+                            new IntPtr((NativeMethods.CBN_SELCHANGE << 16) | 101), Child(101));
+                        AssertEqual("the first list keeps its name", ReadWindowText(Child(104)), "FIX");
+                        AssertEqual("the first list keeps its text", NativeMethods.GetWindowTextLengthW(Child(105)), longText.Length);
+                        AssertEqual("nothing is written before Save", System.IO.File.Exists(store.FilePath), false);
+                        Click(Child(NativeMethods.IDOK));
+                    },
+                    () =>
+                    {
+                        AssertEqual("the lists window closed", NativeMethods.IsWindow(lists), false);
+                        AssertEqual("the stage editor is available again", NativeMethods.IsWindowEnabled(Handle(editor, "_hwnd")), true);
+                        AssertEqual("both lists were saved", store.Lists.Count, 2);
+                        AssertEqual("the parser without a list uses the edited one", ComboText(Handle(editor, "_columnListCombo")), "FIX");
+                        AssertEqual("the preview shows names", ReadWindowText(Handle(editor, "_previewEdit")),
+                            "MsgType | 55\r\nNew Order Single | PETR4");
+                        AssertUnsaved("the parser changed", true);
+                        NativeMethods.PostMessageW(Handle(editor, "_editColumnListsButton"), NativeMethods.BM_CLICK, IntPtr.Zero, IntPtr.Zero);
+                    },
+                    () =>
+                    {
+                        lists = AuxiliaryWindowRegistry.GetOpenWindowsSnapshot()[^1];
+                        AssertEqual("the parser's list opens first", ReadWindowText(Child(104)), "FIX");
+                        Click(Child(103));
+                        AssertEqual("the next list is shown after deleting", ReadWindowText(Child(104)), "New list");
+                        Click(Child(NativeMethods.IDCANCEL));
+                    },
+                    () =>
+                    {
+                        AssertEqual("Cancel keeps the deleted list", store.Lists.Count, 2);
+                        AssertEqual("Cancel keeps the parser's list", ComboText(Handle(editor, "_columnListCombo")), "FIX");
+                        NativeMethods.PostMessageW(Handle(editor, "_editColumnListsButton"), NativeMethods.BM_CLICK, IntPtr.Zero, IntPtr.Zero);
+                    },
+                    () =>
+                    {
+                        lists = AuxiliaryWindowRegistry.GetOpenWindowsSnapshot()[^1];
+                        AssertEqual("the lists window opened again", ReadWindowText(lists), "Column Lists");
+                        NativeMethods.PostMessageW(Child(101), NativeMethods.WM_KEYDOWN, new IntPtr(NativeMethods.VK_ESCAPE), IntPtr.Zero);
+                    },
+                    () =>
+                    {
+                        AssertEqual("Esc with the list closed closes the lists window", NativeMethods.IsWindow(lists), false);
+
+                        // Another window adds a list, and this one reads the file again when it opens a log.
+                        chosenId = store.Lists[1].Id;
+                        ColumnListStore other = ColumnListStore.ForRules(store.FilePath);
+                        other.Save([ColumnList.Create("Added first"), .. store.Lists]);
+                        AssertEqual("the lists were read again", store.TryReload(out _) && store.Lists.Count == 3, true);
+                        SelectList(2);
+                        AssertEqual("the editor still shows its own items", ComboText(Handle(editor, "_columnListCombo")), "New list");
+                        Click(Handle(editor, "_saveButton"));
+                    });
+                AssertEqual("the parser saves the list shown on the screen", savedRule!.Stages[0].ColumnListId, chosenId);
+            }
+            finally
+            {
+                if (System.IO.Directory.Exists(folder))
+                {
+                    System.IO.Directory.Delete(folder, recursive: true);
+                }
+            }
+
+            IntPtr Child(int id)
+            {
+                IntPtr found = IntPtr.Zero;
+                NativeMethods.EnumChildWindows(lists, (child, _) =>
+                {
+                    if (GetDlgCtrlID(child) == id)
+                    {
+                        found = child;
+                    }
+
+                    return true;
+                }, IntPtr.Zero);
+                AssertEqual($"lists control {id} found", found != IntPtr.Zero, true);
+                return found;
+            }
+
+            static void Click(IntPtr button) => NativeMethods.SendMessageW(button, NativeMethods.BM_CLICK, IntPtr.Zero, IntPtr.Zero);
+            void SelectList(int index)
+            {
+                IntPtr combo = Handle(editor, "_columnListCombo");
+                NativeMethods.SendMessageW(combo, NativeMethods.CB_SETCURSEL, new IntPtr(index), IntPtr.Zero);
+                NativeMethods.SendMessageW(Handle(editor, "_hwnd"), NativeMethods.WM_COMMAND,
+                    new IntPtr((NativeMethods.CBN_SELCHANGE << 16) | 115), combo);
+                AssertEqual("choosing a list keeps the items", NativeMethods.SendMessageW(combo, NativeMethods.CB_GETCURSEL, IntPtr.Zero, IntPtr.Zero).ToInt32(), index);
+            }
+
+            static void EscapeOpenList(IntPtr combo)
+            {
+                NativeMethods.SetFocus(combo);
+                NativeMethods.SendMessageW(combo, NativeMethods.CB_SHOWDROPDOWN, new IntPtr(1), IntPtr.Zero);
+                AssertEqual("the list is open", IsDropped(combo), true);
+                NativeMethods.PostMessageW(combo, NativeMethods.WM_KEYDOWN, new IntPtr(NativeMethods.VK_ESCAPE), IntPtr.Zero);
+            }
+
+            static bool IsDropped(IntPtr combo) =>
+                NativeMethods.SendMessageW(combo, NativeMethods.CB_GETDROPPEDSTATE, IntPtr.Zero, IntPtr.Zero) != IntPtr.Zero;
+
+            // A drop-down list reports the selected item as its window text.
+            static string ComboText(IntPtr combo) => ReadWindowText(combo);
         }
 
         void CheckNestedStage()

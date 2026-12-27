@@ -14,9 +14,11 @@ public sealed class DisplayParserTable
     private readonly int _valueGroup;
     private readonly string[] _columns;
     private readonly Dictionary<string, int> _columnIndices;
+    private readonly ColumnDefinitions _definitions;
 
-    private DisplayParserTable(DisplayParserStage stage)
+    private DisplayParserTable(DisplayParserStage stage, ColumnDefinitions definitions)
     {
+        _definitions = definitions;
         _regex = LogRegex.Create(stage.Rule);
         _keyGroup = GetRequiredGroup(_regex, KeyGroup);
         _valueGroup = GetRequiredGroup(_regex, ValueGroup);
@@ -35,15 +37,18 @@ public sealed class DisplayParserTable
             {
                 throw new ArgumentException($"Column \"{_columns[i]}\" is repeated.", nameof(stage));
             }
+
+            _columns[i] = definitions.GetName(_columns[i]);
         }
     }
 
+    /// <summary>The names to show. A key without a name is shown as it is.</summary>
     public IReadOnlyList<string> Columns => _columns;
 
     /// <summary>Returns null when the rule does not end with a Table stage.</summary>
     public static DisplayParserTable? Create(DisplayParserRule? rule) =>
         rule?.Stages is { Count: > 0 } stages && stages[^1].Mode == DisplayParserMode.Table
-            ? new DisplayParserTable(stages[^1])
+            ? new DisplayParserTable(stages[^1], ColumnDefinitions.ParseOrEmpty(stages[^1].ColumnDefinitions))
             : null;
 
     /// <summary>Also returns null when the Table is invalid. Saved rules are not validated when they are read.</summary>
@@ -67,12 +72,13 @@ public sealed class DisplayParserTable
         Array.Fill(values, string.Empty);
         for (Match match = _regex.Match(text); match.Success; match = match.NextMatch())
         {
-            if (!_columnIndices.TryGetValue(match.Groups[_keyGroup].Value, out int index))
+            string key = match.Groups[_keyGroup].Value;
+            if (!_columnIndices.TryGetValue(key, out int index))
             {
                 continue;
             }
 
-            string value = match.Groups[_valueGroup].Value;
+            string value = _definitions.GetMeaning(key, match.Groups[_valueGroup].Value);
             values[index] = found[index] ? values[index] + RepeatedValueSeparator + value : value;
             found[index] = true;
         }
@@ -80,7 +86,7 @@ public sealed class DisplayParserTable
         return values;
     }
 
-    internal static void Validate(DisplayParserStage stage) => _ = new DisplayParserTable(stage);
+    internal static void Validate(DisplayParserStage stage) => _ = new DisplayParserTable(stage, ColumnDefinitions.Empty);
 
     private static int GetRequiredGroup(Regex regex, string name)
     {

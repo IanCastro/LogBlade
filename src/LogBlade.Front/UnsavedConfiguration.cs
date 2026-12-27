@@ -21,9 +21,24 @@ internal static class UnsavedConfigurationPrompt
             _ => UnsavedConfigurationChoice.KeepEditing
         };
 
-    public static bool IsEscapeMessage(NativeMethods.MSG message) =>
-        message.message == NativeMethods.WM_KEYDOWN &&
-        message.wParam.ToInt32() == NativeMethods.VK_ESCAPE;
+    /// <summary>Esc closes an open drop-down list before it closes the window.</summary>
+    public static bool IsEscapeMessage(NativeMethods.MSG message, params ReadOnlySpan<IntPtr> comboBoxes)
+    {
+        if (message.message != NativeMethods.WM_KEYDOWN || message.wParam.ToInt32() != NativeMethods.VK_ESCAPE)
+        {
+            return false;
+        }
+
+        foreach (IntPtr combo in comboBoxes)
+        {
+            if (NativeMethods.SendMessageW(combo, NativeMethods.CB_GETDROPPEDSTATE, IntPtr.Zero, IntPtr.Zero) != IntPtr.Zero)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 }
 
 internal static class ConfigurationSnapshotComparer
@@ -96,6 +111,7 @@ internal static class ConfigurationSnapshotComparer
             left.Mode == right.Mode &&
             TextEquals(left.Rule, right.Rule) &&
             TextEquals(left.Template, right.Template) &&
+            TextEquals(left.ColumnListId, right.ColumnListId) &&
             left.UseRegex == right.UseRegex &&
             left.IgnoreCase == right.IgnoreCase &&
             left.InvertMatch == right.InvertMatch;

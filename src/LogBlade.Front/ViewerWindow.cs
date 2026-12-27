@@ -230,6 +230,7 @@ internal sealed partial class ViewerWindow
     private long _nextOpenRequestId;
     private long _latestOpenRequestId;
     private readonly string _parserRulesPath;
+    private readonly ColumnListStore _columnLists;
     private List<DisplayParserRule> _parserRules = new();
     private RuleManagerWindow? _openRuleManager;
     private DisplayParserRule? _previewParserRule;
@@ -638,6 +639,7 @@ internal sealed partial class ViewerWindow
             OnMemoryEdited, ReportMemoryEditFailure);
         _configuredThemeName = configuredThemeName;
         _parserRulesPath = parserRulesPath ?? DisplayParserRuleStore.StorePath;
+        _columnLists = ColumnListStore.ForRules(_parserRulesPath);
         _documentSessionStore = documentSessionStore;
         _savedFileStateToConsumeOnInitialOpen = savedFileStateToConsumeOnInitialOpen;
         _individualFileToRestore = savedFileStateToConsumeOnInitialOpen;
@@ -1542,6 +1544,12 @@ internal sealed partial class ViewerWindow
             rules = [.. _openRuleManager.SavedRules];
         }
 
+        if (!_columnLists.TryReload(out Exception? columnListsError))
+        {
+            LogConfigurationReloadFailure("column_lists", _columnLists.FilePath, columnListsError);
+        }
+
+        rules.ForEach(_columnLists.Resolve);
         _parserRules = rules;
         _updatingParserCombo = true;
         NativeMethods.SendMessageW(_parserCombo, NativeMethods.CB_RESETCONTENT, IntPtr.Zero, IntPtr.Zero);
@@ -1741,7 +1749,8 @@ internal sealed partial class ViewerWindow
             CreateDefaultParserRuleSample(),
             ApplyParserPreview,
             ResetParserFilterInputVisibilityForRuleSelection,
-            _parserRulesPath);
+            _parserRulesPath,
+            _columnLists);
         ParserSelection selection;
         SetParserComboIndex(_parserRules.Count + 1);
         NativeMethods.EnableWindow(_parserCombo, false);
@@ -1800,6 +1809,7 @@ internal sealed partial class ViewerWindow
             {
                 DisplayParserEvaluator.ValidateRule(rule);
                 validRule = rule.Clone();
+                _columnLists.Resolve(validRule);
             }
             catch (ArgumentException)
             {

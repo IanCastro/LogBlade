@@ -339,6 +339,29 @@ internal static partial class Program
             Reload(TableRule("35"));
             AssertSequence("another table replaces the text", Cells(0), "", "D", lines[50]);
             AssertEqual("new columns start with their default widths", Widths(), null);
+            SetField("_parserPreviewActive", false);
+            SetField("_previewParserRule", null);
+
+            ColumnListStore lists = ColumnListStore.ForRules(rulesPath);
+            ColumnList list = ColumnList.Create("FIX") with { Definitions = "35=MsgType\r\n  D=New Order Single\r\n55=Symbol" };
+            lists.Save([list]);
+            rule.Stages[0].ColumnListId = list.Id;
+            DisplayParserRuleStore.Save(rulesPath, [rule]);
+            type.GetMethod("LoadInitialParser", instance)!.Invoke(viewer, null);
+            Open();
+            AssertSequence("the file opens with column names", Headers(), "", "Symbol", "MsgType", "Text");
+            AssertSequence("the file opens with value meanings", Cells(0), "", "S0", "New Order Single", lines[0]);
+
+            lists.Save([list with { Definitions = "35=Type" }]);
+            type.GetMethod("ReloadParserRulesForDropdown", instance)!.Invoke(viewer, null);
+            WaitForTablePane(pane);
+            AssertSequence("a list changed in another window is applied", Headers(), "", "55", "Type", "Text");
+            lists.Save([]);
+            type.GetMethod("ReloadParserRulesForDropdown", instance)!.Invoke(viewer, null);
+            WaitForTablePane(pane);
+            AssertSequence("a deleted list shows the keys", Headers(), "", "55", "35", "Text");
+            AssertSequence("a deleted list shows the values", Cells(0), "", "S0", "D", lines[0]);
+            SetField("_parserPreviewActive", true);
 
             // The rules file is not validated when it is read. A bad Table must not block the log.
             foreach ((string name, string pattern, string columns) in new[]
@@ -389,6 +412,7 @@ internal static partial class Program
             WaitForTablePane(pane);
         }
 
+        IReadOnlyList<string> Headers() => ((IColumnViewportReader)pane.Reader!).ColumnHeaders;
         IReadOnlyList<string> Cells(int row) => ((IColumnViewportReader)pane.Reader!).CurrentCells[row];
         void SetField(string name, object? value) => type.GetField(name, instance)!.SetValue(viewer, value);
         FieldInfo WidthsField() => typeof(ViewportPaneWindow).GetField("_manualColumnWidths", instance)!;

@@ -41,8 +41,10 @@ internal static class DisplayParserRuleProcessingComparer
 
         return left.Mode switch
         {
-            DisplayParserMode.Regex or DisplayParserMode.RegexReplace or DisplayParserMode.Table =>
+            DisplayParserMode.Regex or DisplayParserMode.RegexReplace =>
                 AreEquivalentText(left.Template, right.Template),
+            DisplayParserMode.Table => AreEquivalentText(left.Template, right.Template) &&
+                AreEquivalentText(left.ColumnDefinitions, right.ColumnDefinitions),
             DisplayParserMode.Json => true,
             DisplayParserMode.Filter => SameFilterOptions(left, right),
             // Local files can contain a mode from another version. Compare all its fields.

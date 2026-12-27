@@ -51,6 +51,15 @@ public sealed class DisplayParserStage
     public DisplayParserMode Mode { get; set; } = DisplayParserMode.Json;
     public string Rule { get; set; } = string.Empty;
     public string Template { get; set; } = string.Empty;
+
+    /// <summary>The shared list with the names of the Table columns.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ColumnListId { get; set; }
+
+    /// <summary>The text of that list. It is filled in when the rule is used and is not saved with it.</summary>
+    [JsonIgnore]
+    public string? ColumnDefinitions { get; set; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool UseRegex { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
@@ -63,6 +72,8 @@ public sealed class DisplayParserStage
         Mode = Mode,
         Rule = Rule,
         Template = Template,
+        ColumnListId = ColumnListId,
+        ColumnDefinitions = ColumnDefinitions,
         UseRegex = UseRegex,
         IgnoreCase = IgnoreCase,
         InvertMatch = InvertMatch

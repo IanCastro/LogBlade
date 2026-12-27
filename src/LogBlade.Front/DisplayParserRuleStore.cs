@@ -190,7 +190,7 @@ internal static class DisplayParserRuleStore
         return ids;
     }
 
-    private static void WithWriteLock(string path, Action write)
+    internal static void WithWriteLock(string path, Action write)
     {
         string canonical = Path.GetFullPath(path).ToUpperInvariant();
         string name = "Global\\LogBlade.Configuration." + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
@@ -199,7 +199,7 @@ internal static class DisplayParserRuleStore
         {
             if (!mutex.WaitOne(TimeSpan.FromSeconds(2)))
             {
-                throw new IOException("Timed out waiting to update the parser rules.");
+                throw new IOException("Timed out waiting to update the configuration.");
             }
         }
         catch (AbandonedMutexException)
@@ -216,7 +216,7 @@ internal static class DisplayParserRuleStore
         }
     }
 
-    private static void WriteAtomic(string path, JsonArray entries)
+    internal static void WriteAtomic(string path, JsonNode entries)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path) ?? ".");
         string temporary = path + ".tmp-" + Guid.NewGuid().ToString("N");

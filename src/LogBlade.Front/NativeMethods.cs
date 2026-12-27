@@ -203,6 +203,7 @@ internal static class NativeMethods
     public const int EM_LINEINDEX = 0x00BB;
     public const int EM_GETFIRSTVISIBLELINE = 0x00CE;
     public const int EM_SETSEL = 0x00B1;
+    public const int EM_SETLIMITTEXT = 0x00C5;
     public const int EM_SETBKGNDCOLOR = WM_USER + 67;
     public const int EM_SETCHARFORMAT = WM_USER + 68;
     public const int EM_SETTARGETDEVICE = WM_USER + 72;
@@ -285,6 +286,7 @@ internal static class NativeMethods
     public const int IDYES = 6;
     public const int IDNO = 7;
     public const int EN_CHANGE = 0x0300;
+    public const int EN_KILLFOCUS = 0x0200;
     public const int LBN_SELCHANGE = 1;
     public const int LBN_DBLCLK = 2;
     public const int BN_CLICKED = 0;

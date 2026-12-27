@@ -58,6 +58,9 @@ internal static partial class Program
                 case ["--table-viewport"]:
                     RunTableViewportTests(tempRoot);
                     return 0;
+                case ["--column-lists"]:
+                    RunColumnListTests(tempRoot);
+                    return 0;
                 case ["--guide"]:
                     RunGuideTests();
                     return 0;
@@ -128,6 +131,7 @@ internal static partial class Program
             Run("window handle target resolution", RunWindowHandleTargetResolution);
             Run("viewport arrow navigation", RunViewportArrowNavigation);
             RunTableViewportTests(tempRoot);
+            RunColumnListTests(tempRoot);
             Run("panel divider resize", RunPanelDividerResize);
             Run("viewport minimum height", RunViewportMinimumHeight);
             Run("undersized virtual layout", RunUndersizedVirtualLayout);

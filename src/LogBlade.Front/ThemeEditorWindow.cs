@@ -115,8 +115,7 @@ internal sealed class ThemeEditorWindow
 
                 if (Contains(message.hwnd))
                 {
-                    if (UnsavedConfigurationPrompt.IsEscapeMessage(message) &&
-                        !IsComboDropped(_modeCombo) && !IsComboDropped(_groupCombo))
+                    if (UnsavedConfigurationPrompt.IsEscapeMessage(message, _modeCombo, _groupCombo))
                     {
                         TryClose();
                         continue;
@@ -150,8 +149,6 @@ internal sealed class ThemeEditorWindow
         return _selectionCommitted;
     }
 
-    private static bool IsComboDropped(IntPtr combo) =>
-        NativeMethods.SendMessageW(combo, NativeMethods.CB_GETDROPPEDSTATE, IntPtr.Zero, IntPtr.Zero) != IntPtr.Zero;
 
     internal void Activate()
     {

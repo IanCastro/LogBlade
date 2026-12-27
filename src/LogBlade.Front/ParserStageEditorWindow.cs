@@ -23,6 +23,8 @@ internal sealed class ParserStageEditorWindow
     private const int IdFilterInvertMatch = 112;
     private const int IdFileNameRegexEdit = 113;
     private const int IdTableMode = 114;
+    private const int IdColumnListCombo = 115;
+    private const int IdEditColumnListsButton = 116;
 
     private readonly DisplayParserStage? _initialStage;
     private readonly IReadOnlyList<DisplayParserRule> _existingRules;
@@ -54,6 +56,13 @@ internal sealed class ParserStageEditorWindow
     private IntPtr _ruleEdit;
     private ContextHelp? _templateHelp;
     private IntPtr _templateEdit;
+    private ContextHelp? _columnListHelp;
+    private IntPtr _columnListCombo;
+    private IntPtr _editColumnListsButton;
+    private string? _columnListId;
+    // The lists can be read again while this window is open, so the items keep their own IDs.
+    private readonly List<string?> _columnListItemIds = [];
+    private Func<NativeMethods.MSG, bool>? _handleDocumentCloseShortcut;
     private IntPtr _filterRegexCheckbox;
     private IntPtr _filterIgnoreCaseCheckbox;
     private IntPtr _filterInvertMatchCheckbox;
@@ -186,18 +195,21 @@ internal sealed class ParserStageEditorWindow
             _drafts[initialStage.Mode] = new ParserStageDraft(
                 initialStage.Rule,
                 initialStage.Template,
+                initialStage.ColumnListId,
                 initialStage.UseRegex,
                 initialStage.IgnoreCase,
                 initialStage.InvertMatch);
         }
     }
 
+    public ColumnListStore ColumnLists { get; init; } = ColumnListStore.ForRules(DisplayParserRuleStore.StorePath);
     public DisplayParserStage? SavedStage { get; private set; }
     public DisplayParserRule? SavedRule { get; private set; }
 
     public DisplayParserStage? ShowModal(IntPtr owner, Func<NativeMethods.MSG, bool>? handleDocumentCloseShortcut)
     {
         _owner = owner;
+        _handleDocumentCloseShortcut = handleDocumentCloseShortcut;
         RegisterClass();
         CreateWindow();
         IntPtr modalHwnd = _hwnd;
@@ -225,7 +237,7 @@ internal sealed class ParserStageEditorWindow
                     continue;
                 }
 
-                if (UnsavedConfigurationPrompt.IsEscapeMessage(msg))
+                if (UnsavedConfigurationPrompt.IsEscapeMessage(msg, _columnListCombo))
                 {
                     TryCloseWithUnsavedChanges();
                     continue;
@@ -366,6 +378,7 @@ internal sealed class ParserStageEditorWindow
                     self._fileNameRegexHelp?.Dispose();
                     self._ruleHelp?.Dispose();
                     self._templateHelp?.Dispose();
+                    self._columnListHelp?.Dispose();
                     return IntPtr.Zero;
                 case NativeMethods.WM_NCDESTROY:
                     if (self._selfHandle.IsAllocated)
@@ -406,6 +419,14 @@ internal sealed class ParserStageEditorWindow
         _ruleEdit = CreateEdit(IdRuleEdit, multiline: true, readOnly: false);
         _templateHelp = new ContextHelp(hwnd, _font, string.Empty, null);
         _templateEdit = CreateEdit(IdTemplateEdit, multiline: true, readOnly: false);
+        _columnListHelp = new ContextHelp(hwnd, _font, "Names",
+            "Shows names instead of keys, and meanings instead of values. A list can be shared by several parsers.");
+        _columnListCombo = NativeMethods.CreateWindowExW(
+            0, "COMBOBOX", string.Empty,
+            NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_TABSTOP | NativeMethods.WS_VSCROLL | NativeMethods.CBS_DROPDOWNLIST,
+            0, 0, 10, 10, hwnd, new IntPtr(IdColumnListCombo), NativeMethods.GetModuleHandleW(null), IntPtr.Zero);
+        SetControlFont(_columnListCombo);
+        _editColumnListsButton = CreateButton("Edit Lists...", IdEditColumnListsButton);
         _filterRegexCheckbox = CreateCheckbox("Regex", IdFilterRegex);
         _filterIgnoreCaseCheckbox = CreateCheckbox("Ignore case", IdFilterIgnoreCase);
         _filterInvertMatchCheckbox = CreateCheckbox("Invert match", IdFilterInvertMatch);
@@ -481,6 +502,20 @@ internal sealed class ParserStageEditorWindow
             return;
         }
 
+        if (id == IdColumnListCombo && notification == NativeMethods.CBN_SELCHANGE)
+        {
+            int selected = NativeMethods.SendMessageW(_columnListCombo, NativeMethods.CB_GETCURSEL, IntPtr.Zero, IntPtr.Zero).ToInt32();
+            _columnListId = selected >= 0 ? _columnListItemIds[selected] : null;
+            UpdatePreview();
+            return;
+        }
+
+        if (id == IdEditColumnListsButton && notification == NativeMethods.BN_CLICKED)
+        {
+            EditColumnLists();
+            return;
+        }
+
         if (!_updatingModeControls &&
             notification == NativeMethods.EN_CHANGE &&
             id is IdRuleEdit or IdTemplateEdit)
@@ -519,6 +554,59 @@ internal sealed class ParserStageEditorWindow
         if (notification == NativeMethods.BN_CLICKED && id == IdCancelButton)
         {
             Close();
+        }
+    }
+
+    private void EditColumnLists()
+    {
+        if (!ColumnLists.TryReload(out Exception? error))
+        {
+            ShowError("Could not read the column lists: " + error!.Message);
+            return;
+        }
+
+        bool hadList = ColumnLists.Find(_columnListId) is not null;
+        var window = new ColumnListsWindow(ColumnLists, _columnListId);
+        window.ShowModal(_hwnd, _handleDocumentCloseShortcut);
+        if (_closed)
+        {
+            return;
+        }
+
+        if (window.Saved)
+        {
+            // Keep the parser's list. Choose the edited one only when the parser had none.
+            _columnListId = hadList ? ColumnLists.Find(_columnListId)?.Id : window.SavedListId;
+        }
+
+        FillColumnListCombo();
+        UpdatePreview();
+        NativeMethods.SetFocus(_columnListCombo);
+    }
+
+    private void FillColumnListCombo()
+    {
+        NativeMethods.SendMessageW(_columnListCombo, NativeMethods.CB_RESETCONTENT, IntPtr.Zero, IntPtr.Zero);
+        _columnListItemIds.Clear();
+        Add("None", null);
+        foreach (ColumnList list in ColumnLists.Lists)
+        {
+            Add(list.Name, list.Id);
+        }
+
+        if (_columnListId is not null && ColumnLists.Find(_columnListId) is null)
+        {
+            // Saving another change must not silently remove the link to a list that may come back.
+            Add("List not found", _columnListId);
+        }
+
+        int selected = _columnListItemIds.FindIndex(id => string.Equals(id, _columnListId, StringComparison.OrdinalIgnoreCase));
+        NativeMethods.SendMessageW(_columnListCombo, NativeMethods.CB_SETCURSEL, new IntPtr(selected), IntPtr.Zero);
+
+        void Add(string name, string? id)
+        {
+            NativeMethods.SendMessageW(_columnListCombo, NativeMethods.CB_ADDSTRING, IntPtr.Zero, name);
+            _columnListItemIds.Add(id);
         }
     }
 
@@ -724,6 +812,14 @@ internal sealed class ParserStageEditorWindow
             Move(_templateEdit, 0, 0, 0, 0);
         }
 
+        if (_mode == DisplayParserMode.Table)
+        {
+            const int editListsWidth = 100;
+            Move(_columnListHelp?.Target ?? IntPtr.Zero, margin, y, labelWidth, rowHeight);
+            Move(_columnListCombo, inputLeft, y, inputWidth - editListsWidth - gap, 300);
+            Move(_editColumnListsButton, inputLeft + inputWidth - editListsWidth, y, editListsWidth, rowHeight);
+            y += rowHeight + gap;
+        }
 
         if (isFilter)
         {
@@ -777,6 +873,7 @@ internal sealed class ParserStageEditorWindow
         _drafts[_mode] = new ParserStageDraft(
             GetWindowText(_ruleEdit),
             GetWindowText(_templateEdit),
+            _columnListId,
             IsButtonChecked(_filterRegexCheckbox),
             IsButtonChecked(_filterIgnoreCaseCheckbox),
             IsButtonChecked(_filterInvertMatchCheckbox));
@@ -795,6 +892,8 @@ internal sealed class ParserStageEditorWindow
         {
             NativeMethods.SetWindowTextW(_ruleEdit, draft.Rule);
             NativeMethods.SetWindowTextW(_templateEdit, draft.Template);
+            _columnListId = draft.ColumnListId;
+            FillColumnListCombo();
             SetButtonChecked(_filterRegexCheckbox, draft.UseRegex);
             SetButtonChecked(_filterIgnoreCaseCheckbox, draft.IgnoreCase);
             SetButtonChecked(_filterInvertMatchCheckbox, draft.InvertMatch);
@@ -811,6 +910,7 @@ internal sealed class ParserStageEditorWindow
         _drafts[stage.Mode] = new ParserStageDraft(
             stage.Rule,
             stage.Template,
+            stage.ColumnListId,
             stage.UseRegex,
             stage.IgnoreCase,
             stage.InvertMatch);
@@ -851,22 +951,22 @@ internal sealed class ParserStageEditorWindow
     {
         if (mode == DisplayParserMode.Regex)
         {
-            return new ParserStageDraft("(.*)", "$0", false, false, false);
+            return new ParserStageDraft("(.*)", "$0", null, false, false, false);
         }
 
         if (mode == DisplayParserMode.RegexReplace)
         {
-            return new ParserStageDraft(@"\u0001", "|", false, false, false);
+            return new ParserStageDraft(@"\u0001", "|", null, false, false, false);
         }
 
         if (mode == DisplayParserMode.Filter)
         {
-            return new ParserStageDraft(string.Empty, string.Empty, true, false, false);
+            return new ParserStageDraft(string.Empty, string.Empty, null, true, false, false);
         }
 
         if (mode == DisplayParserMode.Table)
         {
-            return new ParserStageDraft(@"(?<Key>\d+)=(?<Value>.*?)\|", string.Empty, false, false, false);
+            return new ParserStageDraft(@"(?<Key>\d+)=(?<Value>.*?)\|", string.Empty, null, false, false, false);
         }
 
         string generatedTemplate = DisplayParserEvaluator.GenerateJsonTemplateFromSample(GetStageInput());
@@ -875,6 +975,7 @@ internal sealed class ParserStageEditorWindow
                 ? "key1 - ${key1}, key2 - ${key2}"
                 : generatedTemplate,
             string.Empty,
+            null,
             false,
             false,
             false);
@@ -884,6 +985,7 @@ internal sealed class ParserStageEditorWindow
     {
         bool hasTemplate = HasTemplate;
         bool isFilter = _mode == DisplayParserMode.Filter;
+        int tableCommand = _mode == DisplayParserMode.Table ? NativeMethods.SW_SHOW : NativeMethods.SW_HIDE;
         (string ruleLabel, string? ruleTip) = _mode switch
         {
             DisplayParserMode.Json => ("Template", "Inserts JSON values by path, for example ${State.Message}."),
@@ -913,6 +1015,9 @@ internal sealed class ParserStageEditorWindow
 
         NativeMethods.ShowWindow(_templateHelp?.Target ?? IntPtr.Zero, hasTemplate ? NativeMethods.SW_SHOW : NativeMethods.SW_HIDE);
         NativeMethods.ShowWindow(_templateEdit, hasTemplate ? NativeMethods.SW_SHOW : NativeMethods.SW_HIDE);
+        NativeMethods.ShowWindow(_columnListHelp?.Target ?? IntPtr.Zero, tableCommand);
+        NativeMethods.ShowWindow(_columnListCombo, tableCommand);
+        NativeMethods.ShowWindow(_editColumnListsButton, tableCommand);
         NativeMethods.ShowWindow(_filterRegexCheckbox, isFilter ? NativeMethods.SW_SHOW : NativeMethods.SW_HIDE);
         NativeMethods.ShowWindow(_filterIgnoreCaseCheckbox, isFilter ? NativeMethods.SW_SHOW : NativeMethods.SW_HIDE);
         NativeMethods.ShowWindow(_filterInvertMatchCheckbox, isFilter ? NativeMethods.SW_SHOW : NativeMethods.SW_HIDE);
@@ -956,6 +1061,7 @@ internal sealed class ParserStageEditorWindow
                 return;
             }
 
+            ColumnLists.Resolve(stage);
             string output = EvaluateStagePreview(input, stage, HasPreviousFilter);
             NativeMethods.SetWindowTextW(_previewEdit, MultilineEditText.Normalize(output));
             PublishValidPreview(stage);
@@ -976,6 +1082,7 @@ internal sealed class ParserStageEditorWindow
             Mode = _mode,
             Rule = rawRule,
             Template = HasTemplate ? rawTemplate : string.Empty,
+            ColumnListId = _mode == DisplayParserMode.Table ? _columnListId : null,
             UseRegex = _mode == DisplayParserMode.Filter && IsButtonChecked(_filterRegexCheckbox),
             IgnoreCase = _mode == DisplayParserMode.Filter && IsButtonChecked(_filterIgnoreCaseCheckbox),
             InvertMatch = _mode == DisplayParserMode.Filter && IsButtonChecked(_filterInvertMatchCheckbox)
@@ -1332,6 +1439,7 @@ internal sealed class ParserStageEditorWindow
     private readonly record struct ParserStageDraft(
         string Rule,
         string Template,
+        string? ColumnListId,
         bool UseRegex,
         bool IgnoreCase,
         bool InvertMatch);

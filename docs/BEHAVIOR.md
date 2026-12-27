@@ -98,7 +98,13 @@ O stage `Table` define uma Regex e as colunas de uma tabela. A Regex precisa ter
 
 Com `Table`, o viewer principal mostra uma grade com as colunas do stage e, por ultimo, `Text`. A primeira coluna, fixa e vazia, fica no lugar do `#` dos resultados. A Regex e aplicada somente aos registros lidos para a tela, sem percorrer o log inteiro, e o resultado e reaproveitado enquanto o registro continua visivel. As quebras de linha de um registro aparecem como espacos.
 
-A grade seleciona linhas inteiras, como o viewer sem tabela. Copiar linhas, exportar e usar Filters manuais consideram somente o texto. Um duplo clique em uma celula permite selecionar e copiar o texto dela. A sessao salva a posicao de leitura e as larguras ajustadas; as larguras so voltam se as colunas forem as mesmas.
+`Names`, no editor do stage, escolhe uma lista de colunas. A lista da nomes as chaves e significados aos valores, que aparecem no cabecalho, nas celulas e no Preview. Sem definicao, aparece a chave ou o valor original. Em chaves repetidas, cada valor e trocado pelo seu significado. `Columns` continua usando as chaves.
+
+As listas ficam em `column-lists.json`, ao lado de `parser-rules.json`, e podem ser usadas por varios parsers. A regra guarda somente o `ColumnListId`. `Edit Lists...` abre as listas em texto: `key=name` define uma coluna, e as linhas abaixo que comecam com espaco ou tab definem os valores dela, como `value=meaning`. O primeiro `=` separa os dois lados, maiusculas e minusculas sao diferentes, e linhas vazias sao ignoradas. Linhas sem `=`, chaves repetidas e valores repetidos na mesma coluna sao rejeitados com o numero da linha.
+
+Criar, alterar e excluir listas so tem efeito em `Save`, que grava todas de uma vez e atualiza a tabela aberta. Se o parser ainda nao tinha uma lista valida, ele passa a usar a que estava aberta na janela. Outras instancias leem as listas ao abrir o ComboBox de parser. As gravacoes seguem o bloqueio e a substituicao atomica das regras, e a ultima substitui o arquivo inteiro. Uma lista ausente ou invalida, ou um arquivo de listas ilegivel na abertura, nao impede abrir o log: a tabela mostra as chaves e os valores originais. O editor mostra `List not found` e mantem a referencia ate outra escolha. Exportar, importar, copiar e colar parsers levam somente o `ColumnListId`, sem a lista.
+
+A grade seleciona linhas inteiras, como o viewer sem tabela. Copiar linhas, exportar e usar Filters manuais consideram somente o texto. Um duplo clique em uma celula permite selecionar e copiar o que aparece nela. A sessao salva a posicao de leitura e as larguras ajustadas; as larguras so voltam se os nomes exibidos forem os mesmos.
 
 Todos os patterns Regex do Search, Filter, Table, stage Regex e Regex Replace usam o engine `NonBacktracking` com `CultureInvariant` e sem timeout. Grupos numerados e nomeados sao suportados, inclusive em replacements, mas construcoes incompativeis com `NonBacktracking`, como backreferences no pattern e lookarounds, sao rejeitadas na validacao.
 
@@ -106,8 +112,8 @@ O preview em tempo real so recria readers e reinicia searches quando o pipeline 
 
 ## Configuracoes nao salvas
 
-- `Configure Highlighting`, `Add/Edit Parser Rule` e `Add/Edit Parser Stage` comparam seu estado atual com o estado exibido inicialmente. Alterar e restaurar exatamente os valores, a ordem, os estilos ou as cores nao deixa a configuracao pendente.
-- Fechar uma configuracao pendente pelo `X`, `Alt+F4` ou `Esc` oferece `Save` para salvar, `Discard` para descartar e `Cancel` para continuar editando. O aviso usa o tema atual, abre com foco em `Cancel` e permite navegar com `Tab` e `Shift+Tab`. No aviso, `Esc` e `X` equivalem a `Cancel`. Falhas ao abrir o aviso, validar ou gravar mantem o editor aberto.
+- `Configure Highlighting`, `Add/Edit Parser Rule`, `Add/Edit Parser Stage` e `Column Lists` comparam seu estado atual com o estado exibido inicialmente. Alterar e restaurar exatamente os valores, a ordem, os estilos ou as cores nao deixa a configuracao pendente.
+- Fechar uma configuracao pendente pelo `X`, `Alt+F4` ou `Esc` oferece `Save` para salvar, `Discard` para descartar e `Cancel` para continuar editando. Com um ComboBox aberto, `Esc` fecha somente a lista dele. O aviso usa o tema atual, abre com foco em `Cancel` e permite navegar com `Tab` e `Shift+Tab`. No aviso, `Esc` e `X` equivalem a `Cancel`. Falhas ao abrir o aviso, validar ou gravar mantem o editor aberto.
 - O botao `Cancel` do proprio editor descarta diretamente, sem alerta. Campos usados apenas pelo preview e que nao fazem parte da configuracao persistida nao contam como alteracao.
 - Ao encerrar o LogBlade, editores aninhados sao resolvidos do mais interno para o externo. Cancelar um alerta ou falhar ao salvar interrompe o encerramento da aplicacao.
 - `Configure Parser Rules` nao mostra esse alerta porque suas operacoes sao persistidas imediatamente.
