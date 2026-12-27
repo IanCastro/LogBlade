@@ -74,6 +74,7 @@ internal static partial class Program
                 [1, ThemeColorField.FromPalette(ThemeSettingsStore.DefaultPalette), ThemeSettingsStore.DefaultDefinition, null]));
 
             CheckNestedStage();
+            CheckTableStage();
             AssertUnsaved("closed editors", false);
         }
         finally
@@ -130,6 +131,39 @@ internal static partial class Program
                     AssertUnsaved($"{name} change undone", false);
                     NativeMethods.DestroyWindow(Handle(editor, "_hwnd"));
                 });
+        }
+
+        void CheckTableStage()
+        {
+            DisplayParserRule? savedRule = null;
+            var editor = new ParserStageEditorWindow([], "35=D|55=PETR4|", "Orders", null, rule =>
+            {
+                savedRule = rule;
+                return null;
+            });
+            const int TemplateEditId = 105;
+            IntPtr parent = IntPtr.Zero;
+            Run(() => editor.ShowModal(host, null),
+                () =>
+                {
+                    AssertEqual("another stage can follow JSON", NativeMethods.IsWindowEnabled(Handle(editor, "_addNewStageButton")), true);
+                    parent = Handle(editor, "_hwnd");
+                    NativeMethods.SendMessageW(Handle(editor, "_tableRadio"), NativeMethods.BM_CLICK, IntPtr.Zero, IntPtr.Zero);
+                    AssertEqual("no stage can follow Table", NativeMethods.IsWindowEnabled(Handle(editor, "_addNewStageButton")), false);
+                    AssertContentContains("table without columns", ReadWindowText(Handle(editor, "_previewEdit")), "At least one column");
+                    NativeMethods.SetWindowTextW(Handle(editor, "_templateEdit"), "55, 35");
+                    // Multiline edits report typing, but not text set by the program.
+                    NativeMethods.SendMessageW(parent, NativeMethods.WM_COMMAND,
+                        new IntPtr((NativeMethods.EN_CHANGE << 16) | TemplateEditId),
+                        Handle(editor, "_templateEdit"));
+                    AssertEqual("table editor preview", ReadWindowText(Handle(editor, "_previewEdit")), "55 | 35\r\nPETR4 | D");
+                    AssertUnsaved("table editor changed", true);
+                },
+                () => NativeMethods.SendMessageW(Handle(editor, "_saveButton"), NativeMethods.BM_CLICK, IntPtr.Zero, IntPtr.Zero));
+            AssertEqual("table editor closed after saving", NativeMethods.IsWindow(parent), false);
+            AssertEqual("table editor saves one stage", savedRule!.Stages.Count, 1);
+            AssertEqual("table editor saves the mode", savedRule.Stages[0].Mode, DisplayParserMode.Table);
+            AssertEqual("table editor saves the columns", savedRule.Stages[0].Template, "55, 35");
         }
 
         void CheckNestedStage()

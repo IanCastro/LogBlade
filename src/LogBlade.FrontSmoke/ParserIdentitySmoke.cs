@@ -164,6 +164,21 @@ internal static partial class Program
         object?[] importArgs = [package, null];
         AssertEqual("reject the complete import containing an unknown mode", import.Invoke(manager, importArgs), false);
         AssertContentContains("import reports the unsupported mode", (string)importArgs[1]!, "42");
+
+        var table = new DisplayParserRule
+        {
+            Name = "Table", Stages = [new() { Mode = DisplayParserMode.Table, Rule = @"(?<Key>\d+)=(?<Value>.*?)\|", Template = "35, 55" }]
+        };
+        string tablePath = Path.Combine(tempRoot, "table-parser.json");
+        DisplayParserRuleStore.Save(tablePath, [table]);
+        AssertContentContains("table mode is stored by name", File.ReadAllText(tablePath), "\"Table\"");
+        AssertEqual("stored table keeps its columns",
+            DisplayParserRuleProcessingComparer.AreEquivalent(LoadParsers(tablePath)[0], table), true);
+        object?[] tableArgs = [new DisplayParserRulesExportPackage { ParserRules = [table] }, null];
+        AssertEqual("import accepts a table", import.Invoke(manager, tableArgs), true);
+        table.Stages.Add(new() { Mode = DisplayParserMode.Regex, Rule = ".*" });
+        AssertEqual("import rejects a table before another stage", import.Invoke(manager, tableArgs), false);
+        AssertContentContains("import reports the table position", (string)tableArgs[1]!, "Table must be the last stage");
         var paste = typeof(RuleManagerWindow).GetMethod("TryParseClipboardRules", instance)!;
         foreach (string text in new[] { json, JsonSerializer.Serialize(package, metadata.DisplayParserRulesExportPackage) })
         {

@@ -242,7 +242,8 @@ internal sealed class DisplayParserRuntime
                     DisplayParserMode.Regex => EvaluateRegex(input),
                     DisplayParserMode.Json => DisplayParserEvaluator.EvaluateJson(_outputTemplate!, input),
                     DisplayParserMode.RegexReplace => _regex!.Replace(input, _replacementEvaluator!),
-                    DisplayParserMode.Filter => input,
+                    // A Table keeps the text; DisplayParserTable reads the columns from it.
+                    DisplayParserMode.Filter or DisplayParserMode.Table => input,
                     _ => input
                 };
                 return true;

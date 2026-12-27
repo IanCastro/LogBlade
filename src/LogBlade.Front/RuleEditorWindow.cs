@@ -811,7 +811,9 @@ internal sealed class RuleEditorWindow
             return string.Empty;
         }
 
-        return DisplayParserEvaluator.EvaluateLinesOrOriginal(rule, rule.Sample);
+        return rule.Stages is { Count: > 0 } && rule.Stages[^1].Mode == DisplayParserMode.Table
+            ? DisplayParserEvaluator.EvaluateTablePreview(rule, rule.Sample)
+            : DisplayParserEvaluator.EvaluateLinesOrOriginal(rule, rule.Sample);
     }
 
     private static string FormatStageLabel(int index, DisplayParserStage stage)

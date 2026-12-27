@@ -86,12 +86,21 @@ Com o gerenciador aberto, a abertura de outro arquivo parte da regra salva ativa
 2. A cadeia de parser e executada antes de qualquer quebra visual.
 3. O parser pode combinar linhas fisicas em um registro logico e pode produzir texto com varias linhas explicitas.
 4. O backend entrega o registro logico completo ao front.
-5. O viewer principal divide linhas explicitas longas em segmentos visuais de 4096 caracteres somente para exibicao.
+5. O viewer principal divide linhas explicitas longas em segmentos visuais de 4096 caracteres somente para exibicao. Com um stage `Table`, ele mostra uma linha por registro, sem dividir.
 
 Quando uma cadeia possui um estagio JSON, os estagios anteriores podem extrair fragmentos de linhas fisicas consecutivas. Um JSON incompleto e acumulado sem separador ate ficar completo. O limite de um registro combinado e 4096 linhas fisicas ou 16 MiB de texto. Se a continuacao falhar, o JSON for invalido, o limite for excedido ou o arquivo terminar com o JSON incompleto, as linhas fisicas acumuladas sao preservadas como texto original.
 
 Os campos que produzem texto (`Display` de Regex, template JSON e `Replacement` de Regex Replace) usam a mesma sintaxe de template: `$0`/`$1` para seletores numericos, `${name}` para grupos Regex ou caminhos JSON, `${upper:name}`/`${lower:name}` para transformacoes e `$$` para um dolar literal. Esses campos tambem interpretam `\n`, `\r`, `\t`, `\\` e escapes Unicode de quatro digitos (`\uFFFF`). `\\n` produz os caracteres literais `\n`, e escapes desconhecidos permanecem literais. Patterns de Regex e Filter nao passam por essa decodificacao.
-Todos os patterns Regex do Search, Filter, stage Regex e Regex Replace usam o engine `NonBacktracking` com `CultureInvariant` e sem timeout. Grupos numerados e nomeados sao suportados, inclusive em replacements, mas construcoes incompativeis com `NonBacktracking`, como backreferences no pattern e lookarounds, sao rejeitadas na validacao.
+
+O stage `Table` define uma Regex e as colunas de uma tabela. A Regex precisa ter os grupos `Key` e `Value`; cada match associa um valor a uma chave. `Columns` lista as chaves que viram colunas, na ordem desejada, separadas por virgula ou quebra de linha. As chaves diferenciam maiusculas de minusculas. Uma lista vazia ou com chaves repetidas e rejeitada. Uma chave que aparece varias vezes na linha tem os valores unidos por `; `, e uma chave ausente fica vazia.
+
+`Table` precisa ser o ultimo stage e nao pode ser usado em um parser com stages Filter. Ele nao altera o texto recebido do stage anterior. Se uma regra local tiver um `Table` invalido, o arquivo abre sem as colunas e mantem o texto dos stages anteriores.
+
+Com `Table`, o viewer principal mostra uma grade com `Text` e, em seguida, as colunas do stage. A primeira coluna, fixa e vazia, fica no lugar do `#` dos resultados. A Regex e aplicada somente aos registros lidos para a tela, sem percorrer o log inteiro, e o resultado e reaproveitado enquanto o registro continua visivel. As quebras de linha de um registro aparecem como espacos.
+
+A grade seleciona linhas inteiras, como o viewer sem tabela. Copiar linhas, exportar e usar Filters manuais consideram somente o texto. Um duplo clique em uma celula permite selecionar e copiar o texto dela. A sessao salva a posicao de leitura e as larguras ajustadas; as larguras so voltam se as colunas forem as mesmas.
+
+Todos os patterns Regex do Search, Filter, Table, stage Regex e Regex Replace usam o engine `NonBacktracking` com `CultureInvariant` e sem timeout. Grupos numerados e nomeados sao suportados, inclusive em replacements, mas construcoes incompativeis com `NonBacktracking`, como backreferences no pattern e lookarounds, sao rejeitadas na validacao.
 
 O preview em tempo real so recria readers e reinicia searches quando o pipeline efetivo muda. Publicacoes repetidas da mesma configuracao e alteracoes apenas em nome, amostra ou propriedades ignoradas pelo modo do stage nao recalculam a janela principal.
 
@@ -199,7 +208,7 @@ Alterar um nivel inferior, continuar uma busca, processar append ou retomar um c
 - Segmentos visuais de 4096 caracteres sao reunidos sem inserir quebras de linha.
 - Ao copiar varias linhas ou resultados, cada item selecionado continua separado por uma quebra de linha do clipboard.
 - Tabs continuam sendo convertidos em um espaco na copia.
-- `Ctrl+Shift+C` inclui os headers correspondentes as colunas copiadas dos resultados de search; no viewer principal, que nao possui headers, equivale a `Ctrl+C`.
+- `Ctrl+Shift+C` inclui os headers correspondentes as colunas copiadas dos resultados de search; no viewer principal, equivale a `Ctrl+C` para linhas inteiras. Com texto selecionado em uma celula da tabela, inclui o header da coluna.
 - Uma nova copia por teclado cancela as copias ainda pendentes nos paines da mesma instancia, sem cancelar a navegacao.
 
 ## Exportacao com Ctrl+S

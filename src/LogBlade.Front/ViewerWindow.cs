@@ -35,6 +35,7 @@ internal sealed class OpenWorkerResult
     public LastOpenedFileState? SavedFileStateToConsume { get; set; }
     public SavedFileSession? StartupSession { get; set; }
     public DisplayParserRule? ReaderParser { get; set; }
+    public DisplayParserTable? ReaderTable { get; set; }
     public long? StartupViewportOffset { get; set; }
     public RestoreFileVersion? RestoreVersion { get; set; }
     public bool RestoreChecked { get; set; }
@@ -3354,7 +3355,6 @@ internal sealed partial class ViewerWindow
         }
 
         double scrollPercentage = _mainPane.Reader.ScrollPercentage;
-        int visibleLines = _mainPane.VisibleLineCount;
         try
         {
             DisplayParserRule? parserRule = GetEffectiveMainParserRule();
@@ -3364,7 +3364,8 @@ internal sealed partial class ViewerWindow
             }
 
             LogRecordSource source = new(_contentSource, detected.Encoding, detected.DataOffset, parserRule);
-            var reader = new ProjectedViewport(source, wrapLongLines: true);
+            ProjectedViewport reader = CreateMainViewport(source, DisplayParserTable.Create(parserRule));
+            int visibleLines = _mainPane.GetVisibleDataLineCount(reader);
             reader.ReadFromPercentage(scrollPercentage, visibleLines);
             _mainPane.SetReader(reader, visibleLines, preserveSelection: true);
             return true;
@@ -3375,6 +3376,11 @@ internal sealed partial class ViewerWindow
             return false;
         }
     }
+
+    private static ProjectedViewport CreateMainViewport(LogRecordSource source, DisplayParserTable? table) =>
+        table is null
+            ? new ProjectedViewport(source, wrapLongLines: true)
+            : new TableProjectedViewport(source, table);
 
     private SearchLevelState CreateSearchLevel(
         IntPtr hInstance,
@@ -3697,6 +3703,7 @@ internal sealed partial class ViewerWindow
         AppLog.Instance.Info("file.open.begin", "begin", new LogField("source", source.DisplayName));
         result.Reader?.Dispose();
         result.Reader = null;
+        result.ReaderTable = DisplayParserTable.CreateIfValid(result.ReaderParser);
         result.DetectedEncoding = LogEncodingDetector.DetectEncoding(source);
         result.Reader = new LogRecordSource(source, result.DetectedEncoding.Value.Encoding, result.DetectedEncoding.Value.DataOffset, result.ReaderParser);
         result.StartupViewportOffset = result.StartupSession?.MainView?.GetMainOffset(result.Reader.ConfirmedFileSize);
@@ -3789,17 +3796,18 @@ internal sealed partial class ViewerWindow
                 RestoreFileSessionLayout(session);
             }
 
-            var projected = new ProjectedViewport(result.Reader, wrapLongLines: true);
+            ProjectedViewport projected = CreateMainViewport(result.Reader, result.ReaderTable);
+            int preloadedLines = Math.Max(1, result.PreloadedVisibleLines - ViewportPaneWindow.GetHeaderLineCount(projected));
             if (result.InitialPosition == InitialViewportPosition.End)
             {
-                projected.ReadFromPercentage(100d, result.PreloadedVisibleLines);
+                projected.ReadFromPercentage(100d, preloadedLines);
             }
             else
             {
-                projected.UseCurrentSourceRecords(result.PreloadedVisibleLines);
+                projected.UseCurrentSourceRecords(preloadedLines);
             }
 
-            _mainPane.SetReader(projected, result.PreloadedVisibleLines, resizeSourceOffset: result.StartupViewportOffset);
+            _mainPane.SetReader(projected, preloadedLines, resizeSourceOffset: result.StartupViewportOffset);
             if (result.StartupSession?.MainView is SavedViewportState mainView)
             {
                 _mainPane.RestoreSessionPresentation(mainView);

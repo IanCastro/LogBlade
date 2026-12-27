@@ -4,7 +4,7 @@ internal static class RegexReferenceContent
 .NET REGEX PATTERNS
 
 This syntax belongs to .NET Regex. LogBlade uses it in Filters, parser Regex,
-Regex Replace and File name Regex patterns.
+Regex Replace, Table and File name Regex patterns.
 
 Characters and classes
   .                 Any character except a newline

@@ -64,6 +64,10 @@ internal static class Program
             RunDisplayParserRegexReplaceRejectsUnsupportedNonBacktrackingPattern();
             RunDisplayParserRegexReplaceInvalidRegexValidation();
             RunDisplayParserRegexReplaceInvalidReplacementEscapeValidation();
+            RunDisplayParserTableValues();
+            RunDisplayParserTableKeepsText();
+            RunDisplayParserTablePreview();
+            RunDisplayParserTableValidation();
             RunDisplayParserFilterEvaluatesExplicitLines();
             RunDisplayParserFilterOptions();
             RunDisplayParserCreatesMainRuleBeforeFirstFilter();
@@ -3703,6 +3707,92 @@ internal static class Program
             Rule = pattern,
             Template = replacement
         };
+    }
+
+    private const string TablePattern = @"(?<Key>\d+)=(?<Value>.*?)\|";
+
+    private static DisplayParserStage TableStage(string columns, string pattern = TablePattern)
+    {
+        return new DisplayParserStage
+        {
+            Mode = DisplayParserMode.Table,
+            Rule = pattern,
+            Template = columns
+        };
+    }
+
+    private static void RunDisplayParserTableValues()
+    {
+        AssertEqual("no table without a rule", DisplayParserTable.Create(null), null);
+        AssertEqual("no table without a table stage", DisplayParserTable.Create(ParserRule(RegexStage("(.*)"))), null);
+
+        DisplayParserTable table = DisplayParserTable.Create(ParserRule(RegexStage("(.*)"), TableStage(" 55, 35,\r\n448,,99 ")))!;
+        AssertSequence("table columns keep the configured order", table.Columns, "55", "35", "448", "99");
+        AssertSequence(
+            "table joins repeated keys and leaves missing keys empty",
+            table.GetValues("8=FIX|35=D|55=PETR4|448=A|448=|448=B|"),
+            "PETR4", "D", "A; ; B", "");
+        AssertSequence("table line without pairs", table.GetValues("Connected"), "", "", "", "");
+        AssertSequence("table follows the Regex for the last pair", table.GetValues("35=D|55=PETR4"), "", "D", "", "");
+
+        DisplayParserTable zeroLength = DisplayParserTable.Create(
+            ParserRule(TableStage("a, A", "(?<Key>[a-zA-Z]*)(=(?<Value>[0-9]+))?")))!;
+        AssertSequence("table accepts empty matches and missing values", zeroLength.GetValues("a=1 A - a=2"), "1; 2", "");
+    }
+
+    private static void RunDisplayParserTableKeepsText()
+    {
+        DisplayParserRule rule = ParserRule(RegexReplaceStage(@"\u0001", "|"), TableStage("35"));
+        AssertEqual(
+            "table keeps the text of the previous stage",
+            DisplayParserEvaluator.EvaluateOrOriginal(rule, "35=D\u000155=PETR4\u0001"),
+            "35=D|55=PETR4|");
+    }
+
+    private static void RunDisplayParserTablePreview()
+    {
+        DisplayParserRule rule = ParserRule(RegexReplaceStage(";", "|"), TableStage("35, 55"));
+        AssertEqual(
+            "table preview",
+            DisplayParserEvaluator.EvaluateTablePreview(rule, "35=D;55=PETR4;\nConnected\n55=VALE3;"),
+            string.Join(Environment.NewLine, "35 | 55", "D | PETR4", " | ", " | VALE3"));
+
+        DisplayParserRule multiline = ParserRule(
+            RegexStage("(.*)", @"$0\n55=PETR4|"),
+            TableStage("35, 55", @"(?<Key>\d+)=(?<Value>[^|]*)\|"));
+        AssertEqual(
+            "table preview keeps one row per record",
+            DisplayParserEvaluator.EvaluateTablePreview(multiline, "35=D|"),
+            string.Join(Environment.NewLine, "35 | 55", "D | PETR4"));
+        AssertEqual("table preview without a sample", DisplayParserEvaluator.EvaluateTablePreview(rule, ""), "");
+    }
+
+    private static void RunDisplayParserTableValidation()
+    {
+        DisplayParserEvaluator.ValidateRule(ParserRule(RegexStage("(.*)"), TableStage("35")));
+        Reject("empty Regex", "Rule is required", TableStage("35", ""));
+        Reject("invalid Regex", "Regex error", TableStage("35", "("));
+        Reject("missing Key", "(?<Key>...)", TableStage("35", @"(?<key>\d+)=(?<Value>.*)"));
+        Reject("missing Value", "(?<Value>...)", TableStage("35", @"(?<Key>\d+)=(.*)"));
+        Reject("no columns", "At least one column", TableStage(" , \r\n"));
+        Reject("repeated column", "\"35\" is repeated", TableStage("35, 55, 35"));
+        Reject("table before another stage", "Stage 1: Table must be the last", TableStage("35"), RegexStage("(.*)"));
+        Reject("two tables", "Stage 1: Table must be the last", TableStage("35"), TableStage("35"));
+        Reject("table after a Filter", "cannot be used in a parser with Filter", FilterStage("D"), TableStage("35"));
+
+        static void Reject(string name, string expected, params DisplayParserStage[] stages)
+        {
+            try
+            {
+                DisplayParserEvaluator.ValidateRule(ParserRule(stages));
+            }
+            catch (ArgumentException ex) when (ex.Message.Contains(expected, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            throw new InvalidOperationException($"table validation, {name}: expected \"{expected}\".");
+        }
     }
 
     private static DisplayParserStage FilterStage(

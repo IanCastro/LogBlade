@@ -250,7 +250,7 @@ internal sealed class ViewportPaneWindow : IDisposable
     public IntPtr Hwnd => _hwnd;
     public IViewportReader? Reader => _reader;
     public int VisibleLineCount => Math.Max(1, _visibleLineCount);
-    public int VisibleDataLineCount => Math.Max(1, _visibleLineCount - GetHeaderLineCount(_reader));
+    public int VisibleDataLineCount => GetVisibleDataLineCount(_reader);
     public bool IsVisible => _isVisible;
     public bool HasSelection => HasTextSelection || _selectionSelectAllRows || _selectionRanges.Count > 0 || _cellSelectionColumns.Count > 0;
     public int MinimumHeightForOneDataLine
@@ -378,6 +378,8 @@ internal sealed class ViewportPaneWindow : IDisposable
         }
     }
 
+    public int GetVisibleDataLineCount(IViewportReader? reader) => Math.Max(1, _visibleLineCount - GetHeaderLineCount(reader));
+
     public void SetStatus(string statusText, bool disposeReader = true, bool preserveColumnWidths = false)
     {
         if (!disposeReader && _reader is null && _statusText == statusText)
@@ -416,6 +418,11 @@ internal sealed class ViewportPaneWindow : IDisposable
         if (!preserveSelection)
         {
             ClearSelection(invalidate: false);
+        }
+        else if (!canPreserveColumnState && (reader is IColumnViewportReader || _reader is IColumnViewportReader))
+        {
+            // The selected text belongs to a column that may no longer exist.
+            ClearTextSelection(invalidate: false);
         }
 
         _reader?.Dispose();
@@ -523,21 +530,22 @@ internal sealed class ViewportPaneWindow : IDisposable
             return null;
         }
 
-        if (_reader is IColumnViewportReader columns)
+        bool isResult = projected is IRowOrdinalViewportReader;
+        string[]? headers = null;
+        int[]? widths = null;
+        if (projected is IColumnViewportReader columns && _manualColumnWidths is not null)
         {
-            return new SavedViewportState
-            {
-                TopResult = projected.CurrentRowSelectionKeys.Count > 0 ? projected.CurrentRowSelectionKeys[0] : null,
-                HorizontalOffset = _xOffsetChars,
-                ColumnHeaders = _manualColumnWidths is null ? null : [.. GetGridHeaders(columns)],
-                ColumnWidths = _manualColumnWidths is null ? null : (int[])_manualColumnWidths.Clone()
-            };
+            headers = [.. GetGridHeaders(columns)];
+            widths = (int[])_manualColumnWidths.Clone();
         }
 
         return new SavedViewportState
         {
-            SourceOffset = projected.TryGetFirstVisibleSourceOffset(out long offset) ? offset : null,
-            HorizontalOffset = _xOffsetChars
+            SourceOffset = !isResult && projected.TryGetFirstVisibleSourceOffset(out long offset) ? offset : null,
+            TopResult = isResult && projected.CurrentRowSelectionKeys.Count > 0 ? projected.CurrentRowSelectionKeys[0] : null,
+            HorizontalOffset = _xOffsetChars,
+            ColumnHeaders = headers,
+            ColumnWidths = widths
         };
     }
 
@@ -1429,7 +1437,7 @@ internal sealed class ViewportPaneWindow : IDisposable
 
     private bool BeginTextSelectionFromDoubleClick(int x, int y)
     {
-        if (IsSearchCellSelectionMode)
+        if (_reader is IColumnViewportReader)
         {
             return BeginGridTextSelectionFromDoubleClick(x, y);
         }
@@ -5225,6 +5233,7 @@ internal sealed class ViewportPaneWindow : IDisposable
 
         StringBuilder clipboard = new();
         if (includeHeaders &&
+            selected[0].Cells is not null &&
             _reader is IColumnViewportReader columnReader &&
             columnReader.ColumnHeaders.Count > 0)
         {
@@ -6883,7 +6892,7 @@ internal sealed class ViewportPaneWindow : IDisposable
 
     private bool IsFixedLineNumberColumnHit(int x)
     {
-        if (_reader is not IColumnViewportReader columnReader)
+        if (_reader is not ILineNumberColumnViewportReader columnReader)
         {
             return false;
         }
@@ -6892,7 +6901,7 @@ internal sealed class ViewportPaneWindow : IDisposable
         return widths.Length > 1 && x >= 0 && x < Math.Max(1, widths[0]) * _charWidth;
     }
 
-    private static int GetHeaderLineCount(IViewportReader? reader)
+    internal static int GetHeaderLineCount(IViewportReader? reader)
     {
         return reader is IColumnViewportReader ? 1 : 0;
     }

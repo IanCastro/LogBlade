@@ -22,6 +22,7 @@ internal sealed class ParserStageEditorWindow
     private const int IdFilterIgnoreCase = 111;
     private const int IdFilterInvertMatch = 112;
     private const int IdFileNameRegexEdit = 113;
+    private const int IdTableMode = 114;
 
     private readonly DisplayParserStage? _initialStage;
     private readonly IReadOnlyList<DisplayParserRule> _existingRules;
@@ -48,6 +49,7 @@ internal sealed class ParserStageEditorWindow
     private IntPtr _jsonRadio;
     private IntPtr _regexReplaceRadio;
     private IntPtr _filterRadio;
+    private IntPtr _tableRadio;
     private ContextHelp? _ruleHelp;
     private IntPtr _ruleEdit;
     private ContextHelp? _templateHelp;
@@ -71,6 +73,7 @@ internal sealed class ParserStageEditorWindow
     private bool _updatingPreview;
 
     private bool CanEditStageInput => _previousStages.Count == 0;
+    private bool HasTemplate => _mode is DisplayParserMode.Regex or DisplayParserMode.RegexReplace or DisplayParserMode.Table;
 
     private static readonly NativeMethods.WindowProc s_wndProc = WindowProc;
     private static bool s_registered;
@@ -398,6 +401,7 @@ internal sealed class ParserStageEditorWindow
         _regexReplaceRadio = CreateRadio("Regex Replace", IdRegexReplaceMode);
         _jsonRadio = CreateRadio("JSON", IdJsonMode);
         _filterRadio = CreateRadio("Filter", IdFilterMode);
+        _tableRadio = CreateRadio("Table", IdTableMode);
         _ruleHelp = new ContextHelp(hwnd, _font, string.Empty, null);
         _ruleEdit = CreateEdit(IdRuleEdit, multiline: true, readOnly: false);
         _templateHelp = new ContextHelp(hwnd, _font, string.Empty, null);
@@ -445,13 +449,14 @@ internal sealed class ParserStageEditorWindow
         int id = NativeMethods.LowWord(wParam);
         int notification = NativeMethods.HighWord(wParam);
 
-        if (notification == NativeMethods.BN_CLICKED && id is IdRegexMode or IdJsonMode or IdRegexReplaceMode or IdFilterMode)
+        if (notification == NativeMethods.BN_CLICKED && id is IdRegexMode or IdJsonMode or IdRegexReplaceMode or IdFilterMode or IdTableMode)
         {
             DisplayParserMode nextMode = id switch
             {
                 IdRegexMode => DisplayParserMode.Regex,
                 IdRegexReplaceMode => DisplayParserMode.RegexReplace,
                 IdFilterMode => DisplayParserMode.Filter,
+                IdTableMode => DisplayParserMode.Table,
                 _ => DisplayParserMode.Json
             };
             if (nextMode == _mode)
@@ -669,7 +674,7 @@ internal sealed class ParserStageEditorWindow
         int inputLeft = margin + labelWidth + 12;
         int inputWidth = Math.Max(300, width - inputLeft - margin);
         int y = margin;
-        bool hasTemplate = _mode is DisplayParserMode.Regex or DisplayParserMode.RegexReplace;
+        bool hasTemplate = HasTemplate;
         bool isFilter = _mode == DisplayParserMode.Filter;
         int ruleHeight = hasTemplate ? 72 : 90;
         int templateHeight = 56;
@@ -689,6 +694,7 @@ internal sealed class ParserStageEditorWindow
         const int regexWidth = 76;
         const int regexReplaceWidth = 126;
         const int jsonWidth = 88;
+        const int filterWidth = 80;
         Move(_typeLabel, margin, y, labelWidth, rowHeight);
         int typeLeft = inputLeft;
         Move(_regexRadio, typeLeft, y, regexWidth, rowHeight);
@@ -697,7 +703,9 @@ internal sealed class ParserStageEditorWindow
         typeLeft += regexReplaceWidth + typeGap;
         Move(_jsonRadio, typeLeft, y, jsonWidth, rowHeight);
         typeLeft += jsonWidth + typeGap;
-        Move(_filterRadio, typeLeft, y, 80, rowHeight);
+        Move(_filterRadio, typeLeft, y, filterWidth, rowHeight);
+        typeLeft += filterWidth + typeGap;
+        Move(_tableRadio, typeLeft, y, 80, rowHeight);
 
         y += rowHeight + gap;
         Move(_ruleHelp?.Target ?? IntPtr.Zero, margin, y, labelWidth, rowHeight);
@@ -818,6 +826,7 @@ internal sealed class ParserStageEditorWindow
         SetButtonChecked(_regexReplaceRadio, _mode == DisplayParserMode.RegexReplace);
         SetButtonChecked(_jsonRadio, _mode == DisplayParserMode.Json);
         SetButtonChecked(_filterRadio, _mode == DisplayParserMode.Filter);
+        SetButtonChecked(_tableRadio, _mode == DisplayParserMode.Table);
     }
 
     private void UpdateUndoStageButton()
@@ -855,6 +864,11 @@ internal sealed class ParserStageEditorWindow
             return new ParserStageDraft(string.Empty, string.Empty, true, false, false);
         }
 
+        if (mode == DisplayParserMode.Table)
+        {
+            return new ParserStageDraft(@"(?<Key>\d+)=(?<Value>.*?)\|", string.Empty, false, false, false);
+        }
+
         string generatedTemplate = DisplayParserEvaluator.GenerateJsonTemplateFromSample(GetStageInput());
         return new ParserStageDraft(
             generatedTemplate.Length == 0
@@ -868,12 +882,15 @@ internal sealed class ParserStageEditorWindow
 
     private void UpdateModeUi()
     {
-        bool hasTemplate = _mode is DisplayParserMode.Regex or DisplayParserMode.RegexReplace;
+        bool hasTemplate = HasTemplate;
         bool isFilter = _mode == DisplayParserMode.Filter;
         (string ruleLabel, string? ruleTip) = _mode switch
         {
             DisplayParserMode.Json => ("Template", "Inserts JSON values by path, for example ${State.Message}."),
             DisplayParserMode.Filter => ("Pattern", null),
+            DisplayParserMode.Table => ("Regex",
+                "Finds the values of each line. Must contain the groups (?<Key>...) and (?<Value>...). " +
+                "Table must be the last stage and cannot be used with Filter stages."),
             _ => ("Regex", null)
         };
         _ruleHelp?.SetLabel(ruleLabel, ruleTip);
@@ -882,6 +899,11 @@ internal sealed class ParserStageEditorWindow
         {
             _templateHelp?.SetLabel("Replacement",
                 "Replaces every match and preserves the rest of the text. Leave blank to remove the matches. " + groupHelp);
+        }
+        else if (_mode == DisplayParserMode.Table)
+        {
+            _templateHelp?.SetLabel("Columns",
+                "Keys to show as columns, in order, separated by commas. Example: 35, 55, 38.");
         }
         else
         {
@@ -894,6 +916,11 @@ internal sealed class ParserStageEditorWindow
         NativeMethods.ShowWindow(_filterRegexCheckbox, isFilter ? NativeMethods.SW_SHOW : NativeMethods.SW_HIDE);
         NativeMethods.ShowWindow(_filterIgnoreCaseCheckbox, isFilter ? NativeMethods.SW_SHOW : NativeMethods.SW_HIDE);
         NativeMethods.ShowWindow(_filterInvertMatchCheckbox, isFilter ? NativeMethods.SW_SHOW : NativeMethods.SW_HIDE);
+        if (_addNewStageButton != IntPtr.Zero)
+        {
+            NativeMethods.EnableWindow(_addNewStageButton, _mode != DisplayParserMode.Table);
+        }
+
         Layout();
     }
 
@@ -917,6 +944,10 @@ internal sealed class ParserStageEditorWindow
             try
             {
                 DisplayParserEvaluator.ValidateStage(stage);
+                if (_createRuleMode)
+                {
+                    DisplayParserEvaluator.ValidateStageOrder([.. _previousStages, stage]);
+                }
             }
             catch (ArgumentException ex)
             {
@@ -944,7 +975,7 @@ internal sealed class ParserStageEditorWindow
         {
             Mode = _mode,
             Rule = rawRule,
-            Template = _mode is DisplayParserMode.Regex or DisplayParserMode.RegexReplace ? rawTemplate : string.Empty,
+            Template = HasTemplate ? rawTemplate : string.Empty,
             UseRegex = _mode == DisplayParserMode.Filter && IsButtonChecked(_filterRegexCheckbox),
             IgnoreCase = _mode == DisplayParserMode.Filter && IsButtonChecked(_filterIgnoreCaseCheckbox),
             InvertMatch = _mode == DisplayParserMode.Filter && IsButtonChecked(_filterInvertMatchCheckbox)
@@ -1060,6 +1091,11 @@ internal sealed class ParserStageEditorWindow
         {
             Stages = new List<DisplayParserStage> { stage.Clone() }
         };
+        if (stage.Mode == DisplayParserMode.Table)
+        {
+            return DisplayParserEvaluator.EvaluateTablePreview(previewRule, input);
+        }
+
         return hasPreviousFilter && stage.Mode != DisplayParserMode.Filter
             ? DisplayParserEvaluator.EvaluateExplicitLinesIndependently(previewRule, input)
             : EvaluateLines(input, previewRule);

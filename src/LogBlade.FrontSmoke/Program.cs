@@ -55,6 +55,9 @@ internal static partial class Program
                 case ["--parser-identity"]:
                     Run("parser identity", () => RunParserIdentity(tempRoot));
                     return 0;
+                case ["--table-viewport"]:
+                    RunTableViewportTests(tempRoot);
+                    return 0;
                 case ["--guide"]:
                     RunGuideTests();
                     return 0;
@@ -124,6 +127,7 @@ internal static partial class Program
             Run("detached filter branches", RunDetachedFilterBranches);
             Run("window handle target resolution", RunWindowHandleTargetResolution);
             Run("viewport arrow navigation", RunViewportArrowNavigation);
+            RunTableViewportTests(tempRoot);
             Run("panel divider resize", RunPanelDividerResize);
             Run("viewport minimum height", RunViewportMinimumHeight);
             Run("undersized virtual layout", RunUndersizedVirtualLayout);
@@ -880,6 +884,13 @@ internal static partial class Program
         AssertParserProcessingDifferent(original, rule => rule.Stages[3].IgnoreCase = true, "filter ignore case");
         AssertParserProcessingDifferent(original, rule => rule.Stages[3].InvertMatch = true, "filter invert match");
         AssertParserProcessingDifferent(original, rule => rule.Stages.RemoveAt(3), "stage count");
+
+        var table = new DisplayParserRule
+        {
+            Stages = [new() { Mode = DisplayParserMode.Table, Rule = @"(?<Key>\d+)=(?<Value>.*?)\|", Template = "35, 55" }]
+        };
+        AssertParserProcessingDifferent(table, rule => rule.Stages[0].Template = "55, 35", "table columns");
+        AssertParserProcessingDifferent(table, rule => rule.Stages[0].Rule = "different", "table regex");
 
         DisplayParserRule reordered = original.Clone();
         (reordered.Stages[0], reordered.Stages[1]) = (reordered.Stages[1], reordered.Stages[0]);
@@ -3723,6 +3734,16 @@ internal static partial class Program
             hasPreviousFilter: false);
         AssertEqual("json template keeps parser lf", jsonOutput, "value\nnext");
         AssertEqual("json template preview renders crlf", MultilineEditText.Normalize(jsonOutput), "value\r\nnext");
+
+        DisplayParserStage table = new()
+        {
+            Mode = DisplayParserMode.Table,
+            Rule = @"(?<Key>\d+)=(?<Value>.*?)\|",
+            Template = "55, 35"
+        };
+        AssertEqual("table preview shows the columns",
+            ParserStageEditorWindow.EvaluateStagePreview("35=D|55=PETR4|", table, hasPreviousFilter: false),
+            "55 | 35\r\nPETR4 | D");
     }
 
     private static void RunClipboardHeaders()

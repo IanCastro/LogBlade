@@ -10,7 +10,8 @@ public enum DisplayParserMode
     Regex,
     Json,
     RegexReplace,
-    Filter
+    Filter,
+    Table
 }
 
 public sealed class DisplayParserRule
@@ -274,6 +275,33 @@ public static class DisplayParserEvaluator
                 throw new ArgumentException($"Stage {i + 1}: {ex.Message}", nameof(rule), ex);
             }
         }
+
+        ValidateStageOrder(rule.Stages);
+    }
+
+    public static void ValidateStageOrder(IReadOnlyList<DisplayParserStage> stages)
+    {
+        bool hasTable = false;
+        bool hasFilter = false;
+        for (int i = 0; i < stages.Count; i++)
+        {
+            hasFilter |= stages[i].Mode == DisplayParserMode.Filter;
+            if (stages[i].Mode != DisplayParserMode.Table)
+            {
+                continue;
+            }
+
+            hasTable = true;
+            if (i != stages.Count - 1)
+            {
+                throw new ArgumentException($"Stage {i + 1}: Table must be the last stage.", nameof(stages));
+            }
+        }
+
+        if (hasTable && hasFilter)
+        {
+            throw new ArgumentException("Table cannot be used in a parser with Filter stages.", nameof(stages));
+        }
     }
 
     public static void ValidateStage(DisplayParserStage stage)
@@ -299,7 +327,7 @@ public static class DisplayParserEvaluator
             return;
         }
 
-        if (stage.Mode is DisplayParserMode.Regex or DisplayParserMode.RegexReplace)
+        if (stage.Mode is DisplayParserMode.Regex or DisplayParserMode.RegexReplace or DisplayParserMode.Table)
         {
             if (string.IsNullOrEmpty(stage.Rule))
             {
@@ -313,6 +341,12 @@ public static class DisplayParserEvaluator
             catch (ArgumentException ex)
             {
                 throw new ArgumentException("Regex error: " + ex.Message, nameof(stage), ex);
+            }
+
+            if (stage.Mode == DisplayParserMode.Table)
+            {
+                DisplayParserTable.Validate(stage);
+                return;
             }
 
             string decodedOutput = DecodeOutputEscapes(stage.Template);
@@ -356,14 +390,7 @@ public static class DisplayParserEvaluator
             return input;
         }
 
-        string normalized = input.Replace("\r\n", "\n").Replace('\r', '\n');
-        string[] lines = normalized.Split('\n');
-        List<RealLineData> source = new(lines.Length);
-        for (int i = 0; i < lines.Length; i++)
-        {
-            source.Add(new RealLineData(i, i, lines[i], i + 1, i + 1));
-        }
-
+        List<RealLineData> source = SplitLines(input);
         List<string> output = new();
         if (GetFilterCount(rule) > 0)
         {
@@ -385,6 +412,39 @@ public static class DisplayParserEvaluator
         }
 
         return string.Join(Environment.NewLine, output);
+    }
+
+    /// <summary>Returns the columns of a rule that ends with a Table stage, one record per line.</summary>
+    public static string EvaluateTablePreview(DisplayParserRule rule, string input)
+    {
+        const string separator = " | ";
+        DisplayParserTable table = DisplayParserTable.Create(rule)
+            ?? throw new ArgumentException("The last stage must be Table.", nameof(rule));
+        if (input.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        List<string> output = [string.Join(separator, table.Columns)];
+        foreach (DisplayParserRecord record in DisplayParserRecordEvaluator.Enumerate(SplitLines(input), rule))
+        {
+            output.Add(string.Join(separator, table.GetValues(record.Text)).ReplaceLineEndings(" "));
+        }
+
+        return string.Join(Environment.NewLine, output);
+    }
+
+    private static List<RealLineData> SplitLines(string input)
+    {
+        string normalized = input.Replace("\r\n", "\n").Replace('\r', '\n');
+        string[] lines = normalized.Split('\n');
+        List<RealLineData> source = new(lines.Length);
+        for (int i = 0; i < lines.Length; i++)
+        {
+            source.Add(new RealLineData(i, i, lines[i], i + 1, i + 1));
+        }
+
+        return source;
     }
 
     public static string EvaluateExplicitLinesIndependently(DisplayParserRule rule, string input)

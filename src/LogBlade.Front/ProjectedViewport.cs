@@ -10,6 +10,7 @@ internal class ProjectedViewport :
     public const int VisibleSegmentChars = 4096;
 
     private readonly bool _wrapLongLines;
+    private readonly bool _oneRowPerRecord;
     private ILogRecordSource _source;
     private readonly List<ProjectedViewportRow> _rows = new();
     private readonly List<string> _currentRows = new();
@@ -36,6 +37,13 @@ internal class ProjectedViewport :
     {
         _source = source ?? throw new ArgumentNullException(nameof(source));
         _wrapLongLines = wrapLongLines;
+    }
+
+    /// <summary>Navigates like the main viewer, but never splits a record into several rows.</summary>
+    protected ProjectedViewport(LogRecordSource source)
+        : this(source, wrapLongLines: true)
+    {
+        _oneRowPerRecord = true;
     }
 
     public ILogRecordSource Source => _source;
@@ -75,7 +83,7 @@ internal class ProjectedViewport :
     public bool IsAtConfirmedEnd => _projectionIncludesEnd;
     public long TopRowOrdinal => _source is FilteredLogRecordSource filtered ? filtered.TopRecordOrdinal : 0;
     public long MaxLineNumber => _source is FilteredLogRecordSource filtered ? filtered.MaxLineNumber : 0;
-    public IReadOnlyList<string> ColumnHeaders => _source.ColumnHeaders;
+    public virtual IReadOnlyList<string> ColumnHeaders => _source.ColumnHeaders;
     public IReadOnlyList<string> CurrentRows => _currentRows;
     public IReadOnlyList<IReadOnlyList<string>> CurrentCells => _currentCells;
     public IReadOnlyList<ViewportRowSelectionKey> CurrentRowSelectionKeys => _selectionKeys;
@@ -785,6 +793,8 @@ internal class ProjectedViewport :
         return new ProjectedViewport(source, _wrapLongLines);
     }
 
+    protected virtual IReadOnlyList<string>? GetCells(LogViewportRecord record) => record.Cells;
+
     IViewportReader IViewportReader.CloneForWorker() => CloneForWorker();
 
     public void Dispose()
@@ -847,7 +857,7 @@ internal class ProjectedViewport :
 
                 TextRange range = ranges[visualIndex];
                 string text = record.DisplayText.Substring(range.Start, range.Length);
-                IReadOnlyList<string>? cells = record.Cells;
+                IReadOnlyList<string>? cells = GetCells(record);
                 _rows.Add(new ProjectedViewportRow(record, visualIndex, range.Start, range.Length, text, cells));
                 _currentRows.Add(text);
                 if (cells is not null)
@@ -1116,7 +1126,7 @@ internal class ProjectedViewport :
         return -1;
     }
 
-    private static int FindVisualRowForCharacter(string text, int characterIndex)
+    private int FindVisualRowForCharacter(string text, int characterIndex)
     {
         IReadOnlyList<TextRange> ranges = GetVisualRanges(text);
         int bounded = Math.Clamp(characterIndex, 0, text.Length);
@@ -1139,9 +1149,11 @@ internal class ProjectedViewport :
 
     private readonly record struct TextRange(int Start, int Length);
 
-    private static IReadOnlyList<TextRange> GetVisualRanges(string text)
+    private IReadOnlyList<TextRange> GetVisualRanges(string text)
     {
-        return GetTextRanges(text, wrapLongLines: true);
+        return _oneRowPerRecord
+            ? [new TextRange(0, text.Length)]
+            : GetTextRanges(text, wrapLongLines: true);
     }
 
     private static IReadOnlyList<TextRange> GetExplicitLineRanges(string text)
@@ -1225,4 +1237,61 @@ internal sealed class FilteredProjectedViewport :
     {
         return new FilteredProjectedViewport((FilteredLogRecordSource)source);
     }
+}
+
+/// <summary>Shows the main log as a table. The columns exist only here; the source still has only the text.</summary>
+internal sealed class TableProjectedViewport : ProjectedViewport, IColumnViewportReader
+{
+    private readonly DisplayParserTable _table;
+    private readonly string[] _headers;
+
+    // Workers share the records, so the Regex runs once for each record that stays in view.
+    private readonly Dictionary<LogViewportRecord, IReadOnlyList<string>> _cells = new(ReferenceEqualityComparer.Instance);
+
+    public TableProjectedViewport(LogRecordSource source, DisplayParserTable table)
+        : base(source)
+    {
+        _table = table;
+
+        // The grid keeps column 0 fixed. The main viewer has no line numbers to show in it.
+        _headers = [string.Empty, "Text", .. table.Columns];
+    }
+
+    public override IReadOnlyList<string> ColumnHeaders => _headers;
+
+    protected override IReadOnlyList<string> GetCells(LogViewportRecord record)
+    {
+        if (!_cells.TryGetValue(record, out IReadOnlyList<string>? cells))
+        {
+            string[] values = _table.GetValues(record.DisplayText);
+            string[] created = new string[values.Length + 2];
+            created[0] = string.Empty;
+            created[1] = ToSingleLine(record.DisplayText);
+            for (int i = 0; i < values.Length; i++)
+            {
+                created[i + 2] = ToSingleLine(values[i]);
+            }
+
+            _cells.Add(record, cells = created);
+        }
+
+        return cells;
+    }
+
+    protected override ProjectedViewport CreateClone(ILogRecordSource source)
+    {
+        var clone = new TableProjectedViewport((LogRecordSource)source, _table);
+        foreach (LogViewportRecord record in source.CurrentRecords)
+        {
+            if (_cells.TryGetValue(record, out IReadOnlyList<string>? cells))
+            {
+                clone._cells.TryAdd(record, cells);
+            }
+        }
+
+        return clone;
+    }
+
+    // Keep the length, so positions in the cell match positions in the text.
+    private static string ToSingleLine(string text) => text.Replace('\r', ' ').Replace('\n', ' ');
 }
