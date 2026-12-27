@@ -200,7 +200,7 @@ Alterar um nivel inferior, continuar uma busca, processar append ou retomar um c
 ## Selecao e copia
 
 - Nesta secao, o que vale para as colunas dos resultados vale tambem para a tabela do viewer principal. A diferenca e que selecionar na tabela nao sincroniza outros panes.
-- Nos resultados, um clique seleciona uma celula, e arrastar ou usar `Shift` seleciona um intervalo. O header seleciona a coluna em todas as linhas, a primeira coluna seleciona a linha e o canto seleciona tudo. `Ctrl` adiciona ou remove linhas e colunas. Um duplo clique seleciona o texto de uma celula.
+- Nos resultados, um clique seleciona uma celula, e arrastar ou usar `Shift` seleciona um intervalo. O header seleciona a coluna em todas as linhas, a primeira coluna seleciona a linha e o canto seleciona tudo. `Ctrl` adiciona ou remove linhas e colunas; ao remover a ultima coluna, nenhuma linha continua selecionada. Um duplo clique seleciona o texto de uma celula.
 - Com foco num pane, `Ctrl+Tab` percorre a principal e as Detached na ordem dos numeros, e `Ctrl+Shift+Tab` percorre no sentido inverso. O ciclo pula panes ocultos ou desabilitados e janelas minimizadas ou sem panes disponiveis.
 - A partir de um Filter, os atalhos procuram um pane na direcao solicitada dentro da janela antes de passar para outra. Na barra superior, `Ctrl+Tab` entra no primeiro pane disponivel e `Ctrl+Shift+Tab` parte da ultima Detached elegivel. Sem outra janela elegivel, o ciclo continua local; sem nenhum pane disponivel, o foco nao muda.
 - No viewer e nos resultados, `Up/Down` movem a selecao entre linhas. `Left/Right` rolam o viewer um caractere por vez ou movem a selecao entre colunas nos resultados.

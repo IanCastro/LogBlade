@@ -2793,6 +2793,14 @@ internal sealed class ViewportPaneWindow : IDisposable
     private void ReplaceCellSelection(bool selectAllRows, List<ViewportRowSelectionRange> ranges, HashSet<ViewportRowSelectionKey> excluded, HashSet<int> columns)
     {
         ClearTextSelection(invalidate: false);
+        if (columns.Count == 0)
+        {
+            // Without a column no cell is selected, so the rows cannot stay selected for Delete.
+            selectAllRows = false;
+            ranges = [];
+            excluded = [];
+        }
+
         if (CellSelectionEqual(selectAllRows, ranges, excluded, columns))
         {
             return;
@@ -5271,6 +5279,7 @@ internal sealed class ViewportPaneWindow : IDisposable
             return;
         }
 
+        ClearTextSelection(invalidate: false);
         _selectionSelectAllRows = true;
         _selectionRanges.Clear();
         _selectionExcludedRows.Clear();

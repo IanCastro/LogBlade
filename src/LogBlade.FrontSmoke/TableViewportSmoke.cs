@@ -15,6 +15,7 @@ internal static partial class Program
         Run("table projection", RunTableProjection);
         Run("table navigation", RunTableNavigation);
         Run("table regex reuse", RunTableRegexReuse);
+        RunOnDedicatedThread("grid selection clearing", RunGridSelectionClearing);
         Run("table copy memory", RunTableCopyMemory);
         Run("table export", () => RunTableExport(tempRoot));
         Run("stage preview keeps the records of the viewer", RunStagePreviewRecords);
@@ -170,6 +171,108 @@ internal static partial class Program
             allocated = GC.GetAllocatedBytesForCurrentThread() - before;
             AssertEqual("every row is read", rows.Count, Rows);
             return rows;
+        }
+    }
+
+    // The table and the results share this selection.
+    private static void RunGridSelectionClearing()
+    {
+        const int LineHeight = 16;
+        const int CharWidth = 8;
+        string[] lines = [.. Enumerable.Range(0, 5).Select(i => $"35=TYPE{i}|55=PETR{i}|")];
+        string content = string.Join("\r\n", lines);
+        IntPtr module = NativeMethods.GetModuleHandleW(null);
+        IntPtr host = NativeMethods.CreateWindowExW(0, "STATIC", string.Empty, NativeMethods.WS_OVERLAPPEDWINDOW,
+            -10000, -10000, 1700, 300, IntPtr.Zero, IntPtr.Zero, module, IntPtr.Zero);
+        AssertEqual("grid host created", host != IntPtr.Zero, true);
+        try
+        {
+            foreach (bool results in new[] { false, true })
+            {
+                string name = results ? "results: " : "table: ";
+                string copied = "";
+                LogContentSource source = MemorySource(content);
+                var edits = new MemoryDocumentEdits(source, () => { }, () => null, (_, _) => { });
+                using var pane = new ViewportPaneWindow(NativeMethods.GetStockObject(NativeMethods.SYSTEM_FIXED_FONT), LineHeight, CharWidth,
+                    onRowActivated: results ? (_, _, _) => { } : null,
+                    reserveMemoryEdit: (kind, origin) => edits.Reserve(kind, origin),
+                    clipboardWriter: (text, _) =>
+                    {
+                        copied = text;
+                        return true;
+                    }, getClipboardSequence: static () => 0);
+                pane.Create(host, module);
+                pane.SetBounds(new NativeMethods.RECT { right = 1650, bottom = 200 }, visible: true);
+                ProjectedViewport reader = results
+                    ? new FilteredProjectedViewport(LogSearchBuilder.BuildFilteredReader(source, Encoding.UTF8, 0,
+                        new SearchOptions(@"35=(?<type>\w+)\|55=(?<symbol>\w+)", UseRegex: true, IgnoreCase: false)))
+                    : TableViewport(source, TableRule("35, 55"));
+                int visible = pane.GetVisibleDataLineCount(reader);
+                reader.ReadFromPercentage(0d, visible);
+                pane.SetReader(reader, visible);
+                int[] widths = (int[])typeof(ViewportPaneWindow).GetMethod("CalculateColumnWidths", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(pane, [reader])!;
+                int first = (widths[0] * CharWidth) + 12;
+                int second = first + (widths[1] * CharWidth);
+
+                Click(first, row: -1);
+                Click(second, row: -1, control: true);
+                Click(first, row: -1, control: true);
+                AssertEqual(name + "another selected column keeps the rows", SelectedRows(), lines.Length);
+                Click(second, row: -1, control: true);
+                AssertCleared("unselecting the last column");
+
+                Click(first, row: 1);
+                Click(first, row: 1, control: true);
+                AssertCleared("unselecting the last cell");
+
+                Click(first, row: -1);
+                Drag(first, second, control: true);
+                AssertCleared("dragging over the last column to unselect it");
+
+                Click(first, row: 1);
+                Send(NativeMethods.WM_LBUTTONDBLCLK, first, 1);
+                Send(NativeMethods.WM_LBUTTONUP, first, 1);
+                AssertEqual(name + "double click selects a word", pane.TryGetTextSelectionForClipboard(false, out string word) && word.Length > 0, true);
+                Press(NativeMethods.VK_A, control: true);
+                Press(NativeMethods.VK_C, control: true);
+                AssertEqual(name + "Ctrl+A after a double click copies every row", copied.Split("\r\n").Length, lines.Length);
+
+                void AssertCleared(string action)
+                {
+                    AssertEqual(name + action + " leaves no row to delete", SelectedRows(), 0);
+                    Press(NativeMethods.VK_DELETE);
+                    edits.Drain();
+                    AssertBytes(name + action + " deletes nothing", edits.Source, content);
+                }
+
+                int SelectedRows() => pane.TryGetSelectedRowKeys(out var keys) ? keys.Count : 0;
+
+                void Send(uint message, int x, int row) => NativeMethods.SendMessageW(
+                    pane.Hwnd, message, IntPtr.Zero, new IntPtr((((row + 1) * LineHeight + 4) << 16) | x));
+
+                void Click(int x, int row, bool control = false) => WithModifiers(control, alt: false, shift: false, () =>
+                {
+                    Send(NativeMethods.WM_LBUTTONDOWN, x, row);
+                    Send(NativeMethods.WM_LBUTTONUP, x, row);
+                });
+
+                void Drag(int from, int to, bool control) => WithModifiers(control, alt: false, shift: false, () =>
+                {
+                    Send(NativeMethods.WM_LBUTTONDOWN, from, -1);
+                    Send(NativeMethods.WM_MOUSEMOVE, to, -1);
+                    Send(NativeMethods.WM_LBUTTONUP, to, -1);
+                });
+
+                void Press(int key, bool control = false) => WithModifiers(control, alt: false, shift: false, () =>
+                {
+                    NativeMethods.SendMessageW(pane.Hwnd, NativeMethods.WM_KEYDOWN, new IntPtr(key), IntPtr.Zero);
+                    WaitForTablePane(pane);
+                });
+            }
+        }
+        finally
+        {
+            NativeMethods.DestroyWindow(host);
         }
     }
 
