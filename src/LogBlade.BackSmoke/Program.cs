@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading;
 
@@ -65,8 +66,10 @@ internal static class Program
             RunDisplayParserRegexReplaceInvalidRegexValidation();
             RunDisplayParserRegexReplaceInvalidReplacementEscapeValidation();
             RunDisplayParserTableValues();
+            RunDisplayParserTableRepeatedKeyMemory();
             RunDisplayParserTableKeepsText();
             RunDisplayParserTablePreview();
+            RunSampleLineBreaks();
             RunDisplayParserTableValidation();
             RunColumnDefinitions();
             RunDisplayParserFilterEvaluatesExplicitLines();
@@ -3741,6 +3744,28 @@ internal static class Program
         AssertSequence("table accepts empty matches and missing values", zeroLength.GetValues("a=1 A - a=2"), "1; 2", "");
     }
 
+    private static void RunDisplayParserTableRepeatedKeyMemory()
+    {
+        DisplayParserTable table = DisplayParserTable.Create(ParserRule(TableStage("35, 55")))!;
+        AssertEqual("table joins many repeated keys",
+            table.GetValues(Line(3000))[0], string.Join("; ", Enumerable.Repeat("D", 3000)));
+
+        long small = Allocated(2000);
+        long large = Allocated(8000);
+        AssertEqual($"memory for repeated keys grows with the line ({small} to {large} bytes)", large < small * 6, true);
+
+        static string Line(int count) => string.Concat(Enumerable.Repeat("35=D|", count));
+
+        long Allocated(int count)
+        {
+            string line = Line(count);
+            table.GetValues(line);
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            table.GetValues(line);
+            return GC.GetAllocatedBytesForCurrentThread() - before;
+        }
+    }
+
     private static void RunDisplayParserTableKeepsText()
     {
         DisplayParserRule rule = ParserRule(RegexReplaceStage(@"\u0001", "|"), TableStage("35"));
@@ -3766,6 +3791,29 @@ internal static class Program
             DisplayParserEvaluator.EvaluateTablePreview(multiline, "35=D|"),
             string.Join(Environment.NewLine, "35 | 55", "D | PETR4"));
         AssertEqual("table preview without a sample", DisplayParserEvaluator.EvaluateTablePreview(rule, ""), "");
+    }
+
+    private static void RunSampleLineBreaks()
+    {
+        DisplayParserRule table = ParserRule(TableStage("35"));
+        DisplayParserRule text = ParserRule(RegexStage("(.*)", "[$1]"));
+        DisplayParserRule filter = ParserRule(FilterStage("x", invertMatch: true), RegexStage("(.*)", "[$1]"));
+        foreach (string lineBreak in new[] { "\n", "\r\n", "\r" })
+        {
+            Check("a final break does not add a line", "35=D|" + lineBreak, "35=D|");
+            Check("a blank line before the final break is kept", "35=D|" + lineBreak + lineBreak, "35=D|", "");
+            Check("blank lines between records are kept", lineBreak + "35=D|" + lineBreak + lineBreak + "35=8|", "", "35=D|", "", "35=8|");
+            Check("a sample with only a break has one line", lineBreak, "");
+        }
+
+        void Check(string name, string sample, params string[] lines)
+        {
+            string values = string.Concat(lines.Select(line => Environment.NewLine + (line.Length == 0 ? "" : line[3..^1])));
+            AssertEqual(name + " in a table", DisplayParserEvaluator.EvaluateTablePreview(table, sample), "35" + values);
+            string expected = string.Join(Environment.NewLine, lines.Select(line => $"[{line}]"));
+            AssertEqual(name, DisplayParserEvaluator.EvaluateLinesOrOriginal(text, sample), expected);
+            AssertEqual(name + " with a Filter", DisplayParserEvaluator.EvaluateLinesOrOriginal(filter, sample), expected);
+        }
     }
 
     private static void RunColumnDefinitions()
@@ -4224,9 +4272,8 @@ internal static class Program
 
     private static void RunParserFilterPreviewDoesNotCombineExplicitLines()
     {
-        DisplayParserRule jsonStage = ParserRule(JsonStage("${Level}"));
-        string preview = DisplayParserEvaluator.EvaluateExplicitLinesIndependently(
-            jsonStage,
+        string preview = DisplayParserEvaluator.EvaluateLinesOrOriginal(
+            ParserRule(FilterStage("\""), JsonStage("${Level}")),
             "{\"Level\":\"Err\r\nor\"}");
 
         AssertEqual(

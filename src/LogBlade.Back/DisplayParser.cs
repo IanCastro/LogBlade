@@ -449,25 +449,15 @@ public static class DisplayParserEvaluator
     {
         string normalized = input.Replace("\r\n", "\n").Replace('\r', '\n');
         string[] lines = normalized.Split('\n');
-        List<RealLineData> source = new(lines.Length);
-        for (int i = 0; i < lines.Length; i++)
+        // Like the log reader, a final line break ends the last line and does not start another one.
+        int count = lines.Length > 1 && lines[^1].Length == 0 ? lines.Length - 1 : lines.Length;
+        List<RealLineData> source = new(count);
+        for (int i = 0; i < count; i++)
         {
             source.Add(new RealLineData(i, i, lines[i], i + 1, i + 1));
         }
 
         return source;
-    }
-
-    public static string EvaluateExplicitLinesIndependently(DisplayParserRule rule, string input)
-    {
-        DisplayParserRuntime runtime = new(rule);
-        List<string> output = new();
-        foreach (ExplicitRowData row in FilteredLineUtilities.EnumerateExplicitRows(input))
-        {
-            output.Add(runtime.EvaluateStageRangeOrOriginal(0, runtime.StageCount, row.Text));
-        }
-
-        return string.Join(Environment.NewLine, output);
     }
 
     public static bool TryEvaluate(DisplayParserRule rule, string input, out string parsed)

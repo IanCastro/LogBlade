@@ -94,7 +94,7 @@ Os campos que produzem texto (`Display` de Regex, template JSON e `Replacement` 
 
 O stage `Table` define uma Regex e as colunas de uma tabela. A Regex precisa ter os grupos `Key` e `Value`; cada match associa um valor a uma chave. `Columns` lista as chaves que viram colunas, na ordem desejada, separadas por virgula ou quebra de linha. As chaves diferenciam maiusculas de minusculas. Uma lista vazia ou com chaves repetidas e rejeitada. Uma chave que aparece varias vezes na linha tem os valores unidos por `; `, e uma chave ausente fica vazia.
 
-`Table` precisa ser o ultimo stage e nao pode ser usado em um parser com stages Filter. Ele nao altera o texto recebido do stage anterior. Se uma regra local tiver um `Table` invalido, o arquivo abre sem as colunas e mantem o texto dos stages anteriores.
+`Table` precisa ser o ultimo stage e nao pode ser usado em um parser com stages Filter. Ele nao altera o texto recebido do stage anterior. Se uma regra local tiver um `Table` invalido, o arquivo abre sem as colunas e mantem o texto dos stages anteriores. Os Filters de uma regra local invalida nao aparecem e nao participam da busca, que usa o mesmo texto do viewer principal.
 
 Com `Table`, o viewer principal mostra uma grade com as colunas do stage e, por ultimo, `Text`. A primeira coluna, fixa e vazia, fica no lugar do `#` dos resultados. A Regex e aplicada somente aos registros lidos para a tela, sem percorrer o log inteiro, e o resultado e reaproveitado enquanto o registro continua visivel. As quebras de linha de um registro aparecem como espacos.
 
@@ -107,6 +107,8 @@ Criar, alterar e excluir listas so tem efeito em `Save`, que grava todas de uma 
 A grade seleciona linhas inteiras, como o viewer sem tabela. Copiar linhas, exportar e usar Filters manuais consideram somente o texto. Um duplo clique em uma celula permite selecionar e copiar o que aparece nela. A sessao salva a posicao de leitura e as larguras ajustadas; as larguras so voltam se os nomes exibidos forem os mesmos.
 
 Todos os patterns Regex do Search, Filter, Table, stage Regex e Regex Replace usam o engine `NonBacktracking` com `CultureInvariant` e sem timeout. Grupos numerados e nomeados sao suportados, inclusive em replacements, mas construcoes incompativeis com `NonBacktracking`, como backreferences no pattern e lookarounds, sao rejeitadas na validacao.
+
+A previa de um stage executa a cadeia inteira sobre a amostra original, com os mesmos registros do viewer. A quebra no fim da amostra nao cria outra linha. `Before` mostra somente o texto que chega ao stage.
 
 O preview em tempo real so recria readers e reinicia searches quando o pipeline efetivo muda. Publicacoes repetidas da mesma configuracao e alteracoes apenas em nome, amostra ou propriedades ignoradas pelo modo do stage nao recalculam a janela principal.
 

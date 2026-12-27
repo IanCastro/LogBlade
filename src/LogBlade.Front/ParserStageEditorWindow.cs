@@ -1039,20 +1039,16 @@ internal sealed class ParserStageEditorWindow
         _updatingPreview = true;
         try
         {
-            string input = GetStageInput();
             if (!CanEditStageInput)
             {
-                NativeMethods.SetWindowTextW(_beforeEdit, MultilineEditText.Normalize(input));
+                NativeMethods.SetWindowTextW(_beforeEdit, MultilineEditText.Normalize(GetStageInput()));
             }
 
             DisplayParserStage stage = CreateStageFromControls();
             try
             {
                 DisplayParserEvaluator.ValidateStage(stage);
-                if (_createRuleMode)
-                {
-                    DisplayParserEvaluator.ValidateStageOrder([.. _previousStages, stage]);
-                }
+                DisplayParserEvaluator.ValidateStageOrder([.. _previousStages, stage]);
             }
             catch (ArgumentException ex)
             {
@@ -1062,7 +1058,7 @@ internal sealed class ParserStageEditorWindow
             }
 
             ColumnLists.Resolve(stage);
-            string output = EvaluateStagePreview(input, stage, HasPreviousFilter);
+            string output = EvaluateStagePreview(GetRuleSample(), _previousStages, stage);
             NativeMethods.SetWindowTextW(_previewEdit, MultilineEditText.Normalize(output));
             PublishValidPreview(stage);
         }
@@ -1189,23 +1185,16 @@ internal sealed class ParserStageEditorWindow
         return DisplayParserEvaluator.EvaluateLinesOrOriginal(rule, text);
     }
 
+    /// <summary>Runs every stage from the original sample. The text of the previous stages no longer shows where each record ends.</summary>
     internal static string EvaluateStagePreview(
-        string input,
-        DisplayParserStage stage,
-        bool hasPreviousFilter)
+        string ruleSample,
+        IReadOnlyList<DisplayParserStage> previousStages,
+        DisplayParserStage stage)
     {
-        var previewRule = new DisplayParserRule
-        {
-            Stages = new List<DisplayParserStage> { stage.Clone() }
-        };
-        if (stage.Mode == DisplayParserMode.Table)
-        {
-            return DisplayParserEvaluator.EvaluateTablePreview(previewRule, input);
-        }
-
-        return hasPreviousFilter && stage.Mode != DisplayParserMode.Filter
-            ? DisplayParserEvaluator.EvaluateExplicitLinesIndependently(previewRule, input)
-            : EvaluateLines(input, previewRule);
+        var previewRule = new DisplayParserRule { Stages = [.. CloneStages(previousStages), stage.Clone()] };
+        return stage.Mode == DisplayParserMode.Table
+            ? DisplayParserEvaluator.EvaluateTablePreview(previewRule, ruleSample)
+            : EvaluateLines(ruleSample, previewRule);
     }
 
     internal static string ResolveRuleSampleWhenAddingStage(
@@ -1223,22 +1212,6 @@ internal sealed class ParserStageEditorWindow
         return EvaluateLines(
             ruleSample,
             new DisplayParserRule { Stages = CloneStages(previousStages) });
-    }
-
-    private bool HasPreviousFilter
-    {
-        get
-        {
-            for (int i = 0; i < _previousStages.Count; i++)
-            {
-                if (_previousStages[i].Mode == DisplayParserMode.Filter)
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
     }
 
     private string GetStageInput() =>

@@ -668,7 +668,6 @@ internal static partial class Program
                 }
             }
         };
-        string secondFilterInput = DisplayParserEvaluator.EvaluateLinesOrOriginal(previousRule, sample);
         var secondFilter = new DisplayParserStage
         {
             Mode = DisplayParserMode.Filter,
@@ -677,9 +676,9 @@ internal static partial class Program
         };
 
         string filtered = ParserStageEditorWindow.EvaluateStagePreview(
-            secondFilterInput,
-            secondFilter,
-            hasPreviousFilter: true);
+            sample,
+            previousRule.Stages,
+            secondFilter);
         AssertEqual(
             "cascaded filter preview",
             filtered,
@@ -692,9 +691,9 @@ internal static partial class Program
             Template = "|"
         };
         string replaced = ParserStageEditorWindow.EvaluateStagePreview(
-            filtered,
-            replacement,
-            hasPreviousFilter: true);
+            sample,
+            [.. previousRule.Stages, secondFilter],
+            replacement);
         AssertEqual(
             "stage after cascaded filter preview",
             replaced,
@@ -3709,8 +3708,8 @@ internal static partial class Program
         };
         string replacementOutput = ParserStageEditorWindow.EvaluateStagePreview(
             "x",
-            replacement,
-            hasPreviousFilter: false);
+            [],
+            replacement);
         AssertEqual("replacement keeps parser lf", replacementOutput, "\n");
         AssertEqual("replacement preview renders crlf", MultilineEditText.Normalize(replacementOutput), "\r\n");
 
@@ -3722,8 +3721,8 @@ internal static partial class Program
         };
         string displayOutput = ParserStageEditorWindow.EvaluateStagePreview(
             "x",
-            display,
-            hasPreviousFilter: false);
+            [],
+            display);
         AssertEqual("regex display keeps parser lf", displayOutput, "x\n");
         AssertEqual("regex display preview renders crlf", MultilineEditText.Normalize(displayOutput), "x\r\n");
 
@@ -3734,8 +3733,8 @@ internal static partial class Program
         };
         string jsonOutput = ParserStageEditorWindow.EvaluateStagePreview(
             "{\"Value\":\"value\"}",
-            json,
-            hasPreviousFilter: false);
+            [],
+            json);
         AssertEqual("json template keeps parser lf", jsonOutput, "value\nnext");
         AssertEqual("json template preview renders crlf", MultilineEditText.Normalize(jsonOutput), "value\r\nnext");
 
@@ -3746,7 +3745,7 @@ internal static partial class Program
             Template = "55, 35"
         };
         AssertEqual("table preview shows the columns",
-            ParserStageEditorWindow.EvaluateStagePreview("35=D|55=PETR4|", table, hasPreviousFilter: false),
+            ParserStageEditorWindow.EvaluateStagePreview("35=D|55=PETR4|", [], table),
             "55 | 35\r\nPETR4 | D");
     }
 

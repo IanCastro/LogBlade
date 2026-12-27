@@ -234,6 +234,8 @@ internal sealed partial class ViewerWindow
     private List<DisplayParserRule> _parserRules = new();
     private RuleManagerWindow? _openRuleManager;
     private DisplayParserRule? _previewParserRule;
+    private DisplayParserRule? _lastValidatedParserRule;
+    private bool _lastValidatedParserRuleIsValid;
     private bool _parserPreviewActive;
     private List<HighlightRule> _highlightRules = new();
     private IReadOnlyList<CompiledHighlightRule> _compiledHighlightRules = Array.Empty<CompiledHighlightRule>();
@@ -1696,9 +1698,11 @@ internal sealed partial class ViewerWindow
 
     private ParserSelection ActiveParserSelection => _openRuleManager?.ActiveSelection ?? SelectedParser;
 
+    private DisplayParserRule? ActiveParserRule => _parserPreviewActive ? _previewParserRule : SelectedParserRule;
+
     private DisplayParserRule? GetEffectiveParserRule()
     {
-        DisplayParserRule? rule = _parserPreviewActive ? _previewParserRule : SelectedParserRule;
+        DisplayParserRule? rule = ActiveParserRule;
         return rule is not null && !DisplayParserRuleConfigurationValidator.HasUnsupportedMode(rule)
             ? rule.Clone()
             : null;
@@ -1706,6 +1710,10 @@ internal sealed partial class ViewerWindow
 
     private DisplayParserRule? GetEffectiveMainParserRule() =>
         DisplayParserEvaluator.CreateRuleBeforeFirstFilter(GetEffectiveParserRule());
+
+    /// <summary>The Filters of an invalid rule are not on the screen, so a search uses only the text of the main viewer.</summary>
+    private DisplayParserRule? GetEffectiveSearchParserRule() =>
+        GetValidEffectiveParserRule() ?? GetEffectiveMainParserRule();
 
     private void OnParserSelectionChanged()
     {
@@ -1830,15 +1838,23 @@ internal sealed partial class ViewerWindow
             return null;
         }
 
-        try
+        // Rules are replaced and never changed, so each one is validated once. Each key typed in a Filter comes here.
+        if (!ReferenceEquals(_lastValidatedParserRule, ActiveParserRule))
         {
-            DisplayParserEvaluator.ValidateRule(rule);
-            return rule;
+            try
+            {
+                DisplayParserEvaluator.ValidateRule(rule);
+                _lastValidatedParserRuleIsValid = true;
+            }
+            catch (ArgumentException)
+            {
+                _lastValidatedParserRuleIsValid = false;
+            }
+
+            _lastValidatedParserRule = ActiveParserRule;
         }
-        catch (ArgumentException)
-        {
-            return null;
-        }
+
+        return _lastValidatedParserRuleIsValid ? rule : null;
     }
 
     private void ApplyParserRuleChangeIfNeeded(DisplayParserRule? previousRule)
@@ -6289,7 +6305,7 @@ internal sealed partial class ViewerWindow
             return;
         }
 
-        DisplayParserRule? parserRule = GetEffectiveParserRule();
+        DisplayParserRule? parserRule = GetEffectiveSearchParserRule();
         SearchOptions[] manualOptions = GetManualSearchOptions(options, parserRule);
         FilteredLogRecordSource source = LogSearchBuilder.CreateEmptyReader(
             _contentSource,
@@ -8270,7 +8286,7 @@ internal sealed partial class ViewerWindow
         long requestId = runtime.LatestRequestId;
         int[] visibleLines = GetDetachedSearchVisibleLineCounts(options.Length);
         SearchOptions[] workerOptions = CopySearchOptions(options);
-        DisplayParserRule? workerParserRule = GetEffectiveParserRule();
+        DisplayParserRule? workerParserRule = GetEffectiveSearchParserRule();
         SearchOptions[] workerManualOptions = GetManualSearchOptions(workerOptions, workerParserRule);
         string query = FormatSearchQuerySummary(workerOptions);
         bool useRegex = AnySearchOptionUsesRegex(workerOptions);
@@ -8441,7 +8457,7 @@ internal sealed partial class ViewerWindow
         bool useRegex = AnySearchOptionUsesRegex(workerOptions);
         bool ignoreCase = AnySearchOptionIgnoresCase(workerOptions);
         bool invertMatch = AnySearchOptionInvertsMatch(workerOptions);
-        DisplayParserRule? workerParserRule = GetEffectiveParserRule();
+        DisplayParserRule? workerParserRule = GetEffectiveSearchParserRule();
         SearchOptions[] workerManualOptions = GetManualSearchOptions(workerOptions, workerParserRule);
         SearchBranchRuntime runtime = _mainSearchRuntime;
         CancellationTokenSource searchCancellation = BeginSearchCancellation(runtime, requestId, searchStartLevel: 0);
@@ -8595,7 +8611,7 @@ internal sealed partial class ViewerWindow
         bool useRegex = AnySearchOptionUsesRegex(workerOptions);
         bool ignoreCase = AnySearchOptionIgnoresCase(workerOptions);
         bool invertMatch = AnySearchOptionInvertsMatch(workerOptions);
-        DisplayParserRule? workerParserRule = GetEffectiveParserRule();
+        DisplayParserRule? workerParserRule = GetEffectiveSearchParserRule();
         SearchOptions[] workerManualOptions = GetManualSearchOptions(workerOptions, workerParserRule);
         SearchBranchRuntime runtime = _mainSearchRuntime;
         CancellationTokenSource searchCancellation = BeginSearchCancellation(runtime, requestId, changedLevelIndex);
@@ -8949,7 +8965,7 @@ internal sealed partial class ViewerWindow
         bool useRegex = AnySearchOptionUsesRegex(workerOptions);
         bool ignoreCase = AnySearchOptionIgnoresCase(workerOptions);
         bool invertMatch = AnySearchOptionInvertsMatch(workerOptions);
-        DisplayParserRule? workerParserRule = GetEffectiveParserRule();
+        DisplayParserRule? workerParserRule = GetEffectiveSearchParserRule();
         SearchOptions[] workerManualOptions = GetManualSearchOptions(workerOptions, workerParserRule);
         SearchBranchRuntime runtime = _mainSearchRuntime;
         CancellationTokenSource searchCancellation = BeginSearchCancellation(runtime, requestId, searchStartLevel: 0);
@@ -9107,7 +9123,7 @@ internal sealed partial class ViewerWindow
         bool useRegex = AnySearchOptionUsesRegex(workerOptions);
         bool ignoreCase = AnySearchOptionIgnoresCase(workerOptions);
         bool invertMatch = AnySearchOptionInvertsMatch(workerOptions);
-        DisplayParserRule? workerParserRule = GetEffectiveParserRule();
+        DisplayParserRule? workerParserRule = GetEffectiveSearchParserRule();
         SearchOptions[] workerManualOptions = GetManualSearchOptions(workerOptions, workerParserRule);
         SearchBranchRuntime runtime = _mainSearchRuntime;
         CancellationTokenSource searchCancellation = BeginSearchCancellation(runtime, requestId, searchStartLevel: 0);

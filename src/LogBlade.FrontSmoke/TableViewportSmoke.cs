@@ -16,6 +16,7 @@ internal static partial class Program
         Run("table navigation", RunTableNavigation);
         Run("table regex reuse", RunTableRegexReuse);
         Run("table export", () => RunTableExport(tempRoot));
+        Run("stage preview keeps the records of the viewer", RunStagePreviewRecords);
         RunOnDedicatedThread("table viewport pane", RunTableViewportPane);
         RunOnDedicatedThread("table in the main window", () => RunTableInMainWindow(tempRoot));
     }
@@ -151,6 +152,25 @@ internal static partial class Program
         string path = Path.Combine(tempRoot, "table-export.txt");
         LogOutputExporter.SaveParsedLog(table.Source, path);
         AssertEqual("table exports only the text", File.ReadAllText(path), "35=D|\r\nplain");
+    }
+
+    private static void RunStagePreviewRecords()
+    {
+        DisplayParserStage lineBreak = new() { Mode = DisplayParserMode.RegexReplace, Rule = ";", Template = @"\r\n" };
+        const string sample = "35=D|;55=PETR4|\r\n35=8|";
+        AssertEqual("a line break from a previous stage keeps one table row",
+            ParserStageEditorWindow.EvaluateStagePreview(sample, [lineBreak], TableRule("35, 55").Stages[0]),
+            string.Join(Environment.NewLine, "35 | 55", "D | PETR4", "8 | "));
+
+        DisplayParserStage wholeRecord = new() { Mode = DisplayParserMode.Regex, Rule = "(?s)^(.*)$", Template = "[$1]" };
+        AssertEqual("another stage also receives the whole record",
+            ParserStageEditorWindow.EvaluateStagePreview(sample, [lineBreak], wholeRecord),
+            string.Join(Environment.NewLine, "[35=D|\r\n55=PETR4|]", "[35=8|]"));
+
+        DisplayParserStage filter = new() { Mode = DisplayParserMode.Filter, Rule = "=" };
+        AssertEqual("after a Filter each line is a result",
+            ParserStageEditorWindow.EvaluateStagePreview(sample, [lineBreak, filter], wholeRecord),
+            string.Join(Environment.NewLine, "[35=D|]", "[55=PETR4|]", "[35=8|]"));
     }
 
     private static void RunTableViewportPane()
@@ -384,6 +404,49 @@ internal static partial class Program
                 AssertEqual(name + " opens without columns", pane.Reader is IColumnViewportReader, false);
                 AssertEqual(name + " keeps the previous stages", pane.Reader!.CurrentRows[0], "35=D|55=T0|");
             }
+
+            // The window does not show the Filters of an invalid parser, so a search must not use them.
+            DisplayParserStage replace = new() { Mode = DisplayParserMode.RegexReplace, Rule = "S", Template = "T" };
+            DisplayParserStage fixedFilter = new() { Mode = DisplayParserMode.Filter, Rule = "T7|" };
+            DisplayParserRule tableThenFilter = TableRule("35", replace);
+            tableThenFilter.Stages.Add(fixedFilter);
+            DisplayParserRule badStageThenFilter = new()
+            {
+                Name = "Invalid",
+                Stages = [replace, new() { Mode = DisplayParserMode.Regex, Rule = "(" }, fixedFilter]
+            };
+            DisplayParserRule valid = new() { Name = "Valid", Stages = [replace, fixedFilter] };
+            foreach ((string name, DisplayParserRule parser, string[] queries, string expected) in new[]
+            {
+                ("Filter after a Table", tableThenFilter, new[] { "T5|" }, "35=D|55=T5|"),
+                ("Filter before a Table", TableRule("35", replace, fixedFilter), ["T5|"], "35=D|55=T5|"),
+                ("Filter after an invalid Regex", badStageThenFilter, ["T5|"], "35=D|55=T5|"),
+                ("valid Filter", valid, ["T7|", "35"], "35=D|55=T7|")
+            })
+            {
+                SetField("_previewParserRule", parser);
+                AssertSequence(name + " finds the text that was searched", Search(queries), expected);
+            }
+
+            // Each key typed in a Filter asks for the rule once per pane, so it must not compile the Regex again.
+            DisplayParserStage large = new()
+            {
+                Mode = DisplayParserMode.RegexReplace, Template = "$0",
+                Rule = string.Join("|", Enumerable.Range(0, 100).Select(i => $"message type {i} [a-z]+"))
+            };
+            MethodInfo searchRule = type.GetMethod("GetEffectiveSearchParserRule", instance)!;
+            foreach ((string name, DisplayParserRule parser) in new[]
+            {
+                ("valid", TableRule("35", large)), ("invalid", TableRule("35", large, fixedFilter))
+            })
+            {
+                SetField("_previewParserRule", parser);
+                searchRule.Invoke(viewer, null);
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                searchRule.Invoke(viewer, null);
+                long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+                AssertEqual($"typing does not validate a parser that is {name} again ({allocated} bytes)", allocated < 64 * 1024, true);
+            }
         }
         finally
         {
@@ -403,6 +466,39 @@ internal static partial class Program
             AssertEqual("table file opened: " + result.Message, result.Success, true);
             type.GetMethod("OnOpenComplete", instance)!.Invoke(viewer, [message.lParam]);
             WaitForTablePane(pane);
+        }
+
+        string[] Search(string[] queries)
+        {
+            type.GetProperty("_activeSearchLevelCount", instance)!.SetValue(viewer, 0);
+            SearchOptions[] options = [.. queries.Select(query => new SearchOptions(query, UseRegex: false, IgnoreCase: false))];
+            type.GetMethod("DispatchSearch", instance)!.Invoke(viewer, [1L, options]);
+            const uint complete = NativeMethods.WM_APP_SEARCH_COMPLETE;
+            string[] rows = [];
+            for (bool final = false; !final;)
+            {
+                NativeMethods.MSG message = default;
+                AssertEqual("search completed", SpinWait.SpinUntil(
+                    () => PeekMessageW(out message, host, complete, complete, 1), TimeSpan.FromSeconds(5)), true);
+                GCHandle handle = GCHandle.FromIntPtr(message.lParam);
+                var result = (SearchWorkerResult)handle.Target!;
+                handle.Free();
+                AssertEqual("search succeeded: " + result.Message, result.Success, true);
+                final = result.IsFinal;
+                if (final)
+                {
+                    FilteredLogRecordSource last = result.Readers![^1]!;
+                    last.ReadFromPercentage(0d, 10);
+                    rows = [.. last.CurrentDisplayTexts];
+                }
+
+                foreach (FilteredLogRecordSource? reader in result.Readers ?? [])
+                {
+                    reader?.Dispose();
+                }
+            }
+
+            return rows;
         }
 
         void Reload(DisplayParserRule? next)

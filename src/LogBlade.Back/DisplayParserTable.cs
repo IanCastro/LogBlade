@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text;
 using System.Text.RegularExpressions;
 
 /// <summary>Splits a parsed record into the values of the columns chosen by a Table stage.</summary>
@@ -69,6 +70,7 @@ public sealed class DisplayParserTable
     {
         string[] values = new string[_columns.Length];
         bool[] found = new bool[_columns.Length];
+        StringBuilder?[]? repeated = null;
         Array.Fill(values, string.Empty);
         for (Match match = _regex.Match(text); match.Success; match = match.NextMatch())
         {
@@ -79,8 +81,20 @@ public sealed class DisplayParserTable
             }
 
             string value = _definitions.GetMeaning(key, match.Groups[_valueGroup].Value);
-            values[index] = found[index] ? values[index] + RepeatedValueSeparator + value : value;
-            found[index] = true;
+            if (!found[index])
+            {
+                values[index] = value;
+                found[index] = true;
+                continue;
+            }
+
+            repeated ??= new StringBuilder?[_columns.Length];
+            (repeated[index] ??= new StringBuilder(values[index])).Append(RepeatedValueSeparator).Append(value);
+        }
+
+        for (int i = 0; i < repeated?.Length; i++)
+        {
+            values[i] = repeated[i]?.ToString() ?? values[i];
         }
 
         return values;
