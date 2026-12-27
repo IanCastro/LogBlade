@@ -70,7 +70,7 @@ Application logs are stored under `%LOCALAPPDATA%\LogBlade\logs`, with `%TEMP%\L
 
 ### Build from source
 
-Requirements: Windows x64 and the .NET 10 SDK with the NativeAOT build prerequisites.
+Requirements: Windows x64 and the .NET 10 SDK with the NativeAOT build prerequisites. `.\setup.ps1` installs what is missing after asking, and `.\setup.ps1 -Check` only shows it.
 
 ```powershell
 .\test-back.ps1

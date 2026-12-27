@@ -53,6 +53,12 @@ $env:NUGET_HTTP_CACHE_PATH = $nugetHttpCache
 $env:TEMP = $processTemp
 $env:TMP = $processTemp
 
+# The Visual Studio scripts that locate the linker call vswhere.exe through the PATH.
+$visualStudioInstaller = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer'
+if (($env:PATH -split ';') -notcontains $visualStudioInstaller) {
+    $env:PATH += ";$visualStudioInstaller"
+}
+
 Remove-Item -Recurse -Force $aotPublish -ErrorAction SilentlyContinue
 Clear-OutputDirectoryPreservingLocal -Path $publish
 New-Item -ItemType Directory -Force -Path $aotPublish | Out-Null
@@ -67,11 +73,12 @@ if ($LASTEXITCODE -eq 0) {
 }
 
 if (-not $nativeAotSucceeded) {
+    & (Join-Path $root 'setup.ps1') -Check
     if ($RequireNativeAot) {
         throw 'NativeAOT publish failed and -RequireNativeAot was specified.'
     }
 
-    Write-Warning 'NativeAOT publish failed or was unavailable; falling back to a self-contained direct-Win32 publish.'
+    Write-Warning 'NativeAOT publish failed or was unavailable; falling back to a self-contained direct-Win32 publish, which is about ten times larger.'
     Clear-OutputDirectoryPreservingLocal -Path $publish
     & dotnet publish $project -c Release -r win-x64 -o $publish --nologo -p:RestoreIgnoreFailedSources=true -p:PublishAot=false -p:SelfContained=true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:UseAppHost=true -p:Version=$Version -p:InformationalVersion=$Version -p:DebugType=None -p:DebugSymbols=false
     if ($LASTEXITCODE -ne 0) {
