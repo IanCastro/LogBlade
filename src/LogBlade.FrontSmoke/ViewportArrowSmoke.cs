@@ -1860,34 +1860,7 @@ internal static partial class Program
         }
     }
 
-    private static void WithModifiers(bool control, bool alt, bool shift, Action action)
-    {
-        var original = new byte[256];
-        AssertEqual("read thread keyboard state", GetKeyboardState(original), true);
-        var keys = (byte[])original.Clone();
-        keys[NativeMethods.VK_CONTROL] = control ? (byte)0x80 : (byte)0;
-        keys[NativeMethods.VK_MENU] = alt ? (byte)0x80 : (byte)0;
-        keys[NativeMethods.VK_SHIFT] = shift ? (byte)0x80 : (byte)0;
-        AssertEqual("set thread modifier state", SetKeyboardState(keys), true);
-        try
-        {
-            action();
-        }
-        finally
-        {
-            AssertEqual("restore thread keyboard state", SetKeyboardState(original), true);
-        }
-    }
-
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool PeekMessageW(out NativeMethods.MSG message, IntPtr hwnd, uint minimum, uint maximum, uint removeMessage);
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetKeyboardState([Out] byte[] keyState);
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool SetKeyboardState(byte[] keyState);
 }

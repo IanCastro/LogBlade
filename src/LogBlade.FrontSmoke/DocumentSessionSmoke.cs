@@ -7,20 +7,17 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Threading;
-using System.Threading.Tasks;
 
 internal static partial class Program
 {
     private static void RunDocumentSessionTests(string tempRoot)
     {
         Run("document session store", () => RunDocumentSessionStore(tempRoot));
-        Run("document session save dialog", () => Task.Factory.StartNew(
-            () => RunChangesDialogTests(tempRoot), TaskCreationOptions.LongRunning).GetAwaiter().GetResult());
+        RunOnDedicatedThread("document session save dialog", () => RunChangesDialogTests(tempRoot));
         Run("document session discovery", () => RunDocumentSessionDiscovery(tempRoot));
         Run("document session failed hold", () => RunDocumentSessionFailedHold(tempRoot));
         // Keep the minimize/restore activation messages out of the next viewer's input queue.
-        Run("document session viewer", () => Task.Factory.StartNew(
-            () => RunDocumentSessionViewer(tempRoot), TaskCreationOptions.LongRunning).GetAwaiter().GetResult());
+        RunOnDedicatedThread("document session viewer", () => RunDocumentSessionViewer(tempRoot));
     }
 
     private static DocumentSessionEntry SessionEntry(string file, string query, long offset, SavedFilterLevel? empty = null)

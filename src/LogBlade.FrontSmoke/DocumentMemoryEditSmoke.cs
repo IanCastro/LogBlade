@@ -403,22 +403,10 @@ internal static partial class Program
 
         static void Press(ViewportPaneWindow pane, int key, bool control = false, bool shift = false, bool alt = false)
         {
-            var previous = new byte[256];
-            AssertEqual("read edit fixture keyboard state", GetKeyboardState(previous), true);
-            var state = (byte[])previous.Clone();
-            state[NativeMethods.VK_CONTROL] = control ? (byte)0x80 : (byte)0;
-            state[NativeMethods.VK_SHIFT] = shift ? (byte)0x80 : (byte)0;
-            state[NativeMethods.VK_MENU] = 0;
-            try
-            {
-                AssertEqual("set edit fixture keyboard state", SetKeyboardState(state), true);
+            // Alt is supplied by WM_SYSKEYDOWN, not the thread's keyboard state.
+            WithModifiers(control, alt: false, shift, () =>
                 NativeMethods.SendMessageW(pane.Hwnd, (uint)(alt ? NativeMethods.WM_SYSKEYDOWN : NativeMethods.WM_KEYDOWN),
-                    new IntPtr(key), new IntPtr(alt ? NativeMethods.KEYDOWN_ALT_CONTEXT : 0));
-            }
-            finally
-            {
-                SetKeyboardState(previous);
-            }
+                    new IntPtr(key), new IntPtr(alt ? NativeMethods.KEYDOWN_ALT_CONTEXT : 0)));
         }
     }
 

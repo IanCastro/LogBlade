@@ -66,8 +66,7 @@ internal static partial class Program
                 IntPtr.Zero, IntPtr.Zero, NativeMethods.GetModuleHandleW(null), IntPtr.Zero);
             AssertEqual("detached session fixture creates a host HWND", host != IntPtr.Zero, true);
             GCHandle handle = GCHandle.Alloc(viewer);
-            var originalKeyboardState = new byte[256];
-            AssertEqual("fixture reads the thread keyboard state", GetKeyboardState(originalKeyboardState), true);
+            using var fixtureKeyboard = new TestKeyboard();
             var clicks = new List<IntPtr>();
             NativeMethods.SubclassProc hostSubclass = (hwnd, message, wParam, lParam, _, _) =>
             {
@@ -87,10 +86,7 @@ internal static partial class Program
             };
             try
             {
-                var keyboardState = (byte[])originalKeyboardState.Clone();
-                keyboardState[NativeMethods.VK_CONTROL] = 0;
-                keyboardState[NativeMethods.VK_SHIFT] = 0;
-                AssertEqual("fixture starts with unmodified keys", SetKeyboardState(keyboardState), true);
+                fixtureKeyboard.SetModifiers();
                 // Exercise the production controls without running the app's global startup and shutdown.
                 NativeMethods.SetWindowLongPtrW(host, NativeMethods.GWLP_USERDATA, GCHandle.ToIntPtr(handle));
                 type.GetField("_hwnd", Instance)!.SetValue(viewer, host);
@@ -153,7 +149,6 @@ internal static partial class Program
                 type.GetMethod("DisposeResources", Instance)!.Invoke(viewer, null);
                 NativeMethods.DestroyWindow(host);
                 handle.Free();
-                SetKeyboardState(originalKeyboardState);
             }
 
             void AssertFilterClipboardRouting(object level, string label)
@@ -195,10 +190,7 @@ internal static partial class Program
                     return NativeMethods.CallWindowProcW(original, hwnd, message, wParam, lParam);
                 };
 
-                var previous = new byte[256];
-                AssertEqual(label + " reads keyboard state for copy routing", GetKeyboardState(previous), true);
-                var state = (byte[])previous.Clone();
-                state[NativeMethods.VK_SHIFT] = state[NativeMethods.VK_MENU] = 0;
+                using var keyboard = new TestKeyboard();
                 originalProc.SetValue(level, Marshal.GetFunctionPointerForDelegate(simulateNativeClipboard));
                 try
                 {
@@ -210,11 +202,9 @@ internal static partial class Program
                         var reader = new ProjectedViewport(new LogRecordSource(MemorySource(content), Encoding.UTF8, 0), wrapLongLines: true);
                         reader.ReadFromPercentage(0d, log.VisibleDataLineCount);
                         log.SetReader(reader, log.VisibleDataLineCount);
-                        state[NativeMethods.VK_CONTROL] = 0;
-                        AssertEqual(label + " clears Ctrl before paging", SetKeyboardState(state), true);
+                        keyboard.SetModifiers();
                         NativeMethods.SendMessageW(log.Hwnd, NativeMethods.WM_KEYDOWN, new IntPtr(NativeMethods.VK_NEXT), IntPtr.Zero);
-                        state[NativeMethods.VK_CONTROL] = 0x80;
-                        AssertEqual(label + " sets Ctrl for the clipboard shortcut", SetKeyboardState(state), true);
+                        keyboard.SetModifiers(control: true);
                         NativeMethods.SendMessageW(log.Hwnd, NativeMethods.WM_KEYDOWN, new IntPtr(NativeMethods.VK_C), IntPtr.Zero);
                         ViewportCopyRequest? pending = log.GetPendingCopy();
                         AssertEqual(label + " starts with a pending log copy", pending is not null, true);
@@ -254,7 +244,6 @@ internal static partial class Program
                 {
                     originalProc.SetValue(level, original);
                     NativeMethods.SetWindowTextW(edit, originalText);
-                    SetKeyboardState(previous);
                     GC.KeepAlive(simulateNativeClipboard);
                 }
 
@@ -330,15 +319,9 @@ internal static partial class Program
                 IntPtr emptyEdit = GetControl(levels[2]!, "SearchEdit");
                 bool hasLogPane = logPane != IntPtr.Zero;
 
-                var keyboardState = new byte[256];
-                AssertEqual("read thread keyboard state", GetKeyboardState(keyboardState), true);
-                byte previousControl = keyboardState[NativeMethods.VK_CONTROL];
-                byte previousShift = keyboardState[NativeMethods.VK_SHIFT];
-                try
+                using (var keyboard = new TestKeyboard())
                 {
-                    keyboardState[NativeMethods.VK_CONTROL] |= 0x80;
-                    keyboardState[NativeMethods.VK_SHIFT] &= 0x7F;
-                    AssertEqual("set thread Ctrl state", SetKeyboardState(keyboardState), true);
+                    keyboard.SetModifiers(control: true);
 
                     AssertTab(secondEdit, second, "second edit opens its results");
                     AssertTab(secondCheckbox, second, "checkbox opens its results");
@@ -358,8 +341,7 @@ internal static partial class Program
 
                     AssertTab(first, second, "first results cycle to second results");
 
-                    keyboardState[NativeMethods.VK_SHIFT] |= 0x80;
-                    AssertEqual("set thread Ctrl+Shift state", SetKeyboardState(keyboardState), true);
+                    keyboard.SetModifiers(control: true, shift: true);
                     AssertTab(secondEdit, first, "second edit goes to the previous results");
                     AssertTab(secondCheckbox, first, "checkbox goes to the previous results");
                     AssertTab(secondButton, first, "button goes to the previous results");
@@ -378,12 +360,6 @@ internal static partial class Program
                     }
 
                     AssertTab(second, first, "results still cycle backwards");
-                }
-                finally
-                {
-                    keyboardState[NativeMethods.VK_CONTROL] = previousControl;
-                    keyboardState[NativeMethods.VK_SHIFT] = previousShift;
-                    SetKeyboardState(keyboardState);
                 }
 
                 void AssertTab(IntPtr from, IntPtr to, string message)
@@ -426,14 +402,10 @@ internal static partial class Program
                 var firstRow = ((ISelectableViewportReader)lastWindowResult.Reader!).CurrentRowSelectionKeys[0];
                 AssertEqual("the final Detached starts without selection", lastWindowResult.HasSelection, false);
 
-                var previous = new byte[256];
-                AssertEqual("read keyboard state for the global pane cycle", GetKeyboardState(previous), true);
-                var keyboard = (byte[])previous.Clone();
-                keyboard[NativeMethods.VK_CONTROL] = 0x80;
-                keyboard[NativeMethods.VK_SHIFT] = keyboard[NativeMethods.VK_MENU] = 0;
+                using var keyboard = new TestKeyboard();
                 try
                 {
-                    AssertEqual("set Ctrl for the global pane cycle", SetKeyboardState(keyboard), true);
+                    keyboard.SetModifiers(control: true);
                     NativeMethods.SetFocus(log.Hwnd);
                     for (int i = 1; i <= cycle.Length; i++)
                     {
@@ -462,8 +434,7 @@ internal static partial class Program
                     }
 
                     NativeMethods.SetFocus(log.Hwnd);
-                    keyboard[NativeMethods.VK_SHIFT] = 0x80;
-                    AssertEqual("set Ctrl+Shift for the global pane cycle", SetKeyboardState(keyboard), true);
+                    keyboard.SetModifiers(control: true, shift: true);
                     for (int i = cycle.Length - 1; i >= 0; i--)
                     {
                         AssertStep(cycle[i], "reverse cycle " + i);
@@ -482,8 +453,7 @@ internal static partial class Program
                     AssertEqual("the nested pane keeps its scroll position",
                         (returnedView.TopResult, returnedView.HorizontalOffset), (savedView.TopResult, savedView.HorizontalOffset));
 
-                    keyboard[NativeMethods.VK_SHIFT] = 0;
-                    AssertEqual("set Ctrl for edge cases", SetKeyboardState(keyboard), true);
+                    keyboard.SetModifiers(control: true);
                     NativeMethods.EnableWindow(firstDetachedResult.Hwnd, false);
                     NativeMethods.SetFocus(lastMainResult.Hwnd);
                     AssertStep(lastDetachedResult, "entering a Detached skips its disabled first pane");
@@ -504,20 +474,17 @@ internal static partial class Program
                     NativeMethods.SetFocus(lastMainResult.Hwnd);
                     AssertStep(log, "cycle within the main window when no Detached is eligible");
                     AssertFrom(emptyMainEdit, log, "the last Filter wraps locally when no Detached is eligible");
-                    keyboard[NativeMethods.VK_SHIFT] = 0x80;
-                    AssertEqual("set Ctrl+Shift for local fallback", SetKeyboardState(keyboard), true);
+                    keyboard.SetModifiers(control: true, shift: true);
                     AssertFrom(toolbar, lastMainResult, "reverse from the toolbar wraps locally when no Detached is eligible");
                     NativeMethods.ShowWindow(firstMainResult.Hwnd, NativeMethods.SW_HIDE);
                     NativeMethods.ShowWindow(lastMainResult.Hwnd, NativeMethods.SW_HIDE);
-                    keyboard[NativeMethods.VK_SHIFT] = 0;
-                    AssertEqual("set Ctrl for the final pane", SetKeyboardState(keyboard), true);
+                    keyboard.SetModifiers(control: true);
                     NativeMethods.SetFocus(log.Hwnd);
                     AssertStep(log, "keep focus on the only eligible pane");
                     NativeMethods.ShowWindow(log.Hwnd, NativeMethods.SW_HIDE);
                     AssertStays(emptyMainEdit, "forward from a Filter stays put when no pane exists");
                     AssertStays(toolbar, "forward from the toolbar stays put when no pane exists");
-                    keyboard[NativeMethods.VK_SHIFT] = 0x80;
-                    AssertEqual("set Ctrl+Shift with no panes", SetKeyboardState(keyboard), true);
+                    keyboard.SetModifiers(control: true, shift: true);
                     AssertStays(firstMainEdit, "reverse from a Filter stays put when no pane exists");
                     AssertStays(toolbar, "reverse from the toolbar stays put when no pane exists");
                 }
@@ -531,7 +498,6 @@ internal static partial class Program
 
                     NativeMethods.ShowWindow(nestedHost, NativeMethods.SW_SHOWNORMAL);
                     NativeMethods.ShowWindow(lastHost, NativeMethods.SW_SHOWNOACTIVATE);
-                    SetKeyboardState(previous);
                 }
 
                 void AssertFrom(IntPtr origin, ViewportPaneWindow expected, string message)
@@ -652,15 +618,11 @@ internal static partial class Program
                     resolved.Add(stage);
                     return discardStage && NativeMethods.DestroyWindow(stage);
                 });
-                var previous = new byte[256];
-                AssertEqual("read keyboard state for Ctrl+W", GetKeyboardState(previous), true);
-                var keys = (byte[])previous.Clone();
-                keys[NativeMethods.VK_CONTROL] = 0x80;
-                keys[NativeMethods.VK_SHIFT] = keys[NativeMethods.VK_MENU] = 0;
                 const uint Close = NativeMethods.WM_CLOSE;
                 try
                 {
-                    AssertEqual("set Ctrl for the close shortcut", SetKeyboardState(keys), true);
+                    using var keyboard = new TestKeyboard();
+                    keyboard.SetModifiers(control: true);
                     foreach ((string name, IntPtr control) in new[]
                     {
                         ("viewer", mainControl), ("Detached", detachedControl), ("parser manager", manager),
@@ -678,8 +640,7 @@ internal static partial class Program
                     AssertEqual("the shortcut does not apply to an auxiliary window", PressKey(auxiliary, NativeMethods.VK_W), false);
                     AssertEqual("the shortcut ignores another document", PressKey(otherDocument, NativeMethods.VK_W), false);
                     AssertEqual("the shortcut ignores another document's manager", PressKey(otherManager, NativeMethods.VK_W), false);
-                    keys[NativeMethods.VK_SHIFT] = 0x80;
-                    AssertEqual("set Ctrl+Shift for the close shortcut", SetKeyboardState(keys), true);
+                    keyboard.SetModifiers(control: true, shift: true);
                     // Hold the operation so that these checks only cover the routing of the key.
                     FieldInfo running = type.GetField("_closeAllRunning", Instance)!;
                     running.SetValue(viewer, 1);
@@ -692,14 +653,11 @@ internal static partial class Program
                     running.SetValue(viewer, 0);
                     AssertEqual("a repeated Ctrl+Shift+W is consumed", PressKey(edit, NativeMethods.VK_W, repeated: true), true);
                     AssertEqual("holding Ctrl+Shift+W does not start the operation", running.GetValue(viewer), 0);
-                    keys[NativeMethods.VK_SHIFT] = 0;
-                    keys[NativeMethods.VK_MENU] = 0x80;
-                    AssertEqual("set Ctrl+Alt", SetKeyboardState(keys), true);
+                    keyboard.SetModifiers(control: true, alt: true);
                     AssertEqual("Ctrl+Alt+W is not a close request", PressKey(edit, NativeMethods.VK_W), false);
                     AssertEqual("other combinations do not post WM_CLOSE", PeekMessageW(out _, host, Close, Close, 1), false);
 
-                    keys[NativeMethods.VK_MENU] = 0;
-                    AssertEqual("restore Ctrl without Shift or Alt", SetKeyboardState(keys), true);
+                    keyboard.SetModifiers(control: true);
                     AssertEqual("start closing from a nested stage", PressKey(edit, NativeMethods.VK_W), true);
                     DispatchClose();
                     AssertEqual("cancel at the stage stops before its parent", resolved.SequenceEqual([stage]), true);
@@ -717,7 +675,6 @@ internal static partial class Program
                 }
                 finally
                 {
-                    SetKeyboardState(previous);
                     foreach (IntPtr window in new[] { stage, editor, manager, auxiliary, otherManager, otherDocument })
                     {
                         AuxiliaryWindowRegistry.Unregister(window);
@@ -803,19 +760,8 @@ internal static partial class Program
                     AssertEqual(label + " synchronization keeps focus below", NativeMethods.GetFocus(), lower.Hwnd);
                     AssertEqual(label + " synchronization preserves horizontal scroll", upper.CaptureSessionView()!.HorizontalOffset, HorizontalOffset);
 
-                    var keyboardState = new byte[256];
-                    AssertEqual("read state for reverse pane Tab", GetKeyboardState(keyboardState), true);
-                    var keys = (byte[])keyboardState.Clone();
-                    keys[NativeMethods.VK_CONTROL] = keys[NativeMethods.VK_SHIFT] = 0x80;
-                    try
-                    {
-                        AssertEqual("set state for reverse pane Tab", SetKeyboardState(keys), true);
-                        AssertEqual(label + " handles Ctrl+Shift+Tab from the lower pane", PressKey(lower.Hwnd, NativeMethods.VK_TAB), true);
-                    }
-                    finally
-                    {
-                        SetKeyboardState(keyboardState);
-                    }
+                    WithModifiers(control: true, alt: false, shift: true, () =>
+                        AssertEqual(label + " handles Ctrl+Shift+Tab from the lower pane", PressKey(lower.Hwnd, NativeMethods.VK_TAB), true));
 
                     AssertEqual(label + " Ctrl+Shift+Tab returns to the upper pane", NativeMethods.GetFocus(), upper.Hwnd);
                     AssertEqual(label + " Ctrl+Shift+Tab keeps the synchronized row", IsSelected(upper, synchronizedRow), true);
@@ -900,14 +846,8 @@ internal static partial class Program
 
                 void TabTo(IntPtr from, ViewportPaneWindow to, bool control, bool shift)
                 {
-                    var keyboardState = new byte[256];
-                    AssertEqual("read keyboard state before panel Tab", GetKeyboardState(keyboardState), true);
-                    var keys = (byte[])keyboardState.Clone();
-                    keys[NativeMethods.VK_CONTROL] = control ? (byte)0x80 : (byte)0;
-                    keys[NativeMethods.VK_SHIFT] = shift ? (byte)0x80 : (byte)0;
-                    try
+                    WithModifiers(control, alt: false, shift, () =>
                     {
-                        AssertEqual("set keyboard state for panel Tab", SetKeyboardState(keys), true);
                         NativeMethods.SetFocus(from);
                         AssertEqual(label + " starts Tab on the expected control", NativeMethods.GetFocus(), from);
                         var message = new NativeMethods.MSG { hwnd = from, message = NativeMethods.WM_KEYDOWN, wParam = new IntPtr(NativeMethods.VK_TAB) };
@@ -916,11 +856,7 @@ internal static partial class Program
                             : (bool)type.GetMethod("TryHandleTabNavigation", Instance)!.Invoke(viewer, [message])!;
                         AssertEqual(label + " handles panel Tab", handled, true);
                         AssertEqual(label + " Tab focuses the expected panel", NativeMethods.GetFocus(), to.Hwnd);
-                    }
-                    finally
-                    {
-                        SetKeyboardState(keyboardState);
-                    }
+                    });
                 }
 
                 void AssertSelectedRow(ViewportPaneWindow target, ViewportRowSelectionKey expected)

@@ -173,12 +173,14 @@ internal static partial class Program
         action();
     }
 
+    // Keep activation messages from earlier windows out of this test's input queue.
+    private static void RunOnDedicatedThread(string name, Action action) =>
+        Run(name, () => Task.Factory.StartNew(action, TaskCreationOptions.LongRunning).GetAwaiter().GetResult());
+
     private static void RunGuideTests()
     {
         Run("LogBlade guide content", RunLogBladeGuideContent);
-        // Keep activation messages from earlier windows out of the Guide's input queue.
-        Run("LogBlade guide keyboard navigation", () => Task.Factory.StartNew(
-            RunLogBladeGuideKeyboardNavigation, TaskCreationOptions.LongRunning).GetAwaiter().GetResult());
+        RunOnDedicatedThread("LogBlade guide keyboard navigation", RunLogBladeGuideKeyboardNavigation);
     }
 
     private static void RunRegexReferenceContent()
@@ -898,10 +900,8 @@ internal static partial class Program
     private static void RunUnsavedConfigurationTests()
     {
         Run("unsaved configuration tracking", RunUnsavedConfigurationTracking);
-        Run("unsaved editor detection", () => Task.Factory.StartNew(
-            RunUnsavedEditorDetection, TaskCreationOptions.LongRunning).GetAwaiter().GetResult());
-        Run("unsaved configuration dialog", () => Task.Factory.StartNew(
-            RunConfigurationChangesDialog, TaskCreationOptions.LongRunning).GetAwaiter().GetResult());
+        RunOnDedicatedThread("unsaved editor detection", RunUnsavedEditorDetection);
+        RunOnDedicatedThread("unsaved configuration dialog", RunConfigurationChangesDialog);
     }
 
     private static void RunUnsavedConfigurationTracking()

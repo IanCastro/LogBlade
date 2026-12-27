@@ -11,9 +11,7 @@ internal static partial class Program
         const BindingFlags Instance = BindingFlags.Instance | BindingFlags.NonPublic;
         const int MinimumContentWidth = 400;
         Type type = typeof(LogBladeGuideWindow);
-        var originalKeys = new byte[256];
-        AssertEqual("read guide fixture keyboard state", GetKeyboardState(originalKeys), true);
-        var keys = (byte[])originalKeys.Clone();
+        using var keyboard = new TestKeyboard();
         IntPtr owner = NativeMethods.CreateWindowExW(
             0, "STATIC", string.Empty, NativeMethods.WS_OVERLAPPEDWINDOW, -10000, -10000, 720, 720,
             IntPtr.Zero, IntPtr.Zero, NativeMethods.GetModuleHandleW(null), IntPtr.Zero);
@@ -334,10 +332,7 @@ internal static partial class Program
 
             void Press(int key, bool repeated = false, bool control = false, bool shift = false)
             {
-                keys[NativeMethods.VK_CONTROL] = control ? (byte)0x80 : (byte)0;
-                keys[NativeMethods.VK_SHIFT] = shift ? (byte)0x80 : (byte)0;
-                keys[NativeMethods.VK_MENU] = 0;
-                AssertEqual("set guide fixture keyboard state", SetKeyboardState(keys), true);
+                keyboard.SetModifiers(control, shift: shift);
                 NativeMethods.SendMessageW(NativeMethods.GetFocus(), NativeMethods.WM_KEYDOWN, new IntPtr(key),
                     new IntPtr(repeated ? NativeMethods.KEYDOWN_PREVIOUS_STATE : 0));
                 while (NativeMethods.IsWindow(window) &&
@@ -351,7 +346,6 @@ internal static partial class Program
         finally
         {
             NativeMethods.DestroyWindow(owner);
-            SetKeyboardState(originalKeys);
         }
     }
 }
