@@ -84,6 +84,7 @@ internal class ProjectedViewport :
     public long TopRowOrdinal => _source is FilteredLogRecordSource filtered ? filtered.TopRecordOrdinal : 0;
     public long MaxLineNumber => _source is FilteredLogRecordSource filtered ? filtered.MaxLineNumber : 0;
     public virtual IReadOnlyList<string> ColumnHeaders => _source.ColumnHeaders;
+    public virtual int TextColumnIndex => 1;
     public IReadOnlyList<string> CurrentRows => _currentRows;
     public IReadOnlyList<IReadOnlyList<string>> CurrentCells => _currentCells;
     public IReadOnlyList<ViewportRowSelectionKey> CurrentRowSelectionKeys => _selectionKeys;
@@ -1254,10 +1255,11 @@ internal sealed class TableProjectedViewport : ProjectedViewport, IColumnViewpor
         _table = table;
 
         // The grid keeps column 0 fixed. The main viewer has no line numbers to show in it.
-        _headers = [string.Empty, "Text", .. table.Columns];
+        _headers = [string.Empty, .. table.Columns, "Text"];
     }
 
     public override IReadOnlyList<string> ColumnHeaders => _headers;
+    public override int TextColumnIndex => _headers.Length - 1;
 
     protected override IReadOnlyList<string> GetCells(LogViewportRecord record)
     {
@@ -1266,12 +1268,12 @@ internal sealed class TableProjectedViewport : ProjectedViewport, IColumnViewpor
             string[] values = _table.GetValues(record.DisplayText);
             string[] created = new string[values.Length + 2];
             created[0] = string.Empty;
-            created[1] = ToSingleLine(record.DisplayText);
             for (int i = 0; i < values.Length; i++)
             {
-                created[i + 2] = ToSingleLine(values[i]);
+                created[i + 1] = ToSingleLine(values[i]);
             }
 
+            created[^1] = ToSingleLine(record.DisplayText);
             _cells.Add(record, cells = created);
         }
 

@@ -96,7 +96,7 @@ O stage `Table` define uma Regex e as colunas de uma tabela. A Regex precisa ter
 
 `Table` precisa ser o ultimo stage e nao pode ser usado em um parser com stages Filter. Ele nao altera o texto recebido do stage anterior. Se uma regra local tiver um `Table` invalido, o arquivo abre sem as colunas e mantem o texto dos stages anteriores.
 
-Com `Table`, o viewer principal mostra uma grade com `Text` e, em seguida, as colunas do stage. A primeira coluna, fixa e vazia, fica no lugar do `#` dos resultados. A Regex e aplicada somente aos registros lidos para a tela, sem percorrer o log inteiro, e o resultado e reaproveitado enquanto o registro continua visivel. As quebras de linha de um registro aparecem como espacos.
+Com `Table`, o viewer principal mostra uma grade com as colunas do stage e, por ultimo, `Text`. A primeira coluna, fixa e vazia, fica no lugar do `#` dos resultados. A Regex e aplicada somente aos registros lidos para a tela, sem percorrer o log inteiro, e o resultado e reaproveitado enquanto o registro continua visivel. As quebras de linha de um registro aparecem como espacos.
 
 A grade seleciona linhas inteiras, como o viewer sem tabela. Copiar linhas, exportar e usar Filters manuais consideram somente o texto. Um duplo clique em uma celula permite selecionar e copiar o texto dela. A sessao salva a posicao de leitura e as larguras ajustadas; as larguras so voltam se as colunas forem as mesmas.
 

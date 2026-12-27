@@ -53,6 +53,7 @@ internal interface IViewportReader : IDisposable
 internal interface IColumnViewportReader : IViewportReader
 {
     IReadOnlyList<string> ColumnHeaders { get; }
+    int TextColumnIndex { get; }
     IReadOnlyList<IReadOnlyList<string>> CurrentCells { get; }
 }
 

@@ -1543,7 +1543,7 @@ internal sealed class ViewportPaneWindow : IDisposable
         }
 
         ClearSelection(invalidate: false);
-        if (columnIndex == 1 &&
+        if (IsTextColumn(columnIndex) &&
             TryGetTextSelectionContext(rowIndex, out ViewportTextSegmentKey segmentKey, out ViewportTextSelectionContext context, out ViewportTextSegmentRange segmentRange))
         {
             int globalCharIndex = Math.Clamp(segmentRange.Start + localCharIndex, segmentRange.Start, segmentRange.Start + segmentRange.Length);
@@ -1613,6 +1613,9 @@ internal sealed class ViewportPaneWindow : IDisposable
         return true;
     }
 
+    private bool IsTextColumn(int columnIndex) =>
+        _reader is IColumnViewportReader columns && columnIndex == columns.TextColumnIndex;
+
     private bool TryBeginArmedTextSelection(int x, int y)
     {
         if (!HasTextSelection)
@@ -1623,7 +1626,7 @@ internal sealed class ViewportPaneWindow : IDisposable
         if (_textSelectionSegmentKey is ViewportTextSegmentKey selectedSegment &&
             _textSelectionContext is ViewportTextSelectionContext selectedContext)
         {
-            if (_textSelectionColumnIndex == 1)
+            if (IsTextColumn(_textSelectionColumnIndex))
             {
                 if (!TryHitTestGridTextCell(
                         x,
@@ -1634,7 +1637,7 @@ internal sealed class ViewportPaneWindow : IDisposable
                         out string gridText,
                         out NativeMethods.RECT cellRect,
                         out int widthChars) ||
-                    columnIndex != 1 ||
+                    columnIndex != _textSelectionColumnIndex ||
                     !TryGetTextSelectionContext(gridRowIndex, out ViewportTextSegmentKey gridSegment, out ViewportTextSelectionContext gridContext, out ViewportTextSegmentRange gridRange) ||
                     gridSegment.GroupKey != selectedSegment.GroupKey)
                 {
@@ -1643,7 +1646,7 @@ internal sealed class ViewportPaneWindow : IDisposable
 
                 int localCharIndex = GetGridCellTextCharIndexFromX(x, cellRect, widthChars, gridText);
                 int globalCharIndex = Math.Clamp(gridRange.Start + localCharIndex, gridRange.Start, gridRange.Start + gridRange.Length);
-                StartLogicalTextSelection(gridRowIndex, gridSegment, gridContext, globalCharIndex, globalCharIndex, captureMouse: true, columnIndex: 1);
+                StartLogicalTextSelection(gridRowIndex, gridSegment, gridContext, globalCharIndex, globalCharIndex, captureMouse: true, columnIndex: columnIndex);
                 NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
                 return true;
             }
@@ -1989,11 +1992,11 @@ internal sealed class ViewportPaneWindow : IDisposable
             return false;
         }
 
-        if (_textSelectionColumnIndex == 1)
+        if (IsTextColumn(_textSelectionColumnIndex))
         {
             if (!TryGetGridCellTextAndRect(
                     targetRow,
-                    1,
+                    _textSelectionColumnIndex,
                     out string cellText,
                     out NativeMethods.RECT cellRect,
                     out _,
@@ -6113,7 +6116,7 @@ internal sealed class ViewportPaneWindow : IDisposable
         int[] widths = new int[columnCount];
         for (int i = 0; i < columnCount; i++)
         {
-            int defaultWidthPx = columnCount == 1 || i == 1
+            int defaultWidthPx = columnCount == 1 || i == reader.TextColumnIndex
                 ? DefaultTextColumnWidthPx
                 : DefaultGroupColumnWidthPx;
             widths[i] = i == 0 && columnCount > 1
@@ -6178,7 +6181,7 @@ internal sealed class ViewportPaneWindow : IDisposable
     private static int GetMinimumColumnWidth(IColumnViewportReader reader, int columnIndex)
     {
         IReadOnlyList<string> headers = GetGridHeaders(reader);
-        int contentMin = columnIndex <= 1 ? headers[columnIndex].Length : 1;
+        int contentMin = columnIndex == 0 || columnIndex == reader.TextColumnIndex ? headers[columnIndex].Length : 1;
 
         return Math.Max(1, contentMin);
     }
@@ -6521,7 +6524,7 @@ internal sealed class ViewportPaneWindow : IDisposable
         bool showIndicator;
         if (_textSelectionContext is not null)
         {
-            if (columnIndex != 1 ||
+            if (!IsTextColumn(columnIndex) ||
                 !TryGetLogicalTextSelectionPaintRange(rowIndex, out selectionStart, out selectionEnd, out showIndicator))
             {
                 return;

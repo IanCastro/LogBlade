@@ -45,12 +45,13 @@ internal static partial class Program
         table.ReadFromPercentage(0d, 10);
 
         AssertEqual("table is a grid", table is IColumnViewportReader, true);
-        AssertSequence("table headers", table.ColumnHeaders, "", "Text", "55", "35");
+        AssertSequence("table headers", table.ColumnHeaders, "", "55", "35", "Text");
+        AssertEqual("Text is the last column", table.TextColumnIndex, 3);
         AssertEqual("long and multiline records use one row each", table.CurrentRows.Count, 4);
-        AssertSequence("table row", table.CurrentCells[0], "", "35=D|55=PETR4|", "PETR4", "D");
-        AssertSequence("row without pairs", table.CurrentCells[1], "", "Connected", "", "");
-        AssertSequence("long row is complete", table.CurrentCells[2], "", longText, "", "8");
-        AssertSequence("multiline row is shown in one line", table.CurrentCells[3], "", "35=A|  55=x  y|", "", "A");
+        AssertSequence("table row", table.CurrentCells[0], "", "PETR4", "D", "35=D|55=PETR4|");
+        AssertSequence("row without pairs", table.CurrentCells[1], "", "", "", "Connected");
+        AssertSequence("long row is complete", table.CurrentCells[2], "", "", "8", longText);
+        AssertSequence("multiline row is shown in one line", table.CurrentCells[3], "", "", "A", "35=A|  55=x  y|");
         AssertEqual("rows keep the original text", table.CurrentRows[3], "35=A|\r\n55=x\r\ny|");
         AssertEqual("the source has no columns", table.Source.ColumnHeaders.Count, 0);
 
@@ -60,12 +61,13 @@ internal static partial class Program
 
         AssertEqual("text selection finds the row", table.TryReadTextSelectionContext(table.CurrentTextSegmentKeys[3], out var context), true);
         AssertEqual("text selection covers the complete record", context.Segments.Single().Length, table.CurrentRows[3].Length);
-        AssertEqual("cell and text positions match", table.CurrentCells[3][1].Length, context.Text.Length);
+        AssertEqual("cell and text positions match", table.CurrentCells[3][^1].Length, context.Text.Length);
 
         using ProjectedViewport worker = table.CloneForWorker();
         AssertEqual("worker is a table", worker is TableProjectedViewport, true);
-        AssertSequence("worker headers", worker.ColumnHeaders, "", "Text", "55", "35");
-        AssertSequence("worker cells", worker.CurrentCells[0], "", "35=D|55=PETR4|", "PETR4", "D");
+        AssertSequence("worker headers", worker.ColumnHeaders, "", "55", "35", "Text");
+        AssertEqual("worker keeps the Text column", worker.TextColumnIndex, 3);
+        AssertSequence("worker cells", worker.CurrentCells[0], "", "PETR4", "D", "35=D|55=PETR4|");
     }
 
     private static void RunTableNavigation()
@@ -109,7 +111,7 @@ internal static partial class Program
             AssertEqual(moved + ": cells", table.CurrentCells.Count, table.CurrentRows.Count);
             if (table.CurrentRows.Count > 0)
             {
-                AssertEqual(moved + ": first cell", table.CurrentCells[0][2],
+                AssertEqual(moved + ": first cell", table.CurrentCells[0][1],
                     DisplayParserTable.Create(rule)!.GetValues(table.CurrentRows[0])[0]);
             }
         }
@@ -183,8 +185,9 @@ internal static partial class Program
 
             int[] widths = (int[])Call("CalculateColumnWidths", reader)!;
             AssertEqual("the empty first column is narrow", widths[0] <= 3, true);
-            int text = widths[0] * CharWidth;
-            int symbol = text + ((widths[1] + widths[2]) * CharWidth);
+            AssertEqual("Text is wider than the parser columns", widths[3] > widths[1] && widths[1] == widths[2], true);
+            int symbol = (widths[0] + widths[1]) * CharWidth;
+            int text = symbol + (widths[2] * CharWidth);
 
             WithModifiers(control: false, alt: false, shift: false, () =>
             {
@@ -217,11 +220,18 @@ internal static partial class Program
             AssertEqual("Ctrl+A copies every line without columns", copied[^1], string.Join("\r\n", lines));
 
             WithModifiers(control: false, alt: false, shift: false, () => DoubleClick(symbol + 12, row: 0));
-            string value = ((IColumnViewportReader)pane.Reader!).CurrentCells[0][3];
+            string value = ((IColumnViewportReader)pane.Reader!).CurrentCells[0][2];
             AssertEqual("double click selects a value", Selected(headers: false), value);
             AssertEqual("the copied value can include its column", Selected(headers: true), "55\r\n" + value);
             WithModifiers(control: false, alt: false, shift: false, () => DoubleClick(text + 8, row: 0));
             AssertEqual("double click selects a word of the text", Selected(headers: false), "35");
+            AssertEqual("the copied text can include its column", Selected(headers: true), "Text\r\n35");
+            WithModifiers(control: false, alt: false, shift: false, () =>
+            {
+                Click(text + 4, row: 0);
+                Drag(text + 4, text + 4 + (4 * CharWidth), row: 0);
+            });
+            AssertEqual("dragging selects part of the text", Selected(headers: false), "35=D");
             NativeMethods.InvalidateRect(pane.Hwnd, IntPtr.Zero, false);
             NativeMethods.UpdateWindow(pane.Hwnd);
 
@@ -247,6 +257,13 @@ internal static partial class Program
                 Click(x, row);
                 NativeMethods.SendMessageW(pane.Hwnd, NativeMethods.WM_LBUTTONDBLCLK, IntPtr.Zero, Point(x, row));
                 NativeMethods.SendMessageW(pane.Hwnd, NativeMethods.WM_LBUTTONUP, IntPtr.Zero, Point(x, row));
+            }
+
+            void Drag(int from, int to, int row)
+            {
+                NativeMethods.SendMessageW(pane.Hwnd, NativeMethods.WM_LBUTTONDOWN, IntPtr.Zero, Point(from, row));
+                NativeMethods.SendMessageW(pane.Hwnd, NativeMethods.WM_MOUSEMOVE, new IntPtr(1), Point(to, row));
+                NativeMethods.SendMessageW(pane.Hwnd, NativeMethods.WM_LBUTTONUP, IntPtr.Zero, Point(to, row));
             }
 
             void Press(int key)
@@ -296,22 +313,22 @@ internal static partial class Program
         {
             type.GetMethod("LoadInitialParser", instance)!.Invoke(viewer, null);
             Open();
-            AssertSequence("the file opens as a table", Cells(0), "", lines[0], "S0", "D");
+            AssertSequence("the file opens as a table", Cells(0), "", "S0", "D", lines[0]);
             AssertEqual("the page fits below the header", pane.Reader!.CurrentRows.Count, pane.VisibleDataLineCount);
 
             long offset = Encoding.UTF8.GetByteCount(string.Join("\r\n", lines[..50]) + "\r\n");
             pane.SynchronizeToSourceOffset(offset, long.MaxValue);
             WaitForTablePane(pane);
-            AssertSequence("a Filter result opens its table row", Cells(0), "", lines[50], "S50", "D");
-            SetWidths([0, 60, 25, 0]);
+            AssertSequence("a Filter result opens its table row", Cells(0), "", "S50", "D", lines[50]);
+            SetWidths([0, 25, 0, 60]);
             SavedViewportState saved = pane.CaptureSessionView()!;
             AssertEqual("session saves the reading position", saved.SourceOffset, offset);
             AssertEqual("session does not save a result row", saved.TopResult, null);
 
             SetField("_startupFileSession", new SavedFileSession { Version = SavedFileSession.CurrentVersion, MainView = saved });
             Open();
-            AssertSequence("session restores the reading position", Cells(0), "", lines[50], "S50", "D");
-            AssertEqual("session restores the column widths", Widths()!.SequenceEqual([0, 60, 25, 0]), true);
+            AssertSequence("session restores the reading position", Cells(0), "", "S50", "D", lines[50]);
+            AssertEqual("session restores the column widths", Widths()!.SequenceEqual([0, 25, 0, 60]), true);
 
             SetField("_parserPreviewActive", true);
             Reload(null);
@@ -320,7 +337,7 @@ internal static partial class Program
             AssertEqual("text uses the line of the header", pane.Reader.CurrentRows.Count, pane.VisibleLineCount);
             AssertEqual("text view saves its position", pane.CaptureSessionView()!.SourceOffset, offset);
             Reload(TableRule("35"));
-            AssertSequence("another table replaces the text", Cells(0), "", lines[50], "D");
+            AssertSequence("another table replaces the text", Cells(0), "", "D", lines[50]);
             AssertEqual("new columns start with their default widths", Widths(), null);
 
             // The rules file is not validated when it is read. A bad Table must not block the log.
