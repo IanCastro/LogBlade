@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
 using System.Security.Cryptography;
@@ -219,23 +220,12 @@ internal static class DisplayParserRuleStore
     internal static void WriteAtomic(string path, JsonNode entries)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path) ?? ".");
-        string temporary = path + ".tmp-" + Guid.NewGuid().ToString("N");
-        try
+        var json = new ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(json, new JsonWriterOptions { Indented = true }))
         {
-            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            {
-                using var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true });
-                entries.WriteTo(writer);
-                writer.Flush();
-                stream.Flush(flushToDisk: true);
-            }
+            entries.WriteTo(writer);
+        }
 
-            File.Move(temporary, path, overwrite: true);
-        }
-        finally
-        {
-            try { File.Delete(temporary); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-        }
+        AtomicFile.Write(path, json.WrittenSpan);
     }
 }

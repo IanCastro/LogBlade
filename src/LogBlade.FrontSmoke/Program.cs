@@ -151,6 +151,7 @@ internal static partial class Program
             Run("custom theme deletion", () => RunCustomThemeDeletion(tempRoot));
             Run("custom theme rename", () => RunCustomThemeRename(tempRoot));
             Run("configuration rule stores", () => RunConfigurationRuleStores(tempRoot));
+            Run("highlighting rules save", () => RunHighlightRulesSave(tempRoot));
             Run("portable configuration paths", () => RunPortableConfigurationPaths(tempRoot));
             Run("regex reference content", RunRegexReferenceContent);
             RunGuideTests();
@@ -5372,6 +5373,39 @@ internal static partial class Program
                 false);
             AssertEqual("locked highlighting rules report error", lockedHighlightError is IOException, true);
         }
+    }
+
+    private static void RunHighlightRulesSave(string tempRoot)
+    {
+        string directory = Path.Combine(tempRoot, "highlighting-save");
+        string path = Path.Combine(directory, "highlighting.json");
+        HighlightRuleStore.Save(path, [new HighlightRule { Pattern = "before" }]);
+        ulong previousFile = FileId();
+        HighlightRuleStore.Save(path, [new HighlightRule { Pattern = "after" }, new HighlightRule { Pattern = "added" }]);
+        AssertEqual("saving highlighting rules replaces the file instead of writing over it", FileId() == previousFile, false);
+        AssertEqual("saved highlighting rules load", HighlightRuleStore.TryLoad(path, out List<HighlightRule> rules, out _), true);
+        AssertEqual("saved highlighting patterns", string.Join(",", rules.Select(rule => rule.Pattern)), "after,added");
+
+        byte[] saved = File.ReadAllBytes(path);
+        using (var locked = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            Exception? error = null;
+            try
+            {
+                HighlightRuleStore.Save(path, []);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                error = ex;
+            }
+
+            AssertEqual("a locked highlighting file reports the error", error is not null, true);
+        }
+
+        AssertEqual("a failed save keeps the highlighting rules", File.ReadAllBytes(path).SequenceEqual(saved), true);
+        AssertEqual("saves leave no temporary file", Directory.GetFiles(directory).Length, 1);
+
+        ulong FileId() => RestoreFileVersion.Read(path)!.Value.FileId;
     }
 
     private static DisplayParserRule JsonParser(string template) => new()

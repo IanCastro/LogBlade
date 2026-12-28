@@ -434,7 +434,7 @@ internal static class ThemeSettingsStore
             }
 
             byte[] bytes = editedSettings is null ? original : Serialize(editedSettings);
-            WriteThemeFile(newPath, bytes, overwrite: false);
+            AtomicFile.Write(newPath, bytes, overwrite: false);
             publishedBytes = bytes;
 
             if (ApplicationSettingsStore.TryUpdateThemeSelection(
@@ -553,7 +553,7 @@ internal static class ThemeSettingsStore
                 return false;
             }
 
-            WriteThemeFile(path, bytes, overwrite: !isNew);
+            AtomicFile.Write(path, bytes, overwrite: !isNew);
         }
         catch (Exception ex) when (IsRecoverableFileError(ex) || ex is JsonException)
         {
@@ -586,7 +586,7 @@ internal static class ThemeSettingsStore
             }
             else
             {
-                WriteThemeFile(path, previous, overwrite: true);
+                AtomicFile.Write(path, previous);
             }
         }
         catch (Exception ex) when (IsRecoverableFileError(ex))
@@ -982,7 +982,7 @@ internal static class ThemeSettingsStore
 
         try
         {
-            Replace(path, builtInSettings);
+            AtomicFile.Write(path, Serialize(builtInSettings));
         }
         catch (Exception ex) when (IsRecoverableFileError(ex))
         {
@@ -1038,32 +1038,6 @@ internal static class ThemeSettingsStore
                 TryDelete(backupPath);
                 throw;
             }
-        }
-    }
-
-    private static void Replace(string path, ThemeSettings settings) =>
-        WriteThemeFile(path, Serialize(settings), overwrite: true);
-
-    private static void WriteThemeFile(string path, byte[] bytes, bool overwrite)
-    {
-        string temporaryPath = path + ".tmp-" + Guid.NewGuid().ToString("N");
-        try
-        {
-            using (var stream = new FileStream(
-                temporaryPath,
-                FileMode.CreateNew,
-                FileAccess.Write,
-                FileShare.Read))
-            {
-                stream.Write(bytes);
-                stream.Flush(flushToDisk: true);
-            }
-
-            File.Move(temporaryPath, path, overwrite);
-        }
-        finally
-        {
-            TryDelete(temporaryPath);
         }
     }
 

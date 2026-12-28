@@ -150,29 +150,10 @@ internal static class ApplicationSettingsStore
         stream.Write(bytes);
     }
 
-    private static void Save(string path, ApplicationSettings settings)
-    {
-        string json = JsonSerializer.Serialize(
+    private static void Save(string path, ApplicationSettings settings) =>
+        AtomicFile.Write(path, JsonSerializer.SerializeToUtf8Bytes(
             settings,
-            LogBladeJsonSerializerContext.Default.ApplicationSettings);
-        byte[] bytes = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(json);
-        string temporaryPath = path + ".tmp-" + Guid.NewGuid().ToString("N");
-        try
-        {
-            File.WriteAllBytes(temporaryPath, bytes);
-            File.Move(temporaryPath, path, overwrite: true);
-        }
-        finally
-        {
-            try
-            {
-                File.Delete(temporaryPath);
-            }
-            catch (Exception ex) when (IsRecoverableFileError(ex))
-            {
-            }
-        }
-    }
+            LogBladeJsonSerializerContext.Default.ApplicationSettings));
 
     private static ApplicationSettings CreateDefault() => new()
     {

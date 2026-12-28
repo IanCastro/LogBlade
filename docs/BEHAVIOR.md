@@ -112,6 +112,11 @@ A previa de um stage executa a cadeia inteira sobre a amostra original, com os m
 
 O preview em tempo real so recria readers e reinicia searches quando o pipeline efetivo muda. Publicacoes repetidas da mesma configuracao e alteracoes apenas em nome, amostra ou propriedades ignoradas pelo modo do stage nao recalculam a janela principal.
 
+## Falhas ao gravar configuracoes
+
+- Uma falha ao salvar parsers, listas de colunas, destaques ou temas mostra o erro e mantem o editor aberto com as alteracoes. O LogBlade nao tenta de novo sozinho, mesmo que o arquivo esteja bloqueado so por um instante: o usuario ve o motivo e decide se salva outra vez. O conteudo novo vai para um arquivo temporario, que so entao substitui o original. Assim, uma falha preserva o que ja estava gravado.
+- O estado das janelas e o lote de documentos sao a excecao, porque sao gravados sem que o usuario peca, em geral ao fechar. Se a substituicao do arquivo for bloqueada ou negada, o LogBlade faz ate cinco tentativas, com esperas de 10, 20, 40 e 80 ms entre elas. Uma falha ao ler o lote antes de gravar nao e repetida. Se a gravacao falhar em uma janela individual, o log registra somente o erro, o estado dela nao e salvo e o fechamento continua. Ao fechar uma janela do lote, as duas falhas mostram o aviso com `Retry`.
+
 ## Configuracoes nao salvas
 
 - `Configure Highlighting`, `Add/Edit Parser Rule`, `Add/Edit Parser Stage` e `Column Lists` comparam seu estado atual com o estado exibido inicialmente. Alterar e restaurar exatamente os valores, a ordem, os estilos ou as cores nao deixa a configuracao pendente.

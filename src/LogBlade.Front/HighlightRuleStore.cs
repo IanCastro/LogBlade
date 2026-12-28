@@ -42,12 +42,13 @@ internal static class HighlightRuleStore
         }
     }
 
-    public static void Save(IReadOnlyList<HighlightRule> rules)
-    {
-        string path = StorePath;
-        Directory.CreateDirectory(Path.GetDirectoryName(path) ?? ".");
-        string json = JsonSerializer.Serialize(new List<HighlightRule>(rules), LogBladeJsonSerializerContext.Default.ListHighlightRule);
-        File.WriteAllText(path, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-    }
+    public static void Save(IReadOnlyList<HighlightRule> rules) => Save(StorePath, rules);
 
+    internal static void Save(string path, IReadOnlyList<HighlightRule> rules)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path) ?? ".");
+        AtomicFile.Write(path, JsonSerializer.SerializeToUtf8Bytes(
+            new List<HighlightRule>(rules),
+            LogBladeJsonSerializerContext.Default.ListHighlightRule));
+    }
 }
