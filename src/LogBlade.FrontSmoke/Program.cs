@@ -3778,6 +3778,7 @@ internal static partial class Program
     private static void RunWindowStateTests(string tempRoot)
     {
         Run("window state replacement under a file lock", () => RunWindowStateReplacement(tempRoot));
+        Run("window state that cannot be read", () => RunUnreadableWindowState(tempRoot));
         Run("window state store", () => RunWindowStateStore(tempRoot));
     }
 
@@ -3823,6 +3824,41 @@ internal static partial class Program
         AssertEqual("window state replaced after releasing lock",
             WindowStateStore.LoadLastOpenedFileState(path)?.FilePath, "after.log");
         AssertEqual("successful replacement leaves no temporary file", Directory.GetFiles(tempRoot, pattern).Length, 0);
+    }
+
+    // A window without a file reads the last opened log only to write it back.
+    private static void RunUnreadableWindowState(string tempRoot)
+    {
+        string path = Path.Combine(tempRoot, "unreadable-window-state.json");
+        var last = new LastOpenedFileState(@"C:\logs\last.log", "Parser", "session");
+        WindowStateStore.SavePreservingLastOpenedFileState(path, new WindowStateSettings(), last);
+        byte[] original = File.ReadAllBytes(path);
+
+        // The first retry releases the file, so a save that ignored the failed read would succeed.
+        using (var blocker = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            AssertThrows<IOException>("a window without a file reports the failed read", () =>
+                WindowStateStore.SavePreservingLastOpenedFileState(path, new WindowStateSettings(), null, _ => blocker.Dispose()));
+        }
+
+        AssertEqual("a failed read keeps the last opened log", File.ReadAllBytes(path).SequenceEqual(original), true);
+
+        using (var blocker = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            WindowStateStore.SavePreservingLastOpenedFileState(path, new WindowStateSettings(),
+                last with { FilePath = @"C:\logs\newer.log" }, _ => blocker.Dispose());
+        }
+
+        AssertEqual("a window with a file does not depend on the read",
+            WindowStateStore.LoadLastOpenedFileState(path)?.FilePath, @"C:\logs\newer.log");
+
+        File.WriteAllText(path, "{not-json");
+        WindowStateStore.SavePreservingLastOpenedFileState(path, new WindowStateSettings { Width = 800, Height = 600 }, null);
+        AssertEqual("an invalid state file is replaced", WindowStateStore.Load(path, _ => true)?.Width, 800);
+
+        File.Delete(path);
+        WindowStateStore.SavePreservingLastOpenedFileState(path, new WindowStateSettings { Width = 900, Height = 600 }, null);
+        AssertEqual("a missing state file is created", WindowStateStore.Load(path, _ => true)?.Width, 900);
     }
 
     private static void RunWindowStateStore(string tempRoot)

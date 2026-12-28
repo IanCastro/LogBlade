@@ -205,14 +205,15 @@ internal static class WindowStateStore
     internal static void SavePreservingLastOpenedFileState(
         string path,
         WindowStateSettings settings,
-        LastOpenedFileState? successfullyOpenedFileState) =>
+        LastOpenedFileState? successfullyOpenedFileState,
+        Action<int>? waitBeforeRetry = null) =>
         WithWriteLock(path, () =>
         {
             LastOpenedFileState? state = successfullyOpenedFileState is LastOpenedFileState openedFileState
                 ? openedFileState with { FilePath = Path.GetFullPath(openedFileState.FilePath) }
-                : LoadLastOpenedFileState(path);
+                : GetLastOpenedFileState(Read(path));
             SetLastOpenedFileState(settings, state);
-            Write(path, settings);
+            Write(path, settings, waitBeforeRetry);
             return true;
         });
 
@@ -320,6 +321,19 @@ internal static class WindowStateStore
 
     private static WindowStateSettings? LoadUnvalidated(string path)
     {
+        try
+        {
+            return Read(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    // A missing or invalid file has nothing to keep. One that cannot be read may have, so it throws.
+    private static WindowStateSettings? Read(string path)
+    {
         if (!File.Exists(path))
         {
             return null;
@@ -332,7 +346,7 @@ internal static class WindowStateStore
             string json = reader.ReadToEnd();
             return JsonSerializer.Deserialize(json, LogBladeJsonSerializerContext.Default.WindowStateSettings);
         }
-        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is JsonException or FileNotFoundException or DirectoryNotFoundException)
         {
             return null;
         }
