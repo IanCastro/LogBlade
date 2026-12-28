@@ -46,7 +46,8 @@ public sealed class FilteredLogRecordSource : ILogRecordSource
             fileSize,
             descriptors,
             totalLineCount,
-            new DisplayParserRuntime(displayParserRule),
+            // The lines of a reader never change, so an empty one never runs the parser and must not compile its Regex.
+            new DisplayParserRuntime(descriptors.Count == 0 ? null : displayParserRule),
             parserRescanOffset,
             parserRescanLineNumber,
             columnHeaders)

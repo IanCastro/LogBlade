@@ -80,6 +80,8 @@ internal static class Program
             RunFilteredWorkerCloneSharesDescriptors(tempRoot);
             RunParserFilterPreservesRegexCaptures(tempRoot);
             RunParserFilterEmptyReaderPreservesCaptureHeaders(tempRoot);
+            RunEmptySearchReaderParsesAppendedLines(tempRoot);
+            RunEmptySearchReaderDoesNotCompileParser(tempRoot);
             RunParserFilterAllowsMultilineJsonBeforeFilter(tempRoot);
             RunParserFilterDoesNotCombineJsonAfterFilter(tempRoot);
             RunParserFilterPreviewDoesNotCombineExplicitLines();
@@ -4208,6 +4210,86 @@ internal static class Program
         finally
         {
             refreshed?.Dispose();
+        }
+    }
+
+    private static void RunEmptySearchReaderDoesNotCompileParser(string tempRoot)
+    {
+        string path = WriteFile(tempRoot, "empty-reader-parser-cost.log", "INFO ready\r\n");
+        SearchOptions[] options = { new("ready", UseRegex: false, IgnoreCase: false) };
+        DisplayParserRule parser = ParserRule(
+            RegexStage(@"(?<level>\w+) (?<message>.*)", "${level}: ${message}"),
+            RegexReplaceStage(@"\b(password|secret)=\S*", "$1=***"));
+
+        // Each key typed in a Filter creates one empty reader per result. Compiling these stages allocates over 1 MiB.
+        CreateEmpty();
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        CreateEmpty();
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        AssertEqual($"empty reader does not compile the parser ({allocated} bytes)", allocated < 64 * 1024, true);
+
+        void CreateEmpty()
+        {
+            using FilteredLogRecordSource empty = LogSearchBuilder.CreateEmptyReader(
+                LogContentSource.FromFile(path),
+                Encoding.UTF8,
+                dataOffset: 0,
+                fileSize: 12,
+                options,
+                stageIndex: 0,
+                parser);
+            empty.ReadFromPercentage(0d, 10);
+            AssertEqual("empty reader with parser enumeration", ReadAllRecords(empty).Count, 0);
+        }
+    }
+
+    private static void RunEmptySearchReaderParsesAppendedLines(string tempRoot)
+    {
+        SearchOptions[] options = { new("ERROR: (?<reason>.*)", UseRegex: true, IgnoreCase: false) };
+        DisplayParserStage display = RegexStage(@"(?<level>\w+) (?<message>.*)", "${level}: ${message}");
+        Check("empty-reader-append.log", ParserRule(display), "failed");
+        Check(
+            "empty-reader-append-filter.log",
+            ParserRule(display, FilterStage("failed"), RegexReplaceStage("failed", "broken")),
+            "broken");
+
+        void Check(string fileName, DisplayParserRule parser, string text)
+        {
+            string path = WriteFile(tempRoot, fileName, string.Empty);
+            FilteredLogRecordSource[] empty =
+                new FilteredLogRecordSource[LogSearchBuilder.CreateEffectiveSearchOptions(options, parser).Length];
+            for (int i = 0; i < empty.Length; i++)
+            {
+                empty[i] = LogSearchBuilder.CreateEmptyReader(
+                    LogContentSource.FromFile(path),
+                    Encoding.UTF8,
+                    dataOffset: 0,
+                    fileSize: 0,
+                    options,
+                    stageIndex: i,
+                    parser);
+            }
+
+            FilteredLogRecordSource[] workers = Array.ConvertAll(empty, reader => reader.CloneForWorker());
+            DisposeReaders(empty);
+            File.AppendAllText(path, "INFO ready\r\nERROR failed one\r\n");
+            FilteredLogRecordSource[] first = BuildAppendedStagedReaders(workers, options, parser);
+            File.AppendAllText(path, "ERROR failed two\r\n");
+            FilteredLogRecordSource[] second = BuildAppendedStagedReaders(first, options, parser);
+            try
+            {
+                AssertSequence(fileName + " first append", first[^1].CurrentDisplayTexts, $"ERROR: {text} one");
+                AssertSequence(fileName + " headers", second[^1].ColumnHeaders, "#", "Text", "reason");
+                AssertSequence(fileName + " rows", second[^1].CurrentDisplayTexts, $"ERROR: {text} one", $"ERROR: {text} two");
+                AssertSequence(fileName + " cells", second[^1].CurrentCells[1], "3", $"ERROR: {text} two", $"{text} two");
+                AssertEqual(fileName + " enumeration", ReadAllRecords(second[^1]).Count, 2);
+            }
+            finally
+            {
+                DisposeReaders(workers);
+                DisposeReaders(first);
+                DisposeReaders(second);
+            }
         }
     }
 
