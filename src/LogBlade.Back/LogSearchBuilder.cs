@@ -25,6 +25,10 @@ public static class LogSearchBuilder
 {
     private const int ProgressPublishIntervalMs = 150;
     private const int BackwardScanBlockBytes = 64 * 1024;
+    private const int MaxCachedCaptureGroupHeaders = 64;
+
+    // Each key typed in a Filter asks for the names of every Filter, and most of their Regex did not change.
+    private static readonly Dictionary<(string Query, bool IgnoreCase), string[]> CaptureGroupHeaderCache = new();
 
     public static FilteredLogRecordSource BuildFilteredReader(string filePath, Encoding encoding, long dataOffset, string query)
         => BuildFilteredReader(filePath, encoding, dataOffset, new SearchOptions(query, UseRegex: false, IgnoreCase: true));
@@ -33,7 +37,7 @@ public static class LogSearchBuilder
     {
         if (options.UseRegex)
         {
-            _ = CreateRegex(options);
+            _ = GetCaptureGroupHeaders(options);
         }
     }
 
@@ -61,7 +65,7 @@ public static class LogSearchBuilder
                 continue;
             }
 
-            string[] nextHeaders = CreateCaptureGroupHeaders(CreateRegex(option));
+            string[] nextHeaders = GetCaptureGroupHeaders(option);
             if (nextHeaders.Length > 0)
             {
                 captureHeaders = nextHeaders;
@@ -1566,6 +1570,32 @@ public static class LogSearchBuilder
 
     private static Regex CreateRegex(SearchOptions options)
         => LogRegex.Create(options.Query, options.IgnoreCase);
+
+    /// <summary>Returns the names of a valid Regex, compiled only the first time. An invalid one is not kept and throws every time.</summary>
+    private static string[] GetCaptureGroupHeaders(SearchOptions options)
+    {
+        (string, bool) key = (options.Query, options.IgnoreCase);
+        lock (CaptureGroupHeaderCache)
+        {
+            if (CaptureGroupHeaderCache.TryGetValue(key, out string[]? cached))
+            {
+                return cached;
+            }
+        }
+
+        string[] headers = CreateCaptureGroupHeaders(CreateRegex(options));
+        lock (CaptureGroupHeaderCache)
+        {
+            if (CaptureGroupHeaderCache.Count >= MaxCachedCaptureGroupHeaders)
+            {
+                CaptureGroupHeaderCache.Clear();
+            }
+
+            CaptureGroupHeaderCache[key] = headers;
+        }
+
+        return headers;
+    }
 
     private static string[] CreateCaptureGroupHeaders(Regex regex)
     {

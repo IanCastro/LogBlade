@@ -82,6 +82,7 @@ internal static class Program
             RunParserFilterEmptyReaderPreservesCaptureHeaders(tempRoot);
             RunEmptySearchReaderParsesAppendedLines(tempRoot);
             RunEmptySearchReaderDoesNotCompileParser(tempRoot);
+            RunUnchangedRegexFiltersAreNotCompiledAgain();
             RunParserFilterAllowsMultilineJsonBeforeFilter(tempRoot);
             RunParserFilterDoesNotCombineJsonAfterFilter(tempRoot);
             RunParserFilterPreviewDoesNotCombineExplicitLines();
@@ -4240,6 +4241,50 @@ internal static class Program
                 parser);
             empty.ReadFromPercentage(0d, 10);
             AssertEqual("empty reader with parser enumeration", ReadAllRecords(empty).Count, 0);
+        }
+    }
+
+    private static void RunUnchangedRegexFiltersAreNotCompiledAgain()
+    {
+        LogContentSource source = LogContentSource.FromMemory("memory", Encoding.UTF8.GetBytes("INFO ready\r\n"));
+        DisplayParserRule parser = ParserRule(
+            FilterStage(@"(?<level>\w+) (?<message>.*)", useRegex: true),
+            FilterStage(@"(\w+) (?<status>ready|failed)", useRegex: true));
+
+        // Typing in the second manual Filter leaves the parser Filters and the first manual one unchanged.
+        TypeKey("r");
+        TypeKey("re");
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        TypeKey("rea");
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        AssertEqual($"unchanged Regex Filters are not compiled again ({allocated} bytes)", allocated < 64 * 1024, true);
+
+        // Many different expressions do not mix up the names, and an invalid one fails every time.
+        for (int i = 0; i < 200; i++)
+        {
+            SearchOptions[] typed = { new($"(?<name{i}>a)(b)", UseRegex: true, IgnoreCase: i % 2 == 0) };
+            AssertSequence($"typed Regex {i} headers", LogSearchBuilder.CreateColumnHeaders(typed, 0), "#", "Text", "0", $"name{i}");
+            AssertThrows<ArgumentException>("invalid Regex", () => LogSearchBuilder.ValidateOptions(new SearchOptions("(a", UseRegex: true, IgnoreCase: false)));
+        }
+
+        TypeKey("ready");
+
+        void TypeKey(string query)
+        {
+            SearchOptions[] manual =
+            {
+                new("(?<first>INFO)", UseRegex: true, IgnoreCase: true),
+                new(query, UseRegex: false, IgnoreCase: true)
+            };
+            SearchOptions[] options = LogSearchBuilder.CreateEffectiveSearchOptions(manual, parser);
+            LogSearchBuilder.ValidateOptions(options);
+            string[][] expected = { new[] { "level", "message" }, new[] { "0", "status" }, new[] { "first" }, new[] { "first" } };
+            for (int i = 0; i < options.Length; i++)
+            {
+                using FilteredLogRecordSource empty = LogSearchBuilder.CreateEmptyReader(
+                    source, Encoding.UTF8, dataOffset: 0, fileSize: 12, manual, stageIndex: i, parser);
+                AssertSequence($"key {query} headers {i}", empty.ColumnHeaders, new[] { "#", "Text" }.Concat(expected[i]).ToArray());
+            }
         }
     }
 
