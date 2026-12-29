@@ -291,10 +291,11 @@ public sealed class LogRecordSource : ILogRecordSource
         return wasAtEnd ? ReadFromPercentage(100d, count) : CurrentRecords;
     }
 
-    public IReadOnlyList<LogViewportRecord> ReloadAfterFileChange(int count)
+    public IReadOnlyList<LogViewportRecord> ReloadAfterFileChange(int count, bool followEnd = true)
     {
         count = Math.Max(1, count);
         long previousTopOffset = _topOffset;
+        long previousSize = _fileSize;
         bool wasAtEnd = IsAtConfirmedEnd;
         TryRefreshFileSize();
         if (_observedZeroFileSize)
@@ -308,7 +309,8 @@ public sealed class LogRecordSource : ILogRecordSource
             return CurrentRecords;
         }
 
-        return wasAtEnd
+        // A shorter file may end before the previous position.
+        return wasAtEnd && (followEnd || _fileSize < previousSize)
             ? ReadFromPercentage(100d, count)
             : ReadFromOffset(Math.Min(previousTopOffset, _fileSize), count);
     }
@@ -375,12 +377,15 @@ public sealed class LogRecordSource : ILogRecordSource
 
     public IEnumerable<LogViewportRecord> EnumerateRecords(LogRecordKey? start, LogRecordKey? end)
     {
-        if (_observedZeroFileSize || _fileSize <= _dataOffset)
+        if (_observedZeroFileSize || _fileSize <= _dataOffset || start?.StartOffset >= _fileSize)
         {
             yield break;
         }
 
-        long startOffset = start?.StartOffset ?? _dataOffset;
+        // After a file change, a saved position can be in the middle of a line.
+        long startOffset = start is { } first
+            ? LogFileUtilities.FindLineStartContaining(_contentSource, _kind, _dataOffset, _fileSize, first.StartOffset)
+            : _dataOffset;
         foreach (LogViewportRecord record in EnumerateFrom(startOffset, _fileSize))
         {
             if (start.HasValue && record.Key.CompareTo(start.Value) < 0)

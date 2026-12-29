@@ -178,6 +178,8 @@ internal static class Program
             RunRefreshTailAtEndReloadsSameSizeChange(tempRoot);
             RunReloadAfterFileChangeSameSizeReloadsCurrentViewport(tempRoot);
             RunReloadAfterFileChangePreservesViewportPosition(tempRoot);
+            RunEnumerateRecordsAfterLineMoves(tempRoot);
+            RunEnumerateRecordsBeyondShorterFile(tempRoot);
             RunFilteredReloadAfterFileChangeSameSizeReloadsCurrentViewport(tempRoot);
             RunFilteredReloadAfterFileChangeStalesWhenLineBoundaryChanges(tempRoot);
             RunRefreshTailSmallInitialFileShowsAppendedRows(tempRoot);
@@ -3133,6 +3135,49 @@ internal static class Program
 
         AssertEqual("reload preserve position top offset", reader.TopOffset, 16L);
         AssertSequence("reload preserve position rows", reader.CurrentDisplayTexts, "line-2", "LINE-3");
+    }
+
+    private static void RunEnumerateRecordsAfterLineMoves(string tempRoot)
+    {
+        foreach (Encoding encoding in new[] { new UTF8Encoding(false), Encoding.Unicode, Encoding.BigEndianUnicode })
+        {
+            string path = Path.Combine(tempRoot, "enumerate-moved-lines.log");
+            File.WriteAllText(path, "35=A0\r\n35=A1\r\n35=A2\r\n", encoding);
+            using LogRecordSource reader = new(path, encoding, dataOffset: encoding.GetPreamble().Length);
+            reader.ReadFromPercentage(0d, 3);
+            LogRecordKey[] keys = [.. reader.CurrentRecords.Select(record => record.Key)];
+            AssertSequence("the same lines are read by their keys", Read(keys[1], keys[2]), "35=A1", "35=A2");
+
+            File.WriteAllText(path, "5=A0\r\n835=B1\r\n35=A2\r\n", encoding);
+            reader.ReloadAfterFileChange(3);
+            AssertSequence("a line that moved is not read from its middle", Read(keys[1], keys[1]));
+            AssertSequence("the other lines are still read", Read(keys[1], keys[2]), "35=A2");
+            AssertSequence("a range without a start begins at the first line", Read(null, keys[0]), "5=A0");
+
+            File.WriteAllText(path, "135=A0\r\n35=B1\r\n35=A2\r\n", encoding);
+            reader.ReloadAfterFileChange(3);
+            AssertSequence("a position inside a line break is not a line", Read(keys[1], keys[1]));
+
+            string[] Read(LogRecordKey? start, LogRecordKey? end) =>
+                [.. reader.EnumerateRecords(start, end).Select(record => record.DisplayText)];
+        }
+    }
+
+    private static void RunEnumerateRecordsBeyondShorterFile(string tempRoot)
+    {
+        const int LineLength = 1024 * 1024;
+        string path = WriteLog(tempRoot, "enumerate-shorter-file.log", new string('x', LineLength) + "\r\nOLD");
+        using LogRecordSource reader = new(path, Encoding.UTF8, dataOffset: 0);
+        reader.ReadFromPercentage(0d, 5);
+        LogRecordKey old = reader.CurrentRecords[^1].Key;
+        reader.EnumerateRecords(old, old).Count();
+
+        File.WriteAllText(path, "top\r\n" + new string('y', LineLength - 20));
+        reader.ReloadAfterFileChange(5);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        AssertEqual("a selection after the end has no records", reader.EnumerateRecords(old, old).Count(), 0);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        AssertEqual($"a selection after the end does not read the last line ({allocated} bytes)", allocated < LineLength / 4, true);
     }
 
     private static void RunFilteredReloadAfterFileChangeSameSizeReloadsCurrentViewport(string tempRoot)

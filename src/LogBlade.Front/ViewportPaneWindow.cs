@@ -34,6 +34,7 @@ internal sealed class ViewportWorkerResult
     public bool IsStale { get; set; }
     public string? Message { get; set; }
     public IViewportReader? Reader { get; set; }
+    public bool IsFileReload { get; set; }
     public bool SelectRowAfterLoad { get; set; }
     public long SelectedOffset { get; set; }
     public int SelectionIndex { get; set; } = -1;
@@ -898,6 +899,7 @@ internal sealed class ViewportPaneWindow : IDisposable
                 RequestId = request.Id,
                 KeyboardOrder = request.KeyboardOrder,
                 SynchronizationOrder = request.SynchronizationOrder,
+                IsFileReload = request.Kind is ViewportRequestKind.RefreshTailIfAtEnd or ViewportRequestKind.ReloadAfterFileChange,
                 SelectRowAfterLoad = request.SelectRowAfterLoad,
                 SelectedOffset = request.RequestedOffset
             };
@@ -960,6 +962,12 @@ internal sealed class ViewportPaneWindow : IDisposable
                         workerReader.ReadFromPercentage(0d, request.VisibleLines);
                         break;
                     case ViewportRequestKind.JumpEnd:
+                        if (workerReader is ProjectedViewport endReader)
+                        {
+                            // The selection must reach the end that the file has now.
+                            endReader.RefreshFileSize();
+                        }
+
                         workerReader.ReadFromPercentage(100d, request.VisibleLines);
                         break;
                     case ViewportRequestKind.RefreshTailIfAtEnd:
@@ -1035,6 +1043,12 @@ internal sealed class ViewportPaneWindow : IDisposable
                 PendingSearchKeyboardSelection.RevealGridColumnStart or PendingSearchKeyboardSelection.RevealGridColumnEnd);
         bool appliedViewport = isCurrentRequest && result.Success && result.Reader is not null;
         bool appliedSelection = false;
+
+        if (result.IsFileReload && !isCurrentRequest)
+        {
+            // The newer request keeps the rows that were already loaded, so the file still has to be read.
+            _fileSizeRefreshPending = true;
+        }
 
         if (appliedViewport)
         {

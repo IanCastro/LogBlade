@@ -573,7 +573,13 @@ internal class ProjectedViewport :
         _visibleLines = Math.Max(1, count);
         if (_source is LogRecordSource main)
         {
-            main.ReloadAfterFileChange(GetSourceWindowCount());
+            // The source loads one row more than the screen, so its end is not always the end that the user sees.
+            bool followEnd = IsAtEnd || !main.HasContent;
+            main.ReloadAfterFileChange(GetSourceWindowCount(), followEnd);
+            if (followEnd && main.IsAtEnd)
+            {
+                AlignToEnd();
+            }
         }
         else if (_source is FilteredLogRecordSource filtered)
         {

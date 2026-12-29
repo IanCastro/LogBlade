@@ -67,6 +67,9 @@ internal static partial class Program
                 case ["--viewport-arrows"]:
                     Run("viewport arrow navigation", RunViewportArrowNavigation);
                     return 0;
+                case ["--file-reload"]:
+                    RunOnDedicatedThread("file reload", () => RunFileReload(tempRoot));
+                    return 0;
                 case ["--window-state"]:
                     RunWindowStateTests(tempRoot);
                     return 0;
@@ -130,6 +133,7 @@ internal static partial class Program
             Run("detached filter branches", RunDetachedFilterBranches);
             Run("window handle target resolution", RunWindowHandleTargetResolution);
             Run("viewport arrow navigation", RunViewportArrowNavigation);
+            RunOnDedicatedThread("file reload", () => RunFileReload(tempRoot));
             RunTableViewportTests(tempRoot);
             RunColumnListTests(tempRoot);
             Run("panel divider resize", RunPanelDividerResize);
