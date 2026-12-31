@@ -21,6 +21,7 @@ internal sealed class ColumnListsWindow
     private readonly List<ColumnList> _lists;
     private readonly List<ColumnList> _initialLists;
     private int _index;
+    private readonly WindowFocusRestore _focusRestore = new();
     private IntPtr _hwnd;
     private IntPtr _owner;
     private IntPtr _font;
@@ -178,6 +179,11 @@ internal sealed class ColumnListsWindow
         ColumnListsWindow? self = FromHandle(hwnd);
         if (self is not null)
         {
+            if (self._focusRestore.Handle(hwnd, message, wParam))
+            {
+                return IntPtr.Zero;
+            }
+
             switch (message)
             {
                 case NativeMethods.WM_CREATE:

@@ -27,6 +27,7 @@ internal sealed class RuleEditorWindow
     private readonly Func<DisplayParserRule, string?>? _saveRule;
     private DisplayParserRule? _initialSnapshot;
     private Func<NativeMethods.MSG, bool>? _handleDocumentCloseShortcut;
+    private readonly WindowFocusRestore _focusRestore = new();
     private IntPtr _hwnd;
     private IntPtr _owner;
     private IntPtr _font;
@@ -254,6 +255,11 @@ internal sealed class RuleEditorWindow
         RuleEditorWindow? self = FromHandle(hwnd);
         if (self is not null)
         {
+            if (self._focusRestore.Handle(hwnd, msg, wParam))
+            {
+                return IntPtr.Zero;
+            }
+
             switch (msg)
             {
                 case NativeMethods.WM_CREATE:
@@ -458,7 +464,7 @@ internal sealed class RuleEditorWindow
         int index = GetSelectedStageIndex();
         if (index < 0)
         {
-            ShowError("Select a stage to edit.");
+            ShowError("Select a stage to edit.", _stagesList);
             return;
         }
 
@@ -509,7 +515,7 @@ internal sealed class RuleEditorWindow
         int index = GetSelectedStageIndex();
         if (index < 0)
         {
-            ShowError("Select a stage to remove.");
+            ShowError("Select a stage to remove.", _stagesList);
             return;
         }
 
@@ -555,7 +561,7 @@ internal sealed class RuleEditorWindow
 
         if (GetRuleNameError(name) is string nameError)
         {
-            ShowError(nameError);
+            ShowError(nameError, _nameEdit);
             return;
         }
 
@@ -567,13 +573,16 @@ internal sealed class RuleEditorWindow
             Sample = sample
         };
 
+        IntPtr field = _fileNameRegexEdit;
         try
         {
-            DisplayParserRuleConfigurationValidator.Validate(rule);
+            DisplayParserFileNameMatcher.ValidatePattern(rule.FileNameRegex);
+            field = _stagesList;
+            DisplayParserEvaluator.ValidateRule(rule);
         }
         catch (ArgumentException ex)
         {
-            ShowError(ex.Message);
+            ShowError(ex.Message, field);
             return;
         }
 
@@ -837,8 +846,13 @@ internal sealed class RuleEditorWindow
         return "{ \"Timestamp\": \"2025-09-12 14:50:48.637060\", \"Level\": \"Info\", \"Logger\": \"EventScheduler\", \"Message\": \"Strategy task JT67_48_250912145048_00064 is running\" }";
     }
 
-    private void ShowError(string message)
+    private void ShowError(string message, IntPtr field = default)
     {
+        if (field != IntPtr.Zero)
+        {
+            NativeMethods.SetFocus(field);
+        }
+
         NativeMethods.MessageBoxW(_hwnd, message, Program.AppTitle, NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
     }
 

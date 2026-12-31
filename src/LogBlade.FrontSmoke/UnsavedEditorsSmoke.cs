@@ -78,6 +78,14 @@ internal static partial class Program
                 [1, ThemeColorField.FromPalette(ThemeSettingsStore.DefaultPalette), ThemeSettingsStore.DefaultDefinition, null]));
 
             CheckNestedStage();
+            CheckStageErrors();
+            CheckRuleErrors();
+            CheckManagerFocus();
+            CheckHighlightingErrors();
+            CheckThemeFocus();
+            CheckThemeErrors();
+            CheckColumnListErrors();
+            CheckColumnListsReturn();
             CheckTableStage();
             CheckColumnLists();
             AssertUnsaved("closed editors", false);
@@ -137,6 +145,308 @@ internal static partial class Program
                     NativeMethods.DestroyWindow(Handle(editor, "_hwnd"));
                 });
         }
+
+        void CheckStageErrors()
+        {
+            var editor = new ParserStageEditorWindow([], "35=D|55=PETR4|", "Orders", null, _ => "Not saved.");
+            Run(() => editor.ShowModal(host, null),
+            [
+                .. Reactivate(editor, "_beforeEdit"),
+                .. SaveWithError(editor, "Name is required.", "_nameEdit", () => SetText(editor, "_nameEdit", " ")),
+                .. SaveWithError(editor, "File name Regex error", "_fileNameRegexEdit", () =>
+                {
+                    SetText(editor, "_nameEdit", "Orders");
+                    SetText(editor, "_fileNameRegexEdit", "(");
+                    Click(editor, "_regexRadio");
+                    SetText(editor, "_ruleEdit", "(.*)");
+                }),
+                .. SaveWithError(editor, "Rule is required.", "_ruleEdit", () => SetText(editor, "_ruleEdit", "")),
+                .. SaveWithError(editor, "At least one column", "_templateEdit", () =>
+                {
+                    Click(editor, "_tableRadio");
+                    SetText(editor, "_templateEdit", "");
+                }),
+                .. SaveWithError(editor, "Column \"35\" is repeated.", "_templateEdit", () => SetText(editor, "_templateEdit", "35, 35")),
+                .. SaveWithError(editor, "Regex error", "_ruleEdit", () => SetText(editor, "_ruleEdit", "(")),
+                .. SaveWithError(editor, "Regex error", "_ruleEdit", () =>
+                {
+                    Click(editor, "_regexRadio");
+                    SetText(editor, "_ruleEdit", "(");
+                    SetText(editor, "_templateEdit", "${");
+                }),
+                .. SaveWithError(editor, "Output template", "_templateEdit", () => SetText(editor, "_ruleEdit", "(.*)")),
+                .. SaveWithError(editor, "Not saved.", "_saveButton", () =>
+                {
+                    SetText(editor, "_templateEdit", "$1");
+                    SetText(editor, "_fileNameRegexEdit", "");
+                }),
+                .. SaveWithError(editor, "Table cannot be used in a parser with Filter stages.", "_tableRadio", () =>
+                {
+                    Click(editor, "_filterRadio");
+                    SetText(editor, "_ruleEdit", "35");
+                    Click(editor, "_addNewStageButton");
+                    Click(editor, "_tableRadio");
+                    SetText(editor, "_ruleEdit", "(?<Key>\\w+)=(?<Value>\\w+)");
+                    SetText(editor, "_templateEdit", "35");
+                }),
+                () => AssertEqual("the focus keeps the stage", ReadWindowText(Handle(editor, "_templateEdit")), "35"),
+                () => NativeMethods.DestroyWindow(Handle(editor, "_hwnd"))
+            ]);
+        }
+
+        void CheckRuleErrors()
+        {
+            DisplayParserRule rule = CreateRule();
+            var editor = new RuleEditorWindow([rule], rule, null, _ => "Not saved.");
+            Run(() => editor.ShowModal(host, null),
+            [
+                .. Reactivate(editor, "_sampleEdit"),
+                .. SaveWithError(editor, "Name is required.", "_nameEdit", () => SetText(editor, "_nameEdit", "")),
+                .. SaveWithError(editor, "File name Regex error", "_fileNameRegexEdit", () =>
+                {
+                    SetText(editor, "_nameEdit", "Rule");
+                    SetText(editor, "_fileNameRegexEdit", "(");
+                }),
+                .. SaveWithError(editor, "Not saved.", "_saveButton", () => SetText(editor, "_fileNameRegexEdit", "")),
+                .. ClickWithError(editor, "_editStageButton", "Select a stage to edit.", "_stagesList", () =>
+                    NativeMethods.SendMessageW(Handle(editor, "_stagesList"), NativeMethods.LB_SETCURSEL, new IntPtr(-1), IntPtr.Zero)),
+                .. ClickWithError(editor, "_removeStageButton", "Select a stage to remove.", "_stagesList", () => { }),
+                .. SaveWithError(editor, "At least one parser stage is required.", "_stagesList", () =>
+                {
+                    NativeMethods.SendMessageW(Handle(editor, "_stagesList"), NativeMethods.LB_SETCURSEL, IntPtr.Zero, IntPtr.Zero);
+                    Click(editor, "_removeStageButton");
+                }),
+                () => NativeMethods.DestroyWindow(Handle(editor, "_hwnd"))
+            ]);
+        }
+
+        void CheckManagerFocus()
+        {
+            DisplayParserRule rule = CreateRule();
+            var manager = new RuleManagerWindow([rule], rule.Name, "", null, rulesPath: System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".json"));
+            Run(() => manager.ShowModal(host, _ => false),
+            [
+                .. Reactivate(manager, "_duplicateButton"),
+                () =>
+                {
+                    NativeMethods.SetFocus(Handle(manager, "_editButton"));
+                    NativeMethods.PostMessageW(Handle(manager, "_editButton"), NativeMethods.BM_CLICK, IntPtr.Zero, IntPtr.Zero);
+                },
+                () =>
+                {
+                    IntPtr editor = AuxiliaryWindowRegistry.GetOpenWindowsSnapshot()[^1];
+                    AssertEqual("the manager opened an editor", editor != Handle(manager, "_hwnd"), true);
+                    NativeMethods.DestroyWindow(editor);
+                },
+                () => { },
+                () => AssertEqual("closing the editor returns to the button that opened it", NativeMethods.GetFocus(), Handle(manager, "_editButton")),
+                .. ClickWithError(manager, "_editButton", "Select a rule to edit.", "_rulesList", () =>
+                    NativeMethods.SendMessageW(Handle(manager, "_rulesList"), NativeMethods.LB_SETCURSEL, new IntPtr(-1), IntPtr.Zero)),
+                .. ClickWithError(manager, "_removeButton", "Select a rule to remove.", "_rulesList", () => { }),
+                .. ClickWithError(manager, "_duplicateButton", "Select a rule to duplicate.", "_rulesList", () => { }),
+                () => NativeMethods.DestroyWindow(Handle(manager, "_hwnd"))
+            ]);
+        }
+
+        void CheckHighlightingErrors()
+        {
+            var highlighting = new HighlightRuleManagerWindow([new HighlightRule { Pattern = "first" }, new HighlightRule { Pattern = "second" }]);
+            Run(() => highlighting.ShowModal(host, _ => false),
+            [
+                .. Reactivate(highlighting, "_patternEdit"),
+                .. ClickWithError(highlighting, "_okButton", "Rule 1: Pattern is required.", "_patternEdit", () => SetText(highlighting, "_patternEdit", "")),
+                .. ClickWithError(highlighting, "_duplicateButton", "Select a rule to duplicate.", "_rulesList", () =>
+                    NativeMethods.SendMessageW(Handle(highlighting, "_rulesList"), NativeMethods.LB_SETCURSEL, new IntPtr(-1), IntPtr.Zero)),
+                .. ClickWithError(highlighting, "_removeButton", "Select a rule to remove.", "_rulesList", () => { }),
+                () => NativeMethods.DestroyWindow(Handle(highlighting, "_hwnd"))
+            ]);
+        }
+
+        void CheckThemeFocus()
+        {
+            const string Dark = ThemeSettingsStore.DefaultThemeName;
+            var theme = new ThemeEditorWindow([Dark], Dark, ThemeSettingsStore.DefaultDefinition,
+                _ => null, (_, _, _, _) => null, (_, _, _) => null, (_, _, _, _, _, _) => null);
+            Run(() => theme.ShowModal(host, _ => false),
+            [
+                .. Reactivate(theme, "_groupCombo"),
+                () => NativeMethods.DestroyWindow(Handle(theme, "_hwnd"))
+            ]);
+        }
+
+        // The error can be in a field that is not the last one with the focus, and in a color that is not shown.
+        void CheckThemeErrors()
+        {
+            const string Dark = ThemeSettingsStore.DefaultThemeName;
+            var theme = new ThemeEditorWindow([Dark, "Custom"], Dark, ThemeSettingsStore.DefaultDefinition,
+                definition => definition.NativeMode == ThemeNativeMode.Light ? "No preview." : null,
+                (_, _, _, _) => null, (_, _, _) => null, (_, _, _, _, _, _) => "Not renamed.");
+            ThemeSettings colors = ThemeColorField.FromPalette(ThemeSettingsStore.DefaultPalette);
+            Run(() => theme.ShowModal(host, _ => false),
+            [
+                .. SaveFrom("_nameEdit", colors with { Background = "#123" }, "Custom", "Background must use", "_colorEdit"),
+                () => AssertColor("Surfaces and controls", "Background", "#123"),
+                () => AssertEqual("the color that was already shown keeps its cursor",
+                    NativeMethods.SendMessageW(Handle(theme, "_colorEdit"), NativeMethods.EM_GETSEL, IntPtr.Zero, IntPtr.Zero).ToInt32() & 0xFFFF, 2),
+                .. SaveFrom("_nameEdit", colors with { MutedText = "gray" }, "Custom", "MutedText must use", "_colorEdit"),
+                () => AssertColor("Text and links", "Muted text", "gray"),
+                .. SaveFrom("_themes", colors with { GridLine = "" }, "bad name", "GridLine must use", "_colorEdit"),
+                () => AssertColor("Viewer and grid", "Grid line", ""),
+                .. SaveFrom("_colorEdit", colors, "bad name", "Choose a non-reserved name", "_nameEdit"),
+                .. SaveFrom("_colorEdit", colors, Dark, "Choose a non-reserved name", "_nameEdit"),
+                .. SaveFrom("_nameEdit", colors with { NativeMode = "Other", Background = "#123" }, "Custom", "NativeMode must be", "_modeCombo"),
+                .. SaveFrom("_themes", colors with { NativeMode = "Light" }, "Custom", "No preview.", "_themes"),
+                .. SaveFrom("_colorEdit", colors, "Renamed", "Not renamed.", "_colorEdit"),
+                () => NativeMethods.DestroyWindow(Handle(theme, "_hwnd"))
+            ]);
+
+            // The unsaved changes prompt also saves an invalid theme. The Save button is disabled for it.
+            Action[] SaveFrom(string focus, ThemeSettings draft, string name, string error, string field) =>
+                ExpectError(theme, error, field, () =>
+                {
+                    typeof(ThemeEditorWindow).GetMethod("ShowTheme", Instance)!.Invoke(theme, [1, colors, ThemeSettingsStore.DefaultDefinition, null]);
+                    typeof(ThemeEditorWindow).GetField("_draft", Instance)!.SetValue(theme, draft with { });
+                    typeof(ThemeEditorWindow).GetMethod("SyncControls", Instance)!.Invoke(theme, null);
+                    SetText(theme, "_nameEdit", name);
+                    NativeMethods.SendMessageW(Handle(theme, "_colorEdit"), NativeMethods.EM_SETSEL, new IntPtr(2), new IntPtr(2));
+                    NativeMethods.SetFocus(Handle(theme, focus));
+                    NativeMethods.PostMessageW(Handle(theme, "_hwnd"), NativeMethods.WM_COMMAND, new IntPtr(NativeMethods.IDOK), IntPtr.Zero);
+                });
+
+            void AssertColor(string group, string color, string text)
+            {
+                var field = (ThemeColorField)typeof(ThemeEditorWindow).GetProperty("SelectedField", Instance)!.GetValue(theme)!;
+                AssertEqual("the invalid color is shown", (ReadWindowText(Handle(theme, "_groupCombo")), field.Label, ReadWindowText(Handle(theme, "_colorEdit"))),
+                    (group, color, text));
+            }
+        }
+
+        // Closing the lists returns to the button. After saving, the next step is choosing a list.
+        void CheckColumnListsReturn()
+        {
+            string folder = System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            var editor = new ParserStageEditorWindow([], "35=D|", "Orders", null, _ => null)
+            {
+                ColumnLists = ColumnListStore.ForRules(System.IO.Path.Combine(folder, "parser-rules.json"))
+            };
+            try
+            {
+                Run(() => editor.ShowModal(host, null),
+                [
+                    () => Click(editor, "_tableRadio"),
+                    .. EditLists(lists => NativeMethods.SendMessageW(lists, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero)),
+                    () => AssertEqual("closing the lists returns to the button", NativeMethods.GetFocus(), Handle(editor, "_editColumnListsButton")),
+                    .. EditLists(lists =>
+                    {
+                        NativeMethods.SetWindowTextW(NativeMethods.GetDlgItem(lists, 105), "35=MsgType");
+                        NativeMethods.SendMessageW(NativeMethods.GetDlgItem(lists, NativeMethods.IDOK), NativeMethods.BM_CLICK, IntPtr.Zero, IntPtr.Zero);
+                    }),
+                    () => AssertEqual("saving the lists goes to the list of the parser", NativeMethods.GetFocus(), Handle(editor, "_columnListCombo")),
+                    () => NativeMethods.DestroyWindow(Handle(editor, "_hwnd"))
+                ]);
+            }
+            finally
+            {
+                if (System.IO.Directory.Exists(folder))
+                {
+                    System.IO.Directory.Delete(folder, recursive: true);
+                }
+            }
+
+            Action[] EditLists(Action<IntPtr> close) =>
+            [
+                () =>
+                {
+                    NativeMethods.SetFocus(Handle(editor, "_editColumnListsButton"));
+                    NativeMethods.PostMessageW(Handle(editor, "_editColumnListsButton"), NativeMethods.BM_CLICK, IntPtr.Zero, IntPtr.Zero);
+                },
+                () =>
+                {
+                    IntPtr lists = AuxiliaryWindowRegistry.GetOpenWindowsSnapshot()[^1];
+                    AssertEqual("the lists window opened", ReadWindowText(lists), "Column Lists");
+                    close(lists);
+                    AssertEqual("the lists window closed", NativeMethods.IsWindow(lists), false);
+                },
+                () => { }
+            ];
+        }
+
+        void CheckColumnListErrors()
+        {
+            string folder = System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            var lists = new ColumnListsWindow(ColumnListStore.ForRules(System.IO.Path.Combine(folder, "parser-rules.json")), null);
+            Run(() => lists.ShowModal(host, null),
+            [
+                .. Reactivate(lists, "_nameEdit"),
+                .. SaveWithError(lists, "Line 1: write the column as key=name.", "_definitionsEdit", () => SetText(lists, "_definitionsEdit", "=name")),
+                .. SaveWithError(lists, "Name is required.", "_nameEdit", () => SetText(lists, "_nameEdit", " ")),
+                () => NativeMethods.DestroyWindow(Handle(lists, "_hwnd"))
+            ]);
+        }
+
+        // Activating another window and coming back, like Alt+Tab. Close All disables every window while it asks the others.
+        Action[] Reactivate(object editor, string field) =>
+            [.. ReactivateOnce(editor, field, disabled: false), .. ReactivateOnce(editor, field, disabled: true)];
+
+        Action[] ReactivateOnce(object editor, string field, bool disabled) =>
+        [
+            () =>
+            {
+                IntPtr window = Handle(editor, "_hwnd");
+                IntPtr other = NativeMethods.CreateWindowExW(0, "STATIC", string.Empty, NativeMethods.WS_OVERLAPPEDWINDOW | NativeMethods.WS_VISIBLE,
+                    -10000, -10000, 420, 240, IntPtr.Zero, IntPtr.Zero, NativeMethods.GetModuleHandleW(null), IntPtr.Zero);
+                NativeMethods.SetFocus(Handle(editor, field));
+                NativeMethods.SetActiveWindow(other);
+                IntPtr active = NativeMethods.GetActiveWindow();
+                NativeMethods.EnableWindow(window, !disabled);
+                NativeMethods.SetActiveWindow(window);
+                NativeMethods.DestroyWindow(other);
+                AssertEqual("another window was active", active, other);
+                AssertEqual("the editor is active again", NativeMethods.GetActiveWindow(), window);
+            },
+            () => NativeMethods.EnableWindow(Handle(editor, "_hwnd"), true),
+            () => AssertEqual($"{editor.GetType().Name} keeps the field with the focus when it is active again (disabled: {disabled})",
+                NativeMethods.GetFocus(), Handle(editor, field))
+        ];
+
+        Action[] SaveWithError(object editor, string error, string field, Action prepare) =>
+            ClickWithError(editor, "_saveButton", error, field, prepare);
+
+        Action[] ClickWithError(object editor, string button, string error, string field, Action prepare) =>
+            ExpectError(editor, error, field, () =>
+            {
+                prepare();
+                NativeMethods.SetFocus(Handle(editor, button));
+                NativeMethods.PostMessageW(Handle(editor, button), NativeMethods.BM_CLICK, IntPtr.Zero, IntPtr.Zero);
+            });
+
+        Action[] ExpectError(object editor, string error, string field, Action start)
+        {
+            const int MessageTextId = 0xFFFF;
+            return
+            [
+                start,
+                () =>
+                {
+                    // Windows shows the message only after the queue is empty, and this step is still in it.
+                    IntPtr dialog = FindDialog(Handle(editor, "_hwnd"), visible: false);
+                    string message = ReadWindowText(NativeMethods.GetDlgItem(dialog, MessageTextId));
+                    NativeMethods.SendMessageW(dialog, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+                    AssertContentContains("editor error", message, error);
+                },
+                // The window asks for its focus back after the message is closed, and that request is behind this step.
+                () => { },
+                () =>
+                {
+                    AssertEqual("the error is closed", FindDialog(Handle(editor, "_hwnd"), visible: false), IntPtr.Zero);
+                    AssertEqual($"{editor.GetType().Name}: {error} gives the focus to {field}", NativeMethods.GetFocus(), Handle(editor, field));
+                }
+            ];
+        }
+
+        void SetText(object editor, string field, string text) => NativeMethods.SetWindowTextW(Handle(editor, field), text);
+        void Click(object editor, string button) =>
+            NativeMethods.SendMessageW(Handle(editor, button), NativeMethods.BM_CLICK, IntPtr.Zero, IntPtr.Zero);
 
         void CheckTableStage()
         {

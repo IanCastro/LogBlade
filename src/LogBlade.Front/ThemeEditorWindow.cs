@@ -27,6 +27,8 @@ internal sealed class ThemeEditorWindow
     private readonly Func<string, string, ThemeDefinition, string?> _deleteTheme;
     private readonly Func<string, string, ThemeDefinition, ThemeSettings, ThemeSettings?, bool, string?> _renameTheme;
     private GCHandle _handle;
+    private readonly WindowFocusRestore _focusRestore = new();
+    private IntPtr _errorField;
     private IntPtr _hwnd;
     private IntPtr _themes, _duplicate, _deleteButton, _nameLabel, _nameEdit, _modeCombo;
     private IntPtr _groupLabel, _groupCombo, _colors, _colorLabel, _colorEdit, _choose, _status, _saveButton, _cancelButton;
@@ -197,6 +199,11 @@ internal sealed class ThemeEditorWindow
         if (self is null)
         {
             return NativeMethods.DefWindowProcW(hwnd, msg, wParam, lParam);
+        }
+
+        if (self._focusRestore.Handle(hwnd, msg, wParam))
+        {
+            return IntPtr.Zero;
         }
 
         switch (msg)
@@ -580,6 +587,20 @@ internal sealed class ThemeEditorWindow
         }
     }
 
+    private void SelectInvalidColor()
+    {
+        ThemeColorField field = ThemeColorField.All.First(color => !ThemeSettingsStore.TryParseColorSource(color.Read(_draft!), out _));
+        if (field == SelectedField)
+        {
+            return;
+        }
+
+        SetIndex(_groupCombo, NativeMethods.CB_SETCURSEL, (int)field.Group);
+        PopulateColors((int)field.Group);
+        SetIndex(_colors, NativeMethods.LB_SETCURSEL, Array.IndexOf(_fields, field));
+        SyncColorEdit();
+    }
+
     private void SyncColorEdit()
     {
         bool wasSyncing = _syncing;
@@ -602,13 +623,14 @@ internal sealed class ThemeEditorWindow
     private void RefreshDraft()
     {
         string? error = _loadError;
+        _errorField = IntPtr.Zero;
         ThemeDefinition? validPreview = null;
         if (_draft is not null)
         {
             ThemeDefinition? definition = _loadedDefinition;
-            if (!IsBuiltIn)
+            if (!IsBuiltIn && !ThemeSettingsStore.TryCreateDefinition(_draft, out definition, out error))
             {
-                ThemeSettingsStore.TryCreateDefinition(_draft, out definition, out error);
+                _errorField = GetIndex(_modeCombo, NativeMethods.CB_GETCURSEL) < 0 ? _modeCombo : _colorEdit;
             }
 
             if (definition is not null)
@@ -638,6 +660,11 @@ internal sealed class ThemeEditorWindow
             else if ((_isNew || !SameName(_name, SavedName)) && _names.Contains(_name, StringComparer.OrdinalIgnoreCase))
             {
                 error = "A theme with this name already exists.";
+            }
+
+            if (error is not null)
+            {
+                _errorField = _nameEdit;
             }
         }
 
@@ -929,6 +956,16 @@ internal sealed class ThemeEditorWindow
         if (_candidate is not null)
         {
             return true;
+        }
+
+        if (_errorField == _colorEdit)
+        {
+            SelectInvalidColor();
+        }
+
+        if (_errorField != IntPtr.Zero)
+        {
+            NativeMethods.SetFocus(_errorField);
         }
 
         string error = ReadText(_status);

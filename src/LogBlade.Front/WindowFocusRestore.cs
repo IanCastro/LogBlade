@@ -41,6 +41,25 @@ internal sealed class WindowFocusRestore
         }
     }
 
+    /// <summary>For a window that always wants its focus back. Returns true for the message that nothing else handles.</summary>
+    public bool Handle(IntPtr host, uint message, IntPtr wParam)
+    {
+        switch (message)
+        {
+            case NativeMethods.WM_ACTIVATE:
+                OnActivate(host, wParam);
+                return false;
+            case NativeMethods.WM_ENABLE when wParam != IntPtr.Zero:
+                OnEnable(host);
+                return false;
+            case NativeMethods.WM_APP_RESTORE_WINDOW_FOCUS:
+                Restore(host, wParam);
+                return true;
+            default:
+                return false;
+        }
+    }
+
     public void RememberIfEmpty(IntPtr host, IntPtr child)
     {
         if (!NativeMethods.IsChild(host, _lastFocusedChild))

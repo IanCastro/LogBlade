@@ -38,6 +38,7 @@ internal sealed class ParserStageEditorWindow
     private readonly Action<DisplayParserRule?>? _onRulePreviewChanged;
     private readonly Func<DisplayParserRule, string?>? _saveCreatedRule;
     private readonly bool _createRuleMode;
+    private readonly WindowFocusRestore _focusRestore = new();
     private IntPtr _hwnd;
     private IntPtr _owner;
     private IntPtr _font;
@@ -340,6 +341,11 @@ internal sealed class ParserStageEditorWindow
         ParserStageEditorWindow? self = FromHandle(hwnd);
         if (self is not null)
         {
+            if (self._focusRestore.Handle(hwnd, msg, wParam))
+            {
+                return IntPtr.Zero;
+            }
+
             switch (msg)
             {
                 case NativeMethods.WM_CREATE:
@@ -581,7 +587,10 @@ internal sealed class ParserStageEditorWindow
 
         FillColumnListCombo();
         UpdatePreview();
-        NativeMethods.SetFocus(_columnListCombo);
+        if (window.Saved)
+        {
+            NativeMethods.SetFocus(_columnListCombo);
+        }
     }
 
     private void FillColumnListCombo()
@@ -618,15 +627,8 @@ internal sealed class ParserStageEditorWindow
             return;
         }
 
-        DisplayParserStage stage = CreateStageFromControls();
-
-        try
+        if (!TryCreateValidatedStage(out DisplayParserStage? stage))
         {
-            DisplayParserEvaluator.ValidateStage(stage);
-        }
-        catch (ArgumentException ex)
-        {
-            ShowError(ex.Message);
             return;
         }
 
@@ -1094,7 +1096,7 @@ internal sealed class ParserStageEditorWindow
         string name = GetWindowText(_nameEdit).Trim();
         if (GetRuleNameError(name) is string nameError)
         {
-            ShowError(nameError);
+            ShowError(nameError, _nameEdit);
             return false;
         }
 
@@ -1113,13 +1115,17 @@ internal sealed class ParserStageEditorWindow
             Sample = GetRuleSample()
         };
 
+        IntPtr field = _fileNameRegexEdit;
         try
         {
-            DisplayParserRuleConfigurationValidator.Validate(rule);
+            DisplayParserFileNameMatcher.ValidatePattern(rule.FileNameRegex);
+            // The stages are already valid one by one. Only a Table after a Filter can fail here.
+            field = _tableRadio;
+            DisplayParserEvaluator.ValidateRule(rule);
         }
         catch (ArgumentException ex)
         {
-            ShowError(ex.Message);
+            ShowError(ex.Message, field);
             rule = null;
             return false;
         }
@@ -1130,14 +1136,20 @@ internal sealed class ParserStageEditorWindow
     private bool TryCreateValidatedStage(out DisplayParserStage? stage)
     {
         stage = CreateStageFromControls();
+        IntPtr field = _ruleEdit;
         try
         {
+            // This template is always valid, so an error here is in the rule.
+            DisplayParserStage ruleOnly = stage.Clone();
+            ruleOnly.Template = "1";
+            DisplayParserEvaluator.ValidateStage(ruleOnly);
+            field = _templateEdit;
             DisplayParserEvaluator.ValidateStage(stage);
             return true;
         }
         catch (ArgumentException ex)
         {
-            ShowError(ex.Message);
+            ShowError(ex.Message, field);
             stage = null;
             return false;
         }
@@ -1255,8 +1267,13 @@ internal sealed class ParserStageEditorWindow
         return copy;
     }
 
-    private void ShowError(string message)
+    private void ShowError(string message, IntPtr field = default)
     {
+        if (field != IntPtr.Zero)
+        {
+            NativeMethods.SetFocus(field);
+        }
+
         NativeMethods.MessageBoxW(_hwnd, message, Program.AppTitle, NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
     }
 

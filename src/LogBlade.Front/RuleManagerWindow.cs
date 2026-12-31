@@ -28,6 +28,7 @@ internal sealed class RuleManagerWindow
     private readonly Action<DisplayParserRule?>? _onPreviewChanged;
     private readonly Action? _onActiveRuleSelectionChanged;
     private string? _activeRuleName;
+    private readonly WindowFocusRestore _focusRestore = new();
     private IntPtr _hwnd;
     private IntPtr _owner;
     private IntPtr _font;
@@ -213,6 +214,11 @@ internal sealed class RuleManagerWindow
         RuleManagerWindow? self = FromHandle(hwnd);
         if (self is not null)
         {
+            if (self._focusRestore.Handle(hwnd, msg, wParam))
+            {
+                return IntPtr.Zero;
+            }
+
             switch (msg)
             {
                 case NativeMethods.WM_CREATE:
@@ -405,7 +411,7 @@ internal sealed class RuleManagerWindow
         int index = GetSelectedRuleIndex();
         if (index < 0)
         {
-            ShowError("Select a rule to edit.");
+            ShowError("Select a rule to edit.", _rulesList);
             return;
         }
 
@@ -486,7 +492,7 @@ internal sealed class RuleManagerWindow
         int index = GetSelectedRuleIndex();
         if (index < 0)
         {
-            ShowError("Select a rule to remove.");
+            ShowError("Select a rule to remove.", _rulesList);
             return;
         }
 
@@ -549,7 +555,7 @@ internal sealed class RuleManagerWindow
         int index = GetSelectedRuleIndex();
         if (index < 0)
         {
-            ShowError("Select a rule to duplicate.");
+            ShowError("Select a rule to duplicate.", _rulesList);
             return;
         }
 
@@ -723,7 +729,7 @@ internal sealed class RuleManagerWindow
         int index = GetSelectedRuleIndex();
         if (index < 0)
         {
-            ShowError("Select a rule to copy.");
+            ShowError("Select a rule to copy.", _rulesList);
             return;
         }
 
@@ -992,8 +998,13 @@ internal sealed class RuleManagerWindow
         }
     }
 
-    private void ShowError(string message)
+    private void ShowError(string message, IntPtr field = default)
     {
+        if (field != IntPtr.Zero)
+        {
+            NativeMethods.SetFocus(field);
+        }
+
         NativeMethods.MessageBoxW(_hwnd, message, Program.AppTitle, NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
     }
 

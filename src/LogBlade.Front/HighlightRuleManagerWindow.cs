@@ -35,6 +35,7 @@ internal sealed class HighlightRuleManagerWindow
     private readonly Dictionary<int, IntPtr> _listBrushes = new();
     private readonly Action<IReadOnlyList<HighlightRule>>? _onPreviewChanged;
     private IntPtr _owner;
+    private readonly WindowFocusRestore _focusRestore = new();
     private IntPtr _hwnd;
     private IntPtr _font;
     private ContextHelp? _orderHelp;
@@ -200,6 +201,11 @@ internal sealed class HighlightRuleManagerWindow
         HighlightRuleManagerWindow? self = FromHandle(hwnd);
         if (self is not null)
         {
+            if (self._focusRestore.Handle(hwnd, message, wParam))
+            {
+                return IntPtr.Zero;
+            }
+
             switch (message)
             {
                 case NativeMethods.WM_CREATE:
@@ -385,7 +391,7 @@ internal sealed class HighlightRuleManagerWindow
         int index = GetSelectedIndex();
         if (index < 0)
         {
-            ShowError("Select a rule to duplicate.");
+            ShowError("Select a rule to duplicate.", _rulesList);
             return;
         }
 
@@ -399,7 +405,7 @@ internal sealed class HighlightRuleManagerWindow
         int index = GetSelectedIndex();
         if (index < 0)
         {
-            ShowError("Select a rule to remove.");
+            ShowError("Select a rule to remove.", _rulesList);
             return;
         }
 
@@ -491,7 +497,7 @@ internal sealed class HighlightRuleManagerWindow
             if (!HighlightRuleCompiler.TryCompile(_rules[i], out _, out string error))
             {
                 ReloadList(i);
-                ShowError($"Rule {i + 1}: {error}");
+                ShowError($"Rule {i + 1}: {error}", _patternEdit);
                 return;
             }
         }
@@ -1030,7 +1036,15 @@ internal sealed class HighlightRuleManagerWindow
 
     private void PublishPreview() => _onPreviewChanged?.Invoke(_rules);
 
-    private void ShowError(string message) => NativeMethods.MessageBoxW(_hwnd, message, Program.AppTitle, NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
+    private void ShowError(string message, IntPtr field = default)
+    {
+        if (field != IntPtr.Zero)
+        {
+            NativeMethods.SetFocus(field);
+        }
+
+        NativeMethods.MessageBoxW(_hwnd, message, Program.AppTitle, NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
+    }
 
     private bool HasUnsavedChanges() => !ConfigurationSnapshotComparer.AreEquivalent(_initialRules, _rules);
 
