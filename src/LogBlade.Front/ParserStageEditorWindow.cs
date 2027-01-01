@@ -63,7 +63,7 @@ internal sealed class ParserStageEditorWindow
     private string? _columnListId;
     // The lists can be read again while this window is open, so the items keep their own IDs.
     private readonly List<string?> _columnListItemIds = [];
-    private Func<NativeMethods.MSG, bool>? _handleDocumentCloseShortcut;
+    private Func<NativeMethods.MSG, bool>? _handleViewerKey;
     private IntPtr _filterRegexCheckbox;
     private IntPtr _filterIgnoreCaseCheckbox;
     private IntPtr _filterInvertMatchCheckbox;
@@ -206,10 +206,10 @@ internal sealed class ParserStageEditorWindow
     public ColumnListStore ColumnLists { get; init; } = ColumnListStore.ForRules(DisplayParserRuleStore.StorePath);
     public DisplayParserStage? SavedStage { get; private set; }
 
-    public DisplayParserStage? ShowModal(IntPtr owner, Func<NativeMethods.MSG, bool>? handleDocumentCloseShortcut)
+    public DisplayParserStage? ShowModal(IntPtr owner, Func<NativeMethods.MSG, bool>? handleViewerKey)
     {
         _owner = owner;
-        _handleDocumentCloseShortcut = handleDocumentCloseShortcut;
+        _handleViewerKey = handleViewerKey;
         RegisterClass();
         CreateWindow();
         IntPtr modalHwnd = _hwnd;
@@ -232,7 +232,7 @@ internal sealed class ParserStageEditorWindow
             NativeMethods.MSG msg;
             while (!_closed && NativeMethods.GetMessageW(out msg, IntPtr.Zero, 0, 0) > 0)
             {
-                if (handleDocumentCloseShortcut?.Invoke(msg) == true)
+                if (handleViewerKey?.Invoke(msg) == true)
                 {
                     continue;
                 }
@@ -572,7 +572,7 @@ internal sealed class ParserStageEditorWindow
 
         bool hadList = ColumnLists.Find(_columnListId) is not null;
         var window = new ColumnListsWindow(ColumnLists, _columnListId);
-        window.ShowModal(_hwnd, _handleDocumentCloseShortcut);
+        window.ShowModal(_hwnd, _handleViewerKey);
         if (_closed)
         {
             return;

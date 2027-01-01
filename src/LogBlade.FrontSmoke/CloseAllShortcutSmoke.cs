@@ -18,9 +18,8 @@ internal static partial class Program
     private const uint DraftOpened = CheckLoaded + 6;
     private const uint JoinSession = CheckLoaded + 7;
     private const uint OpenExport = CheckLoaded + 8;
-    private const uint ExportOpened = CheckLoaded + 9;
-    private const uint CloseExport = CheckLoaded + 10;
-    private const uint StopPeer = CheckLoaded + 11;
+    private const uint CloseExport = CheckLoaded + 9;
+    private const uint StopPeer = CheckLoaded + 10;
 
     private static void RunCloseAllShortcut(string tempRoot)
     {
@@ -141,6 +140,8 @@ internal static partial class Program
             Send(peers[1], OpenExport);
             Send(peers[0], PressCloseAll);
             DismissNotice(peers[0].Viewer, "A LogBlade window cannot be reserved right now.");
+            Send(peers[1], PressCloseAll);
+            DismissNotice(peers[1].Viewer, "A LogBlade window cannot be reserved right now.");
             foreach (var peer in peers)
             {
                 Send(peer, CheckKeptOpen);
@@ -180,6 +181,28 @@ internal static partial class Program
             Send(peers[1], PressCloseAll);
             AssertClosed([peers[1]]);
             AssertBatch(broken, logB);
+        });
+
+        // A viewer that closes alone can have Export open. The prompt has its own message loop, so Export waits for it.
+        broken = NewSession();
+        File.WriteAllText(broken, "{");
+        WithPeers([(broken, logA)], peers =>
+        {
+            Send(peers[0], JoinSession);
+            Send(peers[0], OpenExport);
+            IntPtr viewer = peers[0].Viewer;
+            IntPtr export = FindDialog(viewer, className: "LogBladeExportOptionsWindow");
+            AssertEqual("export enabled before the prompt", NativeMethods.IsWindowEnabled(export), true);
+            NativeMethods.PostMessageW(viewer, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+            IntPtr prompt = IntPtr.Zero;
+            AssertEqual("save failure shown with export open", SpinWait.SpinUntil(
+                () => (prompt = FindDialog(viewer)) != IntPtr.Zero, TimeSpan.FromSeconds(5)), true);
+            AssertEqual("export disabled during the prompt", NativeMethods.IsWindowEnabled(export), false);
+            NativeMethods.PostMessageW(prompt, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+            AssertEqual("export enabled after the prompt", SpinWait.SpinUntil(
+                () => NativeMethods.IsWindowEnabled(export), TimeSpan.FromSeconds(5)), true);
+            File.Delete(broken);
+            CloseOne(peers[0]);
         });
 
         static string? Candidate(string session) =>
@@ -261,7 +284,7 @@ internal static partial class Program
         Field("_windowStatePath").SetValue(viewer, WindowStatePath(session));
         Field("_documentSessionPath").SetValue(viewer, session);
 
-        var closeShortcut = typeof(ViewerWindow).GetMethod("TryHandleDocumentCloseShortcut", Instance)!
+        var closeShortcut = typeof(ViewerWindow).GetMethod("TryHandleKeyDuringConfiguration", Instance)!
             .CreateDelegate<Func<NativeMethods.MSG, bool>>(viewer);
         HighlightRuleManagerWindow? editor = null;
         Exception? failure = null;
@@ -334,20 +357,14 @@ internal static partial class Program
                     NativeMethods.SetWindowTextW(PatternEdit(), "saved");
                     break;
                 case OpenExport:
-                    // The Export window's own loop acknowledges the command.
-                    NativeMethods.PostMessageW(control, ExportOpened, IntPtr.Zero, IntPtr.Zero);
                     typeof(ViewerWindow).GetMethod("ExportCurrentOutput", Instance)!.Invoke(viewer, [Viewer()]);
-                    AssertEqual("export closed", Field("_exportWindowOpen").GetValue(viewer), false);
-                    Console.WriteLine("ok");
-                    return;
-                case ExportOpened:
-                    AssertEqual("export open", Field("_exportWindowOpen").GetValue(viewer), true);
+                    AssertEqual("export open", Field("_exportWindow").GetValue(viewer) is not null, true);
                     break;
                 case CloseExport:
-                    // Closing returns to OpenExport, which acknowledges this command.
-                    NativeMethods.PostMessageW(AuxiliaryWindowRegistry.GetOpenWindowsSnapshot().Single(),
+                    NativeMethods.SendMessageW(AuxiliaryWindowRegistry.GetOpenWindowsSnapshot().Single(),
                         NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
-                    return;
+                    AssertEqual("export closed", Field("_exportWindow").GetValue(viewer) is null, true);
+                    break;
                 case JoinSession:
                     // The state of a window restored from the session or opened with --session.
                     Field("_documentSessionStore").SetValue(viewer, new DocumentSessionStore(session));

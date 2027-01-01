@@ -219,7 +219,7 @@ internal sealed partial class ViewerWindow
     private bool _firstRenderLogged;
     private bool _closing;
     private bool _configurationWindowOpen;
-    private bool _exportWindowOpen;
+    private ExportOptionsWindow? _exportWindow;
     private bool _resourcesDisposed;
     private bool _windowStateSaved;
     private readonly string _windowStatePath = WindowStateStore.StorePath;
@@ -743,18 +743,7 @@ internal sealed partial class ViewerWindow
         int getMessageResult;
         while ((getMessageResult = NativeMethods.GetMessageW(out msg, IntPtr.Zero, 0, 0)) > 0)
         {
-            if (TryHandleGlobalShortcut(msg))
-            {
-                continue;
-            }
-
-            if (_detachedSearchBranches.Any(
-                    branch => branch.Window?.TryHandleTabNavigation(msg) == true))
-            {
-                continue;
-            }
-
-            if (TryHandleTabNavigation(msg))
+            if (TryHandleKey(msg))
             {
                 continue;
             }
@@ -1435,7 +1424,7 @@ internal sealed partial class ViewerWindow
         _configurationWindowOpen = true;
         try
         {
-            saved = manager.ShowModal(_hwnd, TryHandleDocumentCloseShortcut);
+            saved = manager.ShowModal(_hwnd, TryHandleKeyDuringConfiguration);
         }
         finally
         {
@@ -1769,7 +1758,7 @@ internal sealed partial class ViewerWindow
         _openRuleManager = manager;
         try
         {
-            selection = manager.ShowModal(_hwnd, TryHandleDocumentCloseShortcut);
+            selection = manager.ShowModal(_hwnd, TryHandleKeyDuringConfiguration);
             if (!_closing)
             {
                 effectiveRuleBeforeClose = GetValidEffectiveParserRule();
@@ -1896,8 +1885,22 @@ internal sealed partial class ViewerWindow
         return false;
     }
 
-    private bool TryHandleDocumentCloseShortcut(NativeMethods.MSG message) =>
-        message.wParam == new IntPtr(NativeMethods.VK_W) && TryHandleGlobalShortcut(message);
+    private bool TryHandleKey(NativeMethods.MSG message) =>
+        _exportWindow?.TryHandleMessage(message) == true ||
+        TryHandleGlobalShortcut(message) ||
+        _detachedSearchBranches.Any(branch => branch.Window?.TryHandleTabNavigation(message) == true) ||
+        TryHandleTabNavigation(message);
+
+    // The viewer stays usable while a configuration is open, so the message loop of the configuration runs this.
+    // What is typed in the configuration is not for the viewer, except Ctrl+W and Ctrl+Shift+W.
+    private bool TryHandleKeyDuringConfiguration(NativeMethods.MSG message) =>
+        (message.wParam == new IntPtr(NativeMethods.VK_W) || !IsConfigurationControl(message.hwnd)) &&
+        TryHandleKey(message);
+
+    // The row details are registered with the configuration windows, but stay open beside the viewer.
+    private bool IsConfigurationControl(IntPtr control) =>
+        NativeMethods.GetAncestor(control, NativeMethods.GA_ROOT) != _rowDetails?.Hwnd &&
+        AuxiliaryWindowRegistry.IsConfigurationControl(_hwnd, control);
 
     private bool TryHandleGlobalShortcut(NativeMethods.MSG message)
     {
@@ -2368,7 +2371,7 @@ internal sealed partial class ViewerWindow
 
     private void ExportCurrentOutput(IntPtr shortcutHwnd)
     {
-        if (_exportWindowOpen)
+        if (_exportWindow is not null)
         {
             return;
         }
@@ -2463,24 +2466,31 @@ internal sealed partial class ViewerWindow
             LogExportFormat defaultFormat = defaultSourceIndex > 0
                 ? LogExportFormat.Tsv
                 : LogExportFormat.Text;
-            var window = new ExportOptionsWindow(sources, defaultSourceIndex, defaultFormat);
-            LogExportRequest? request;
-            _exportWindowOpen = true;
-            try
-            {
-                request = window.ShowModal(ResolveDialogOwner(requestedExportOwner));
-            }
-            finally
-            {
-                _exportWindowOpen = false;
-            }
+            var window = new ExportOptionsWindow(sources, defaultSourceIndex, defaultFormat,
+                request => OnExportWindowClosed(sources, request, requestedExportOwner));
+            window.Show(ResolveDialogOwner(requestedExportOwner));
+            _exportWindow = window;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or
+            NotSupportedException or InvalidOperationException)
+        {
+            DisposeExportSources(sources);
+            ShowSaveError(
+                "Failed to export output: " + ex.Message,
+                ResolveDialogOwner(requestedExportOwner));
+        }
+    }
 
-            if (!request.HasValue || _closing)
+    private void OnExportWindowClosed(List<LogExportSource> sources, LogExportRequest? request, IntPtr requestedOwner)
+    {
+        _exportWindow = null;
+        try
+        {
+            if (request is not { } selectedRequest || _closing)
             {
                 return;
             }
 
-            LogExportRequest selectedRequest = request.Value;
             LogExportSource selectedSource = sources[selectedRequest.SourceIndex];
             GetExportDialogSettings(
                 selectedRequest.Options.Format,
@@ -2488,7 +2498,7 @@ internal sealed partial class ViewerWindow
                 out string filter);
             string defaultName = GetOutputBaseName() + "-" + selectedSource.FileNameSuffix + "." + extension;
             if (!TryShowSaveOutputDialog(
-                    ResolveDialogOwner(requestedExportOwner),
+                    ResolveDialogOwner(requestedOwner),
                     filter,
                     "Export output",
                     extension,
@@ -2506,14 +2516,19 @@ internal sealed partial class ViewerWindow
         {
             ShowSaveError(
                 "Failed to export output: " + ex.Message,
-                ResolveDialogOwner(requestedExportOwner));
+                ResolveDialogOwner(requestedOwner));
         }
         finally
         {
-            for (int i = 0; i < sources.Count; i++)
-            {
-                sources[i].Dispose();
-            }
+            DisposeExportSources(sources);
+        }
+    }
+
+    private static void DisposeExportSources(List<LogExportSource> sources)
+    {
+        foreach (LogExportSource source in sources)
+        {
+            source.Dispose();
         }
     }
 
@@ -2764,7 +2779,7 @@ internal sealed partial class ViewerWindow
                     NativeMethods.OFN_NOCHANGEDIR | NativeMethods.OFN_OVERWRITEPROMPT
             };
 
-            if (!NativeMethods.GetSaveFileNameW(ref ofn))
+            if (!ShowDialog(() => NativeMethods.GetSaveFileNameW(ref ofn)))
             {
                 int dialogError = NativeMethods.CommDlgExtendedError();
                 if (dialogError != 0)
@@ -2804,15 +2819,35 @@ internal sealed partial class ViewerWindow
         }
     }
 
-    private void ShowSaveError(string message, IntPtr ownerHwnd = default)
+    // Every message of this window is shown here. MessageBoxW alone would not block the other windows.
+    private int ShowMessageBox(IntPtr owner, string message, int type = NativeMethods.MB_OK | NativeMethods.MB_ICONERROR) =>
+        ShowDialog(() => NativeMethods.MessageBoxW(owner, message, Program.AppTitle, type));
+
+    // The dialog runs its own message loop. Meanwhile the keys of these windows would not work, and what they save would wait for it.
+    private T ShowDialog<T>(Func<T> show)
     {
-        IntPtr preferredOwner = ownerHwnd != IntPtr.Zero ? ownerHwnd : _hwnd;
-        NativeMethods.MessageBoxW(
-            ResolveDialogOwner(preferredOwner),
-            message,
-            Program.AppTitle,
-            NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
+        IntPtr[] windows = [.. AuxiliaryWindowRegistry.GetOpenWindowsSnapshot().Where(window => NativeMethods.IsWindowEnabled(window) &&
+            (window == _exportWindow?.Hwnd || IsConfigurationControl(window)))];
+        foreach (IntPtr window in windows)
+        {
+            NativeMethods.EnableWindow(window, false);
+        }
+
+        try
+        {
+            return show();
+        }
+        finally
+        {
+            foreach (IntPtr window in windows)
+            {
+                NativeMethods.EnableWindow(window, true);
+            }
+        }
     }
+
+    private void ShowSaveError(string message, IntPtr ownerHwnd = default) =>
+        ShowMessageBox(ResolveDialogOwner(ownerHwnd != IntPtr.Zero ? ownerHwnd : _hwnd), message);
 
     private IntPtr ResolveDialogOwner(IntPtr preferredOwner) =>
         SelectAvailableDialogOwner(preferredOwner, _hwnd, NativeMethods.IsWindow);
@@ -2842,8 +2877,7 @@ internal sealed partial class ViewerWindow
                 string? error = TryOpenFileInCurrentWindow(selectedPath);
                 if (error is not null)
                 {
-                    NativeMethods.MessageBoxW(_hwnd, "Failed to open file: " + error, Program.AppTitle,
-                        NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
+                    ShowMessageBox(_hwnd, "Failed to open file: " + error);
                 }
             }
         }
@@ -2899,11 +2933,7 @@ internal sealed partial class ViewerWindow
             message.Append(failure.Message);
         }
 
-        NativeMethods.MessageBoxW(
-            _hwnd,
-            message.ToString(),
-            Program.AppTitle,
-            NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
+        ShowMessageBox(_hwnd, message.ToString());
     }
 
     private static List<string> ReadDroppedFilePaths(IntPtr dropHandle)
@@ -2976,7 +3006,7 @@ internal sealed partial class ViewerWindow
                 Flags = NativeMethods.OFN_EXPLORER | NativeMethods.OFN_FILEMUSTEXIST | NativeMethods.OFN_PATHMUSTEXIST | NativeMethods.OFN_NOCHANGEDIR
             };
 
-            if (!NativeMethods.GetOpenFileNameW(ref ofn))
+            if (!ShowDialog(() => NativeMethods.GetOpenFileNameW(ref ofn)))
             {
                 int dialogError = NativeMethods.CommDlgExtendedError();
                 if (dialogError != 0)
@@ -2985,7 +3015,7 @@ internal sealed partial class ViewerWindow
                         "file.dialog.failed",
                         "failed",
                         new LogField("error", "0x" + dialogError.ToString("X")));
-                    NativeMethods.MessageBoxW(_hwnd, "Failed to open file dialog. Error: 0x" + dialogError.ToString("X"), Program.AppTitle, NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
+                    ShowMessageBox(_hwnd, "Failed to open file dialog. Error: 0x" + dialogError.ToString("X"));
                 }
 
                 return false;
@@ -3022,7 +3052,7 @@ internal sealed partial class ViewerWindow
 
         if (!TryGetClipboardText(out string text) || text.Length == 0)
         {
-            NativeMethods.MessageBoxW(_hwnd, "Clipboard does not contain text.", Program.AppTitle, NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
+            ShowMessageBox(_hwnd, "Clipboard does not contain text.");
             return;
         }
 
@@ -3052,11 +3082,7 @@ internal sealed partial class ViewerWindow
         string? text = null;
         if (copy is null && (!TryGetClipboardText(out text) || text.Length == 0))
         {
-            NativeMethods.MessageBoxW(
-                ResolveViewerShortcutOwner(shortcutHwnd),
-                "Clipboard does not contain text.",
-                Program.AppTitle,
-                NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
+            ShowMessageBox(ResolveViewerShortcutOwner(shortcutHwnd), "Clipboard does not contain text.");
             return;
         }
 
@@ -3149,7 +3175,7 @@ internal sealed partial class ViewerWindow
         string? executable = Environment.ProcessPath;
         if (string.IsNullOrEmpty(executable))
         {
-            NativeMethods.MessageBoxW(_hwnd, "Current executable path is not available.", Program.AppTitle, NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
+            ShowMessageBox(_hwnd, "Current executable path is not available.");
             return;
         }
 
@@ -3404,7 +3430,7 @@ internal sealed partial class ViewerWindow
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
-            NativeMethods.MessageBoxW(_hwnd, "Failed to apply parser: " + ex.Message, Program.AppTitle, NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
+            ShowMessageBox(_hwnd, "Failed to apply parser: " + ex.Message);
             return false;
         }
     }
@@ -3685,7 +3711,7 @@ internal sealed partial class ViewerWindow
                 new LogField("reason", "Source not found"));
 
             _mainPane.SetStatus("File not found.");
-            NativeMethods.MessageBoxW(_hwnd, "Source not found: " + _contentSource.DisplayName, Program.AppTitle, NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
+            ShowMessageBox(_hwnd, "Source not found: " + _contentSource.DisplayName);
             return;
         }
 
@@ -3905,7 +3931,7 @@ internal sealed partial class ViewerWindow
         result.Discard();
         EndDocumentRestore();
         _mainPane?.SetStatus("Failed to open file.");
-        NativeMethods.MessageBoxW(_hwnd, "Failed to open file: " + (result.Message ?? "unknown error"), Program.AppTitle, NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
+        ShowMessageBox(_hwnd, "Failed to open file: " + (result.Message ?? "unknown error"));
     }
 
     private static void ConsumeSavedFileState(LastOpenedFileState savedFileState)
@@ -4973,10 +4999,9 @@ internal sealed partial class ViewerWindow
 
         if (!IsSearchRuntimeDetachable(sourceBranch.Runtime))
         {
-            NativeMethods.MessageBoxW(
+            ShowMessageBox(
                 sourceBranch.Window?.Hwnd ?? _hwnd,
                 "The Filter branch must finish successfully before it can be detached.",
-                Program.AppTitle,
                 NativeMethods.MB_OK | NativeMethods.MB_ICONINFORMATION);
             return;
         }
@@ -5072,10 +5097,9 @@ internal sealed partial class ViewerWindow
         bool detachedRuntimeBusy = IsSearchRuntimeBusy(branch.Runtime);
         if (parentRuntimeBusy || detachedRuntimeBusy)
         {
-            NativeMethods.MessageBoxW(
+            ShowMessageBox(
                 window.Hwnd,
                 "Wait for the active filters to finish before moving the branches.",
-                Program.AppTitle,
                 NativeMethods.MB_OK | NativeMethods.MB_ICONINFORMATION);
             return;
         }
@@ -5284,10 +5308,9 @@ internal sealed partial class ViewerWindow
         string message = descendantCount == 0
             ? "Remove this filter and every filter below it?"
             : $"Remove this filter branch and its {descendantCount} descendant window(s)?";
-        int answer = NativeMethods.MessageBoxW(
+        int answer = ShowMessageBox(
             dialogOwner,
             message,
-            Program.AppTitle,
             NativeMethods.MB_YESNO | NativeMethods.MB_ICONWARNING);
         if (answer != NativeMethods.IDYES)
         {
@@ -7200,7 +7223,7 @@ internal sealed partial class ViewerWindow
             string[] themes = ThemeSettingsStore.GetEditorThemeNames(AppContext.BaseDirectory);
             _themeEditorWindow = new ThemeEditorWindow(
                 themes, _configuredThemeName, restoreDefinition, PreviewTheme, CommitThemeSelection, DeleteTheme, RenameTheme);
-            selectionCommitted = _themeEditorWindow.ShowModal(_hwnd, TryHandleDocumentCloseShortcut);
+            selectionCommitted = _themeEditorWindow.ShowModal(_hwnd, TryHandleKeyDuringConfiguration);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {

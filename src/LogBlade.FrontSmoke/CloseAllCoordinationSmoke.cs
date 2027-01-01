@@ -516,15 +516,15 @@ internal static partial class Program
     private static string Reply(Process peer) => peer.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(10))
         .GetAwaiter().GetResult() ?? throw new InvalidOperationException("Window peer exited before replying.");
 
-    private static IntPtr FindDialog(IntPtr viewer, bool visible = true)
+    private static IntPtr FindDialog(IntPtr viewer, bool visible = true, string className = "#32770")
     {
         uint thread = NativeMethods.GetWindowThreadProcessId(viewer, out _);
-        var name = new char[16];
+        var name = new char[64];
         IntPtr dialog = IntPtr.Zero;
         NativeMethods.EnumThreadWindows(thread, (hwnd, _) =>
         {
             int length = NativeMethods.GetClassNameW(hwnd, name, name.Length);
-            if (name.AsSpan(0, length).SequenceEqual("#32770") && (!visible || NativeMethods.IsWindowVisible(hwnd)))
+            if (name.AsSpan(0, length).SequenceEqual(className) && (!visible || NativeMethods.IsWindowVisible(hwnd)))
             {
                 dialog = hwnd;
             }

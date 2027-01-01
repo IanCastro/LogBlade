@@ -82,7 +82,7 @@ Os parsers sao avaliados na ordem exibida em `Configure Parser Rules`, e o prime
 
 Com o gerenciador aberto, a abertura de outro arquivo parte da regra salva ativa nele. A selecao automatica atualiza tambem o gerenciador, para que fechar o gerenciador ou o documento preserve o parser aplicado. A previa anterior nao e aplicada ao novo arquivo; um rascunho aberto continua vinculado ao parser original.
 
-Um parser novo ou editado aparece na lista do gerenciador assim que e salvo, mesmo com a janela de abrir um arquivo ou uma confirmacao ainda aberta. Alterar a lista em seguida, como ao duplicar ou remover outro parser, nao o descarta. Ao remover outro parser, a lista continua destacando o que esta ativo.
+Um parser novo ou editado aparece na lista do gerenciador assim que e salvo, mesmo com uma confirmacao ainda aberta. Alterar a lista em seguida, como ao duplicar ou remover outro parser, nao o descarta. Ao remover outro parser, a lista continua destacando o que esta ativo.
 
 1. O arquivo e lido como linhas fisicas.
 2. A cadeia de parser e executada antes de qualquer quebra visual.
@@ -127,6 +127,8 @@ O preview em tempo real so recria readers e reinicia searches quando o pipeline 
 
 - `Configure Highlighting`, `Add/Edit Parser Rule`, `Add/Edit Parser Stage` e `Column Lists` comparam seu estado atual com o estado exibido inicialmente. Alterar e restaurar exatamente os valores, a ordem, os estilos ou as cores nao deixa a configuracao pendente.
 - Fechar uma configuracao pendente pelo `X`, `Alt+F4` ou `Esc` oferece `Save` para salvar, `Discard` para descartar e `Cancel` para continuar editando. Com um ComboBox aberto, `Esc` fecha somente a lista dele. Com foco em outra janela, como o Guide, `Esc` nao fecha a configuracao aberta. O aviso usa o tema atual, abre com foco em `Cancel` e permite navegar com `Tab` e `Shift+Tab`. No aviso, `Esc` e `X` equivalem a `Cancel`. Falhas ao abrir o aviso, validar ou gravar mantem o editor aberto.
+- Uma configuracao aberta nao bloqueia a janela principal. Com foco nela, em uma Detached, no Guide, na referencia Regex ou em `Row details`, as teclas e os atalhos funcionam como sem a configuracao aberta. Com foco na configuracao, dos atalhos da principal so `Ctrl+W` e `Ctrl+Shift+W` valem.
+- As configuracoes e a janela de exportacao ficam bloqueadas enquanto a principal mostra um aviso, uma confirmacao ou a janela de abrir ou salvar um arquivo.
 - Nas janelas de configuracao, fechar um erro de validacao deixa o cursor no campo que precisa de correcao. No editor de temas, uma cor invalida de outro grupo tambem e selecionada. Trocar de janela e voltar, ou fechar uma janela aberta por elas, mantem o foco no controle que estava em uso. A excecao e salvar `Column Lists`, que leva o foco ao seletor de listas.
 - O botao `Cancel` do proprio editor descarta diretamente, sem alerta. Campos usados apenas pelo preview e que nao fazem parte da configuracao persistida nao contam como alteracao.
 - Ao encerrar o LogBlade, editores aninhados sao resolvidos do mais interno para o externo. Cancelar um alerta ou falhar ao salvar interrompe o encerramento da aplicacao.
@@ -246,6 +248,7 @@ Alterar um nivel inferior, continuar uma busca, processar append ou retomar um c
 
 - `Ctrl+Shift+S` permite escolher o viewer principal e qualquer nivel estavel da raiz ou das branches destacadas como origem. Branches destacadas sao identificadas pelo numero global da janela.
 - Searches em processamento ou stale nao sao oferecidos. Cada origem e clonada ao abrir a janela para que alteracoes posteriores da interface nao mudem a selecao exportada.
+- A janela de exportacao nao bloqueia a principal nem as configuracoes. Ela e uma configuracao podem ficar abertas juntas, cada uma com suas teclas, e fechar ou confirmar uma nao espera a outra. Com foco fora dela, as teclas e os atalhos da principal funcionam como sem ela aberta, mas `Ctrl+Shift+S` nao abre outra exportacao e `Ctrl+Shift+W` e recusado com um aviso. Com foco nela, nenhum atalho da principal vale.
 - Text grava somente `DisplayText`, preserva newlines do parser e nao inclui quebras dos segmentos visuais de 4096.
 - TSV e CSV de Filter/search exportam `Text` e capturas, com row de headers opcional. A coluna `#` inicia desmarcada, mas pode ser incluida explicitamente. Quando houver capturas, `Text` tambem pode ser omitido. O viewer principal exporta somente os valores de `Text`, sem header ou numero de linha.
 - TSV converte tabs e newlines internos em espacos. CSV preserva o valor e aplica escaping para virgulas, aspas e newlines.

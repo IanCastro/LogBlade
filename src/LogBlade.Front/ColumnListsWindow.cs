@@ -56,7 +56,7 @@ internal sealed class ColumnListsWindow
     public string? SavedListId { get; private set; }
     public bool Saved { get; private set; }
 
-    public void ShowModal(IntPtr owner, Func<NativeMethods.MSG, bool>? handleDocumentCloseShortcut)
+    public void ShowModal(IntPtr owner, Func<NativeMethods.MSG, bool>? handleViewerKey)
     {
         _owner = owner;
         RegisterClass();
@@ -74,7 +74,7 @@ internal sealed class ColumnListsWindow
 
             while (!_closed && NativeMethods.GetMessageW(out NativeMethods.MSG message, IntPtr.Zero, 0, 0) > 0)
             {
-                if (handleDocumentCloseShortcut?.Invoke(message) == true)
+                if (handleViewerKey?.Invoke(message) == true)
                 {
                     continue;
                 }

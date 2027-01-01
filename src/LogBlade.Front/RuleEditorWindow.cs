@@ -26,7 +26,7 @@ internal sealed class RuleEditorWindow
     private readonly Action<DisplayParserRule?>? _onPreviewChanged;
     private readonly Func<DisplayParserRule, string?>? _saveRule;
     private DisplayParserRule? _initialSnapshot;
-    private Func<NativeMethods.MSG, bool>? _handleDocumentCloseShortcut;
+    private Func<NativeMethods.MSG, bool>? _handleViewerKey;
     private readonly WindowFocusRestore _focusRestore = new();
     private IntPtr _hwnd;
     private IntPtr _owner;
@@ -123,7 +123,7 @@ internal sealed class RuleEditorWindow
 
     public ColumnListStore ColumnLists { get; init; } = ColumnListStore.ForRules(DisplayParserRuleStore.StorePath);
 
-    public void ShowModal(IntPtr owner, Func<NativeMethods.MSG, bool>? handleDocumentCloseShortcut)
+    public void ShowModal(IntPtr owner, Func<NativeMethods.MSG, bool>? handleViewerKey)
     {
         _owner = owner;
         RegisterClass();
@@ -133,7 +133,7 @@ internal sealed class RuleEditorWindow
 
         try
         {
-            _handleDocumentCloseShortcut = handleDocumentCloseShortcut;
+            _handleViewerKey = handleViewerKey;
             NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_SHOWDEFAULT);
             AuxiliaryWindowRegistry.RegisterConfigurationWindow(
                 modalHwnd,
@@ -145,7 +145,7 @@ internal sealed class RuleEditorWindow
             NativeMethods.MSG msg;
             while (!_closed && NativeMethods.GetMessageW(out msg, IntPtr.Zero, 0, 0) > 0)
             {
-                if (handleDocumentCloseShortcut?.Invoke(msg) == true)
+                if (handleViewerKey?.Invoke(msg) == true)
                 {
                     continue;
                 }
@@ -165,7 +165,7 @@ internal sealed class RuleEditorWindow
         }
         finally
         {
-            _handleDocumentCloseShortcut = null;
+            _handleViewerKey = null;
             if (registered)
             {
                 AuxiliaryWindowRegistry.Unregister(modalHwnd);
@@ -431,7 +431,7 @@ internal sealed class RuleEditorWindow
         _openStageEditorTarget = null;
         try
         {
-            saved = editor.ShowModal(_hwnd, _handleDocumentCloseShortcut);
+            saved = editor.ShowModal(_hwnd, _handleViewerKey);
         }
         finally
         {
@@ -479,7 +479,7 @@ internal sealed class RuleEditorWindow
         _openStageEditorTarget = target;
         try
         {
-            saved = editor.ShowModal(_hwnd, _handleDocumentCloseShortcut);
+            saved = editor.ShowModal(_hwnd, _handleViewerKey);
         }
         finally
         {

@@ -536,7 +536,7 @@ internal static partial class Program
             void AssertEditorCloseLoops()
             {
                 const uint SendKey = NativeMethods.WM_APP + 40, Finish = SendKey + 1;
-                var close = type.GetMethod("TryHandleDocumentCloseShortcut", Instance)!
+                var close = type.GetMethod("TryHandleKeyDuringConfiguration", Instance)!
                     .CreateDelegate<Func<NativeMethods.MSG, bool>>(viewer);
                 Func<IntPtr> editorHandle = null!;
                 NativeMethods.SubclassProc driver = (hwnd, message, wParam, lParam, _, _) =>

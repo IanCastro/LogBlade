@@ -124,6 +124,7 @@ internal static partial class Program
             Run("parser stage sample preservation", RunParserStageSamplePreservation);
             Run("parser processing equivalence", RunParserProcessingEquivalence);
             RunUnsavedConfigurationTests(tempRoot);
+            Run("viewer keys during configuration", () => RunViewerKeysDuringConfiguration(tempRoot));
             Run("automatic parser selection", RunAutomaticParserSelection);
             Run("parser identity", () => RunParserIdentity(tempRoot));
             Run("search input visibility", RunSearchInputVisibility);

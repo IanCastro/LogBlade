@@ -83,7 +83,7 @@ internal sealed class HighlightRuleManagerWindow
         _rules = CloneRules(rules);
     }
 
-    public bool ShowModal(IntPtr owner, Func<NativeMethods.MSG, bool> handleDocumentCloseShortcut)
+    public bool ShowModal(IntPtr owner, Func<NativeMethods.MSG, bool> handleViewerKey)
     {
         _owner = owner;
         RegisterClass();
@@ -101,7 +101,7 @@ internal sealed class HighlightRuleManagerWindow
             NativeMethods.UpdateWindow(_hwnd);
             while (!_closed && NativeMethods.GetMessageW(out NativeMethods.MSG msg, IntPtr.Zero, 0, 0) > 0)
             {
-                if (handleDocumentCloseShortcut(msg))
+                if (handleViewerKey(msg))
                 {
                     continue;
                 }

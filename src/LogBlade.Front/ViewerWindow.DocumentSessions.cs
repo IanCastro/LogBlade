@@ -212,8 +212,7 @@ internal sealed partial class ViewerWindow
 
         if (warnings.Count > 0)
         {
-            NativeMethods.MessageBoxW(_hwnd, string.Join(Environment.NewLine, warnings), Program.AppTitle,
-                NativeMethods.MB_OK | NativeMethods.MB_ICONWARNING);
+            ShowMessageBox(_hwnd, string.Join(Environment.NewLine, warnings), NativeMethods.MB_OK | NativeMethods.MB_ICONWARNING);
         }
 
         if (_restoredEntry is { } restored)
@@ -340,7 +339,7 @@ internal sealed partial class ViewerWindow
                     UnauthorizedAccessException => "Access to the session file was denied.",
                     _ => "The session file could not be updated."
                 };
-                int choice = ConfigurationChangesDialog.ShowSessionSaveFailure(_hwnd, reason);
+                int choice = ShowDialog(() => ConfigurationChangesDialog.ShowSessionSaveFailure(_hwnd, reason));
                 if (choice != NativeMethods.IDYES)
                 {
                     return choice == NativeMethods.IDNO;

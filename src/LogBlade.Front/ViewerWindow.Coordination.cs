@@ -137,7 +137,7 @@ internal sealed partial class ViewerWindow
         }
 
         // The Export window has its own class, so the dialog search does not find it.
-        if (_exportWindowOpen || HasOpenDialog())
+        if (_exportWindow is not null || HasOpenDialog())
         {
             return ReservationReply.Busy;
         }
@@ -254,7 +254,7 @@ internal sealed partial class ViewerWindow
             ResumeDeferredOpen(discard: false);
             if (_windowReservation is null && !_closing && _deferredNotices.TryDequeue(out var notice))
             {
-                ShowErrorMessage(notice.Message, notice.Owner());
+                ShowMessageBox(notice.Owner(), notice.Message);
             }
         }
         finally
@@ -278,11 +278,8 @@ internal sealed partial class ViewerWindow
             return;
         }
 
-        ShowErrorMessage(message, owner());
+        ShowMessageBox(owner(), message);
     }
-
-    private static void ShowErrorMessage(string message, IntPtr owner) =>
-        NativeMethods.MessageBoxW(owner, message, Program.AppTitle, NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
 
     private sealed class WindowReservation(IntPtr[] windows)
     {

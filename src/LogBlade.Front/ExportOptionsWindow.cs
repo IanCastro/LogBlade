@@ -34,6 +34,7 @@ internal readonly record struct LogExportRequest(
     int SourceIndex,
     LogExportOptions Options);
 
+/// <summary>Stays open beside the other windows. The message loop that is running gives it its keys.</summary>
 internal sealed class ExportOptionsWindow
 {
     internal const bool DefaultIncludeLineNumber = false;
@@ -52,8 +53,8 @@ internal sealed class ExportOptionsWindow
     private readonly IReadOnlyList<LogExportSource> _sources;
     private readonly int _defaultSourceIndex;
     private readonly LogExportFormat _defaultFormat;
+    private readonly Action<LogExportRequest?> _onClosed;
     private IntPtr _hwnd;
-    private IntPtr _owner;
     private IntPtr _font;
     private IntPtr _sourceLabel;
     private IntPtr _sourceCombo;
@@ -66,17 +67,18 @@ internal sealed class ExportOptionsWindow
     private IntPtr _exportButton;
     private IntPtr _cancelButton;
     private GCHandle _selfHandle;
-    private bool _closed;
     private bool _updatingOptionControls;
     private bool _includeLineNumberPreference = DefaultIncludeLineNumber;
     private bool _includeTextPreference = true;
     private bool _includeHeadersPreference = true;
-    private LogExportRequest? _result;
+    private LogExportRequest? _request;
 
+    /// <param name="onClosed">Runs once, after the window closes. The request is null when nothing will be exported.</param>
     public ExportOptionsWindow(
         IReadOnlyList<LogExportSource> sources,
         int defaultSourceIndex,
-        LogExportFormat defaultFormat)
+        LogExportFormat defaultFormat,
+        Action<LogExportRequest?> onClosed)
     {
         ArgumentNullException.ThrowIfNull(sources);
         if (sources.Count == 0)
@@ -87,46 +89,23 @@ internal sealed class ExportOptionsWindow
         _sources = sources;
         _defaultSourceIndex = Math.Clamp(defaultSourceIndex, 0, sources.Count - 1);
         _defaultFormat = defaultFormat;
+        _onClosed = onClosed;
     }
 
-    public LogExportRequest? ShowModal(IntPtr owner)
+    public IntPtr Hwnd => _hwnd;
+
+    public void Show(IntPtr owner)
     {
-        _owner = owner;
         RegisterClass();
-        CreateWindow();
-        IntPtr modalHwnd = _hwnd;
-        bool registered = false;
-
-        try
-        {
-            NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_SHOWDEFAULT);
-            AuxiliaryWindowRegistry.Register(modalHwnd);
-            registered = true;
-            NativeMethods.UpdateWindow(_hwnd);
-            NativeMethods.SetFocus(_sourceCombo);
-
-            NativeMethods.MSG message;
-            while (!_closed && NativeMethods.GetMessageW(out message, IntPtr.Zero, 0, 0) > 0)
-            {
-                if (!NativeMethods.IsDialogMessageW(_hwnd, ref message))
-                {
-                    NativeMethods.TranslateMessage(ref message);
-                    NativeMethods.DispatchMessageW(ref message);
-                }
-            }
-        }
-        finally
-        {
-            if (registered)
-            {
-                AuxiliaryWindowRegistry.Unregister(modalHwnd);
-            }
-
-            NativeMethods.SetActiveWindow(_owner);
-        }
-
-        return _result;
+        CreateWindow(owner);
+        NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_SHOWDEFAULT);
+        AuxiliaryWindowRegistry.Register(_hwnd);
+        NativeMethods.UpdateWindow(_hwnd);
+        NativeMethods.SetFocus(_sourceCombo);
     }
+
+    /// <summary>Handles every message of this window, and returns false for the other windows.</summary>
+    public bool TryHandleMessage(NativeMethods.MSG message) => NativeMethods.IsDialogMessageW(_hwnd, ref message);
 
     internal static bool IsLineNumberOptionEnabled(LogExportFormat format, bool supportsLineNumber) =>
         format != LogExportFormat.Text && supportsLineNumber;
@@ -192,7 +171,7 @@ internal sealed class ExportOptionsWindow
         s_registered = true;
     }
 
-    private void CreateWindow()
+    private void CreateWindow(IntPtr owner)
     {
         _selfHandle = GCHandle.Alloc(this);
         int style = NativeMethods.WS_OVERLAPPEDWINDOW &
@@ -208,7 +187,7 @@ internal sealed class ExportOptionsWindow
             NativeMethods.CW_USEDEFAULT,
             WindowWidth,
             WindowHeight,
-            _owner,
+            owner,
             IntPtr.Zero,
             NativeMethods.GetModuleHandleW(null),
             GCHandle.ToIntPtr(_selfHandle));
@@ -270,16 +249,25 @@ internal sealed class ExportOptionsWindow
                     }
 
                     break;
+                case NativeMethods.WM_CLOSE:
+                    self.Close();
+                    return IntPtr.Zero;
                 case NativeMethods.WM_DESTROY:
-                    self._closed = true;
                     self._includeTextHelp?.Dispose();
                     return IntPtr.Zero;
                 case NativeMethods.WM_NCDESTROY:
+                    AuxiliaryWindowRegistry.Unregister(hwnd);
                     NativeMethods.SetWindowLongPtrW(hwnd, NativeMethods.GWLP_USERDATA, IntPtr.Zero);
                     self._hwnd = IntPtr.Zero;
                     if (self._selfHandle.IsAllocated)
                     {
                         self._selfHandle.Free();
+                    }
+
+                    // A request opens the save dialog, which must wait until the window is gone.
+                    if (self._request is null)
+                    {
+                        self._onClosed(null);
                     }
 
                     break;
@@ -397,7 +385,7 @@ internal sealed class ExportOptionsWindow
             }
 
             LogExportFormat format = (LogExportFormat)formatIndex;
-            _result = new LogExportRequest(
+            _request = new LogExportRequest(
                 sourceIndex,
                 new LogExportOptions(
                     format,
@@ -407,14 +395,26 @@ internal sealed class ExportOptionsWindow
                         IsButtonChecked(_includeHeadersCheck),
                     !IsTextOptionEnabled(format, _sources[sourceIndex].SupportsTextExclusion) ||
                         IsButtonChecked(_includeTextCheck)));
-            NativeMethods.DestroyWindow(_hwnd);
+            Close();
+            _onClosed(_request);
             return;
         }
 
         if (id == NativeMethods.IDCANCEL)
         {
-            NativeMethods.DestroyWindow(_hwnd);
+            Close();
         }
+    }
+
+    private void Close()
+    {
+        // The owner gets its focus back. Destroying the active window can leave no window active.
+        if (NativeMethods.GetActiveWindow() == _hwnd)
+        {
+            NativeMethods.SetActiveWindow(NativeMethods.GetWindow(_hwnd, NativeMethods.GW_OWNER));
+        }
+
+        NativeMethods.DestroyWindow(_hwnd);
     }
 
     private void UpdateOptionAvailability()
