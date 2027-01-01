@@ -91,12 +91,16 @@ O revisor mostra o review completo no proprio chat e grava uma copia em `.local/
 
 Se o revisor nao puder gravar arquivos, o agente que pediu o review grava a copia, sem mudar o texto. Se nenhum dos dois puder, o review e colado no chat de quem corrige, que grava a copia.
 
-O arquivo comeca com a branch, o commit revisado e a data. Depois vem os achados, no formato acima, e o que foi testado.
+O arquivo comeca com a branch, o nome do revisor, o commit revisado e a data. Depois vem os achados, no formato acima, e o que foi testado.
+
+Uma opiniao sobre a branch, como uma sugestao para simplificar o codigo, tambem vai para o arquivo, mesmo sem um review completo.
+
+Com mais de um revisor na mesma branch, cada um acrescenta a sua parte, com o nome dele no titulo, o commit revisado e a data. Ninguem apaga nem muda o texto de outro revisor; as respostas sao acrescentadas abaixo dele.
 
 Quem corrige:
 
 1. Confere se o commit revisado ainda e o atual e reproduz cada achado.
 2. Diz no chat se concorda com cada um, antes de corrigir.
-3. Responde no mesmo arquivo, abaixo de cada achado: `Corrigido em <commit>`, `Fica para outra branch` ou `Nao procede`, com o motivo.
+3. Responde no mesmo arquivo, abaixo de cada achado ou sugestao: `Corrigido em <commit>`, `Fica para outra branch` ou `Nao procede`, com o motivo.
 
-Em uma nova rodada, o revisor le as respostas, confere as correcoes e atualiza o arquivo. Um achado respondido so volta se a correcao falhar ou se houver um fato novo.
+Em uma nova rodada, o revisor le as respostas, confere as correcoes e acrescenta o resultado a sua parte, sem apagar o que ja foi respondido. Um achado respondido so volta se a correcao falhar ou se houver um fato novo.
