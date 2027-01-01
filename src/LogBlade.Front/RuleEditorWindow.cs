@@ -151,7 +151,7 @@ internal sealed class RuleEditorWindow
                     continue;
                 }
 
-                if (UnsavedConfigurationPrompt.IsEscapeMessage(msg))
+                if (UnsavedConfigurationPrompt.IsEscapeMessage(_hwnd, msg))
                 {
                     TryCloseWithUnsavedChanges();
                     continue;

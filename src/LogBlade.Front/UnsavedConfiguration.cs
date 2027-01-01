@@ -21,10 +21,14 @@ internal static class UnsavedConfigurationPrompt
             _ => UnsavedConfigurationChoice.KeepEditing
         };
 
-    /// <summary>Esc closes an open drop-down list before it closes the window.</summary>
-    public static bool IsEscapeMessage(NativeMethods.MSG message, params ReadOnlySpan<IntPtr> comboBoxes)
+    /// <summary>
+    /// Esc closes an open drop-down list before it closes the window.
+    /// The message loop of a window also receives the keys of the other windows, such as the guide.
+    /// </summary>
+    public static bool IsEscapeMessage(IntPtr window, NativeMethods.MSG message, params ReadOnlySpan<IntPtr> comboBoxes)
     {
-        if (message.message != NativeMethods.WM_KEYDOWN || message.wParam.ToInt32() != NativeMethods.VK_ESCAPE)
+        if (message.message != NativeMethods.WM_KEYDOWN || message.wParam.ToInt32() != NativeMethods.VK_ESCAPE ||
+            (message.hwnd != window && !NativeMethods.IsChild(window, message.hwnd)))
         {
             return false;
         }

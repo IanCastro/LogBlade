@@ -117,7 +117,7 @@ internal sealed class ThemeEditorWindow
 
                 if (Contains(message.hwnd))
                 {
-                    if (UnsavedConfigurationPrompt.IsEscapeMessage(message, _modeCombo, _groupCombo))
+                    if (UnsavedConfigurationPrompt.IsEscapeMessage(window, message, _modeCombo, _groupCombo))
                     {
                         TryClose();
                         continue;

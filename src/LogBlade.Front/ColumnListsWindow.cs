@@ -79,7 +79,7 @@ internal sealed class ColumnListsWindow
                     continue;
                 }
 
-                if (UnsavedConfigurationPrompt.IsEscapeMessage(message, _listCombo))
+                if (UnsavedConfigurationPrompt.IsEscapeMessage(_hwnd, message, _listCombo))
                 {
                     TryCloseWithUnsavedChanges();
                     continue;

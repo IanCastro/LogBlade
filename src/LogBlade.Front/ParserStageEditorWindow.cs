@@ -238,7 +238,7 @@ internal sealed class ParserStageEditorWindow
                     continue;
                 }
 
-                if (UnsavedConfigurationPrompt.IsEscapeMessage(msg, _columnListCombo))
+                if (UnsavedConfigurationPrompt.IsEscapeMessage(_hwnd, msg, _columnListCombo))
                 {
                     TryCloseWithUnsavedChanges();
                     continue;

@@ -106,7 +106,7 @@ internal sealed class HighlightRuleManagerWindow
                     continue;
                 }
 
-                if (UnsavedConfigurationPrompt.IsEscapeMessage(msg))
+                if (UnsavedConfigurationPrompt.IsEscapeMessage(_hwnd, msg))
                 {
                     TryCloseWithUnsavedChanges();
                     continue;

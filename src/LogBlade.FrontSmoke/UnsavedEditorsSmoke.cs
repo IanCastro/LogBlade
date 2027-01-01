@@ -20,7 +20,7 @@ internal static partial class Program
     private static void RunUnsavedEditorDetection()
     {
         const BindingFlags Instance = BindingFlags.Instance | BindingFlags.NonPublic;
-        const uint NextStep = NativeMethods.WM_APP + 60;
+        const uint NextStep = NativeMethods.WM_APP + 60, MustBeClosed = NextStep + 1;
         IntPtr host = NativeMethods.CreateWindowExW(0, "STATIC", string.Empty, NativeMethods.WS_OVERLAPPEDWINDOW,
             -10000, -10000, 420, 240, IntPtr.Zero, IntPtr.Zero, NativeMethods.GetModuleHandleW(null), IntPtr.Zero);
         AssertEqual("create editor owner", host != IntPtr.Zero, true);
@@ -29,13 +29,19 @@ internal static partial class Program
         Exception? failure = null;
         NativeMethods.SubclassProc driver = (hwnd, message, wParam, lParam, _, _) =>
         {
-            if (message != NextStep)
+            if (message is not (NextStep or MustBeClosed))
             {
                 return NativeMethods.DefSubclassProc(hwnd, message, wParam, lParam);
             }
 
             try
             {
+                if (message == MustBeClosed)
+                {
+                    AssertEqual("Esc closes " + ReadWindowText(lParam), NativeMethods.IsWindow(lParam), false);
+                    return IntPtr.Zero;
+                }
+
                 steps.Dequeue()();
                 if (steps.Count != 0)
                 {
@@ -78,6 +84,7 @@ internal static partial class Program
                 [1, ThemeColorField.FromPalette(ThemeSettingsStore.DefaultPalette), ThemeSettingsStore.DefaultDefinition, null]));
 
             CheckNestedStage();
+            CheckEscapeInAnotherWindow();
             CheckStageErrors();
             CheckRuleErrors();
             CheckManagerFocus();
@@ -144,6 +151,59 @@ internal static partial class Program
                     AssertUnsaved($"{name} change undone", false);
                     NativeMethods.DestroyWindow(Handle(editor, "_hwnd"));
                 });
+        }
+
+        // The guide, the Regex reference and the row details can have the focus while these windows are open.
+        void CheckEscapeInAnotherWindow()
+        {
+            string path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".json");
+            var manager = new RuleManagerWindow([], null, "", null, rulesPath: path);
+            Check(manager, () => manager.ShowModal(host, _ => false));
+            var ruleEditor = new RuleEditorWindow([]);
+            Check(ruleEditor, () => ruleEditor.ShowModal(host, null));
+            var stage = new ParserStageEditorWindow();
+            Check(stage, () => stage.ShowModal(host, null));
+            var lists = new ColumnListsWindow(ColumnListStore.ForRules(path), null);
+            Check(lists, () => lists.ShowModal(host, null));
+            var highlighting = new HighlightRuleManagerWindow([]);
+            Check(highlighting, () => highlighting.ShowModal(host, _ => false));
+            const string dark = ThemeSettingsStore.DefaultThemeName;
+            var theme = new ThemeEditorWindow([dark], dark, ThemeSettingsStore.DefaultDefinition,
+                _ => null, (_, _, _, _) => null, (_, _, _) => null, (_, _, _, _, _, _) => null);
+            Check(theme, () => theme.ShowModal(host, _ => false));
+
+            void Check(object editor, Action show)
+            {
+                string name = editor.GetType().Name;
+                var other = new TextReferenceWindow("Reference", "text", () => { });
+                IntPtr otherWindow = IntPtr.Zero;
+                Run(show,
+                    () =>
+                    {
+                        other.Show(host);
+                        otherWindow = Handle(other, "_hwnd");
+                        PressEscape(Handle(other, "_referenceEdit"));
+                    },
+                    () => { },
+                    () =>
+                    {
+                        IntPtr window = Handle(editor, "_hwnd");
+                        AssertEqual($"Esc in another window keeps {name} open", NativeMethods.IsWindow(window), true);
+                        AssertEqual($"Esc closes the focused window with {name} open", NativeMethods.IsWindow(otherWindow), false);
+                        AssertEqual($"Esc can close {name} without a focused control", UnsavedConfigurationPrompt.IsEscapeMessage(window,
+                            new NativeMethods.MSG { hwnd = window, message = NativeMethods.WM_KEYDOWN, wParam = new IntPtr(NativeMethods.VK_ESCAPE) }), true);
+                        PressEscape(NativeMethods.GetNextDlgTabItem(window, IntPtr.Zero, false));
+                        NativeMethods.PostMessageW(host, MustBeClosed, IntPtr.Zero, window);
+                    });
+                AssertEqual($"Esc closes {name}", NativeMethods.IsWindow(Handle(editor, "_hwnd")), false);
+            }
+
+            static void PressEscape(IntPtr control)
+            {
+                NativeMethods.SetFocus(control);
+                AssertEqual("the control has the focus", NativeMethods.GetFocus(), control);
+                NativeMethods.PostMessageW(control, NativeMethods.WM_KEYDOWN, new IntPtr(NativeMethods.VK_ESCAPE), IntPtr.Zero);
+            }
         }
 
         void CheckStageErrors()
