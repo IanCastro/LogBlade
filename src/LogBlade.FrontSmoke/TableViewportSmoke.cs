@@ -21,6 +21,14 @@ internal static partial class Program
         Run("stage preview keeps the records of the viewer", RunStagePreviewRecords);
         RunOnDedicatedThread("table viewport pane", RunTableViewportPane);
         RunOnDedicatedThread("table in the main window", () => RunTableInMainWindow(tempRoot));
+        RunOnDedicatedThread("row details", () => RunRowDetails(tempRoot));
+        RunOnDedicatedThread("row details text", RunRowDetailsText);
+        RunOnDedicatedThread("row details columns", RunRowDetailsColumns);
+        RunOnDedicatedThread("row details visible width", RunRowDetailsVisibleWidth);
+        RunOnDedicatedThread("row details scroll", RunRowDetailsScroll);
+        RunOnDedicatedThread("row details one key", RunRowDetailsOneKey);
+        RunOnDedicatedThread("row details bars", RunRowDetailsBars);
+        RunOnDedicatedThread("row details divider", RunRowDetailsDivider);
     }
 
     private static DisplayParserRule TableRule(string columns, params DisplayParserStage[] previous) => new()

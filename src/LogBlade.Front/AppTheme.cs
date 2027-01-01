@@ -483,6 +483,7 @@ internal static class AppTheme
                 NativeMethods.EM_SETBKGNDCOLOR,
                 IntPtr.Zero,
                 new IntPtr(ControlColor));
+            RichEditText.SetTextColor(hwnd, TextColor);
         }
         else if (className.Equals(NativeMethods.TOOLTIPS_CLASS, StringComparison.OrdinalIgnoreCase))
         {

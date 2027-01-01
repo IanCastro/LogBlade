@@ -483,6 +483,7 @@ internal static partial class Program
 
         void CheckColumnLists()
         {
+            const int MessageTextId = 0xFFFF;
             string folder = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "logblade-lists-" + Guid.NewGuid().ToString("N"));
             ColumnListStore store = ColumnListStore.ForRules(System.IO.Path.Combine(folder, "parser-rules.json"));
             DisplayParserRule? savedRule = null;
@@ -544,12 +545,31 @@ internal static partial class Program
                         Click(Child(102));
                         AssertEqual("a second list is empty", NativeMethods.GetWindowTextLengthW(Child(105)), 0);
                         AssertEqual("the second list has a name", ReadWindowText(Child(104)), "New list");
-                        NativeMethods.SendMessageW(Child(101), NativeMethods.CB_SETCURSEL, IntPtr.Zero, IntPtr.Zero);
-                        NativeMethods.SendMessageW(lists, NativeMethods.WM_COMMAND,
-                            new IntPtr((NativeMethods.CBN_SELCHANGE << 16) | 101), Child(101));
+                        ShowFirstList();
                         AssertEqual("the first list keeps its name", ReadWindowText(Child(104)), "FIX");
                         AssertEqual("the first list keeps its text", NativeMethods.GetWindowTextLengthW(Child(105)), longText.Length);
                         AssertEqual("nothing is written before Save", System.IO.File.Exists(store.FilePath), false);
+                        NativeMethods.PostMessageW(Child(NativeMethods.IDOK), NativeMethods.BM_CLICK, IntPtr.Zero, IntPtr.Zero);
+                    },
+                    () =>
+                    {
+                        // Windows shows the message only after the queue is empty, and this step is still in it.
+                        IntPtr error = FindDialog(lists, visible: false);
+                        string message = ReadWindowText(NativeMethods.GetDlgItem(error, MessageTextId));
+                        NativeMethods.SendMessageW(error, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+                        AssertEqual("an empty list shows an error", message, "New list. Add at least one column, as key=name.");
+                    },
+                    // The window asks for its focus back after the message is closed, and that request is behind this step.
+                    () => { },
+                    () =>
+                    {
+                        AssertEqual("the error is closed", FindDialog(lists, visible: false), IntPtr.Zero);
+                        AssertEqual("an empty list keeps the lists window open", NativeMethods.IsWindow(lists), true);
+                        AssertEqual("an empty list is not saved", System.IO.File.Exists(store.FilePath), false);
+                        AssertEqual("the empty list is shown", ReadWindowText(Child(104)), "New list");
+                        AssertEqual("the columns are ready to be written", NativeMethods.GetFocus(), Child(105));
+                        NativeMethods.SetWindowTextW(Child(105), "54=Side");
+                        ShowFirstList();
                         Click(Child(NativeMethods.IDOK));
                     },
                     () =>
@@ -623,6 +643,13 @@ internal static partial class Program
             }
 
             static void Click(IntPtr button) => NativeMethods.SendMessageW(button, NativeMethods.BM_CLICK, IntPtr.Zero, IntPtr.Zero);
+            void ShowFirstList()
+            {
+                NativeMethods.SendMessageW(Child(101), NativeMethods.CB_SETCURSEL, IntPtr.Zero, IntPtr.Zero);
+                NativeMethods.SendMessageW(lists, NativeMethods.WM_COMMAND,
+                    new IntPtr((NativeMethods.CBN_SELCHANGE << 16) | 101), Child(101));
+            }
+
             void SelectList(int index)
             {
                 IntPtr combo = Handle(editor, "_columnListCombo");

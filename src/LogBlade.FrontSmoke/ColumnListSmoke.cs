@@ -68,7 +68,9 @@ internal static partial class Program
         ColumnList fix = ColumnList.Create("FIX") with { Definitions = "35=MsgType" };
         Check("Name is required.", fix, ColumnList.Create(" "));
         Check("There is already a list named \"fix\".", fix, ColumnList.Create("fix "));
-        Check("Bad. Line 1: write the column as key=name.", fix, ColumnList.Create("Bad") with { Definitions = "MsgType" });
+        Check("Empty. Add at least one column, as key=name.", fix, ColumnList.Create("Empty"));
+        Check("Blank. Add at least one column, as key=name.", fix, ColumnList.Create("Blank") with { Definitions = " \r\n\r\n  " });
+        Check("Bad. Line 1: write the column as key=name, or add values below it.", fix, ColumnList.Create("Bad") with { Definitions = "MsgType" });
 
         void Check(string expected, params ColumnList[] lists)
         {

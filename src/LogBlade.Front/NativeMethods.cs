@@ -28,6 +28,7 @@ internal static class NativeMethods
     public const int ES_AUTOVSCROLL = 0x0040;
     public const int ES_MULTILINE = 0x0004;
     public const int ES_READONLY = 0x0800;
+    public const int ES_NOOLEDRAGDROP = 0x0008;
     public const uint EM_SETREADONLY = 0x00CF;
     public const int ES_WANTRETURN = 0x1000;
     public const int BS_AUTOCHECKBOX = 0x00000003;
@@ -54,14 +55,18 @@ internal static class NativeMethods
     public const int SW_SHOWDEFAULT = 10;
     public const uint WPF_RESTORETOMAXIMIZED = 0x0002;
     public const uint MONITOR_DEFAULTTONULL = 0;
+    public const uint MONITOR_DEFAULTTONEAREST = 2;
     public const int SIZE_RESTORED = 0;
     public const int SIZE_MINIMIZED = 1;
     public const int SIZE_MAXIMIZED = 2;
     public const int SM_CYHSCROLL = 3;
     public const int SM_CXVSCROLL = 2;
+    public const int SM_CXBORDER = 5;
     public const int SM_CYBORDER = 6;
     public const int SM_CXDRAG = 68;
     public const int SM_CYDRAG = 69;
+    public const int SM_CXFRAME = 32;
+    public const int SM_CXPADDEDBORDER = 92;
     public const int COLOR_SCROLLBAR = 0;
     public const int COLOR_DESKTOP = 1;
     public const int COLOR_ACTIVECAPTION = 2;
@@ -159,6 +164,9 @@ internal static class NativeMethods
     public const int WM_LBUTTONDOWN = 0x0201;
     public const int WM_LBUTTONUP = 0x0202;
     public const int WM_LBUTTONDBLCLK = 0x0203;
+    public const int WM_CAPTURECHANGED = 0x0215;
+    public const int WM_ENTERSIZEMOVE = 0x0231;
+    public const int WM_EXITSIZEMOVE = 0x0232;
     public const int WM_MOUSEWHEEL = 0x020A;
     public const int WM_MOUSEHWHEEL = 0x020E;
     public const int WH_GETMESSAGE = 3;
@@ -170,6 +178,8 @@ internal static class NativeMethods
     public const int SPI_SETHIGHCONTRAST = 0x0043;
     public const int WM_NCCREATE = 0x0081;
     public const int WM_NCDESTROY = 0x0082;
+    public const int WM_NCLBUTTONDBLCLK = 0x00A3;
+    public const int HTRIGHT = 11;
     public const int IDOK = 1;
     public const int IDCANCEL = 2;
     public const int SC_MINIMIZE = 0xF020;
@@ -207,11 +217,16 @@ internal static class NativeMethods
     public const int EM_SETBKGNDCOLOR = WM_USER + 67;
     public const int EM_SETCHARFORMAT = WM_USER + 68;
     public const int EM_SETTARGETDEVICE = WM_USER + 72;
+    public const int EM_STREAMIN = WM_USER + 73;
+    public const int EM_SETTEXTMODE = WM_USER + 89;
     public const int EM_FINDTEXTEXW = WM_USER + 124;
     public const int EM_GETSCROLLPOS = WM_USER + 221;
     public const int EM_SETSCROLLPOS = WM_USER + 222;
     public const int SCF_SELECTION = 0x0001;
     public const int SCF_ALL = 0x0004;
+    public const int TM_PLAINTEXT = 0x0001;
+    public const int SF_TEXT = 0x0001;
+    public const int SF_UNICODE = 0x0010;
     public const int FR_DOWN = 0x00000001;
     public const uint CFM_BOLD = 0x00000001;
     public const uint CFM_COLOR = 0x40000000;
@@ -301,8 +316,12 @@ internal static class NativeMethods
     public const uint MF_SEPARATOR = 0x0800;
     public const uint TPM_LEFTALIGN = 0x0000;
     public const uint TPM_TOPALIGN = 0x0000;
+    public const uint TPM_CENTERALIGN = 0x0004;
+    public const uint TPM_VCENTERALIGN = 0x0010;
+    public const uint TPM_VERTICAL = 0x0040;
     public const uint TPM_NONOTIFY = 0x0080;
     public const uint TPM_RETURNCMD = 0x0100;
+    public const uint TPM_WORKAREA = 0x10000;
     public const uint TME_HOVER = 0x00000001;
     public const uint TME_LEAVE = 0x00000002;
     public const uint TME_CANCEL = 0x80000000;
@@ -375,6 +394,7 @@ internal static class NativeMethods
     public static readonly IntPtr HWND_TOP = IntPtr.Zero;
     public const int DEFAULT_GUI_FONT = 17;
     public const int GWL_STYLE = -16;
+    public const int GWL_EXSTYLE = -20;
     public const int DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1 = 19;
     public const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
     public static readonly IntPtr IDI_APPLICATION = new(32512);
@@ -421,6 +441,17 @@ internal static class NativeMethods
 
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
         public string szFaceName;
+    }
+
+    public delegate uint EditStreamCallback(IntPtr cookie, IntPtr buffer, int size, out int read);
+
+    // richedit.h packs its structures.
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    public struct EDITSTREAM
+    {
+        public IntPtr dwCookie;
+        public uint dwError;
+        public EditStreamCallback pfnCallback;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -542,6 +573,15 @@ internal static class NativeMethods
         public byte tmStruckOut;
         public byte tmPitchAndFamily;
         public byte tmCharSet;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MONITORINFO
+    {
+        public int cbSize;
+        public RECT rcMonitor;
+        public RECT rcWork;
+        public uint dwFlags;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -877,6 +917,18 @@ internal static class NativeMethods
     public static extern IntPtr MonitorFromRect(ref RECT lprc, uint dwFlags);
 
     [DllImport("user32.dll")]
+    public static extern IntPtr MonitorFromPoint(POINT pt, uint dwFlags);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetMonitorInfoW(IntPtr hMonitor, ref MONITORINFO lpmi);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool CalculatePopupWindowPosition(
+        ref POINT anchorPoint, ref SIZE windowSize, uint flags, ref RECT excludeRect, out RECT popupWindowPosition);
+
+    [DllImport("user32.dll")]
     public static extern bool InvalidateRect(IntPtr hWnd, IntPtr lpRect, bool bErase);
 
     [DllImport("user32.dll")]
@@ -1044,6 +1096,12 @@ internal static class NativeMethods
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern IntPtr SendMessageW(IntPtr hWnd, uint Msg, IntPtr wParam, ref POINT lParam);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr SendMessageW(IntPtr hWnd, uint Msg, IntPtr wParam, ref CHARFORMATW lParam);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr SendMessageW(IntPtr hWnd, uint Msg, IntPtr wParam, ref EDITSTREAM lParam);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern IntPtr SendMessageW(IntPtr hWnd, uint Msg, out int wParam, out int lParam);

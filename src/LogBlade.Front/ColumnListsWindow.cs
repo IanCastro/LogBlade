@@ -252,7 +252,7 @@ internal sealed class ColumnListsWindow
         _nameEdit = CreateControl("EDIT", "", input | NativeMethods.WS_BORDER | NativeMethods.ES_AUTOHSCROLL, IdNameEdit);
         _definitionsHelp = new ContextHelp(hwnd, _font, "Columns",
             "One column per line, as key=name. Below it, start a line with spaces to give a value a meaning, as value=meaning. " +
-            "Example: 35=MsgType, then a line with two spaces and D=New Order Single.");
+            "A key with values does not need a name. Example: 35=MsgType, then a line with two spaces and D=New Order Single.");
         _definitionsEdit = CreateControl("EDIT", "",
             input | NativeMethods.WS_BORDER | NativeMethods.WS_VSCROLL | NativeMethods.WS_HSCROLL | NativeMethods.ES_MULTILINE |
             NativeMethods.ES_AUTOVSCROLL | NativeMethods.ES_AUTOHSCROLL | NativeMethods.ES_WANTRETURN,
@@ -343,14 +343,17 @@ internal sealed class ColumnListsWindow
             IntPtr field = _nameEdit;
             if (error is null)
             {
+                field = _definitionsEdit;
                 try
                 {
-                    ColumnDefinitions.Parse(list.Definitions);
+                    if (ColumnDefinitions.Parse(list.Definitions).IsEmpty)
+                    {
+                        error = $"{list.Name}. Add at least one column, as key=name.";
+                    }
                 }
                 catch (ArgumentException ex)
                 {
                     error = $"{list.Name}. {ex.Message}";
-                    field = _definitionsEdit;
                 }
             }
 

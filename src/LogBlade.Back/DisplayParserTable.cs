@@ -4,6 +4,9 @@ using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 
+/// <summary>One match of the Table Regex. The name and the meaning are null when the column list does not define them.</summary>
+public readonly record struct DisplayParserField(string Key, string? Name, string Value, string? Meaning);
+
 /// <summary>Splits a parsed record into the values of the columns chosen by a Table stage.</summary>
 public sealed class DisplayParserTable
 {
@@ -68,6 +71,12 @@ public sealed class DisplayParserTable
     /// <summary>The names to show. A key without a name is shown as it is.</summary>
     public IReadOnlyList<string> Columns => _columns;
 
+    /// <summary>The column list has names, also when no column of this table uses them.</summary>
+    public bool HasNames => _definitions.HasNames;
+
+    /// <summary>The column list has meanings, also when no column of this table uses them.</summary>
+    public bool HasMeanings => _definitions.HasMeanings;
+
     /// <summary>Returns null when the rule does not end with a Table stage.</summary>
     public static DisplayParserTable? Create(DisplayParserRule? rule) =>
         rule?.Stages is { Count: > 0 } stages && stages[^1].Mode == DisplayParserMode.Table
@@ -120,6 +129,27 @@ public sealed class DisplayParserTable
         }
 
         return values;
+    }
+
+    /// <summary>Returns every key of the record in its original order, including the ones that are not columns.</summary>
+    public List<DisplayParserField> GetFields(string text)
+    {
+        var fields = new List<DisplayParserField>();
+        for (Match match = _regex.Match(text); match.Success; match = match.NextMatch())
+        {
+            string key = match.Groups[_keyGroup].Value;
+            if (key.Length == 0)
+            {
+                continue;
+            }
+
+            string value = match.Groups[_valueGroup].Value;
+            string name = _definitions.GetName(key);
+            string meaning = _definitions.GetMeaning(key, value);
+            fields.Add(new DisplayParserField(key, name == key ? null : name, value, meaning == value ? null : meaning));
+        }
+
+        return fields;
     }
 
     internal static void Validate(DisplayParserStage stage) => _ = new DisplayParserTable(stage, ColumnDefinitions.Empty);

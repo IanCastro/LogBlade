@@ -116,6 +116,16 @@ internal static partial class Program
             FocusWith(NativeMethods.VK_DOWN, fullGuide);
             FocusWith(NativeMethods.VK_RETURN, content);
             AssertEqual("Enter opens the full guide", PageTitle(), "Full guide");
+            try
+            {
+                ApplyTheme(ThemeSettingsStore.LightDefinition, window);
+                AssertEqual("an open guide page has the color of the new theme", RichTextColor(content), AppTheme.TextColor);
+            }
+            finally
+            {
+                ApplyTheme(ThemeSettingsStore.DefaultDefinition, window);
+            }
+
             int narrowLineCount = EditValue(NativeMethods.EM_GETLINECOUNT);
             AssertHorizontalThreshold(content, MinimumContentWidth - 1);
             AssertEqual("narrow Full guide widths keep the same line breaks", EditValue(NativeMethods.EM_GETLINECOUNT), narrowLineCount);

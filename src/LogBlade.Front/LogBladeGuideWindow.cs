@@ -16,7 +16,6 @@ internal sealed class LogBladeGuideWindow : IDisposable
     private static readonly IntPtr s_childProcPointer = Marshal.GetFunctionPointerForDelegate(s_childProc);
     private static readonly Dictionary<IntPtr, IntPtr> s_childProcedures = new();
     private static bool s_registered;
-    private static IntPtr s_richEditModule;
 
     private readonly Action _onClosed;
     private readonly List<IntPtr> _featureLinks = new();
@@ -280,10 +279,10 @@ internal sealed class LogBladeGuideWindow : IDisposable
             _featureDescriptions.Add(description);
         }
 
-        EnsureRichEditAvailable();
+        RichEditText.EnsureAvailable();
         _contentEdit = NativeMethods.CreateWindowExW(
             0,
-            "RICHEDIT50W",
+            RichEditText.ClassName,
             string.Empty,
             NativeMethods.WS_CHILD | NativeMethods.WS_TABSTOP | NativeMethods.WS_BORDER |
             NativeMethods.WS_VSCROLL | NativeMethods.WS_HSCROLL |
@@ -375,20 +374,6 @@ internal sealed class LogBladeGuideWindow : IDisposable
             IntPtr.Zero);
     }
 
-    private static void EnsureRichEditAvailable()
-    {
-        if (s_richEditModule != IntPtr.Zero)
-        {
-            return;
-        }
-
-        s_richEditModule = NativeMethods.LoadLibraryW("Msftedit.dll");
-        if (s_richEditModule == IntPtr.Zero)
-        {
-            throw new InvalidOperationException("LoadLibraryW failed for Msftedit.dll.");
-        }
-    }
-
     private void OnCommand(IntPtr control, int notification)
     {
         if (notification != NativeMethods.BN_CLICKED)
@@ -446,7 +431,7 @@ internal sealed class LogBladeGuideWindow : IDisposable
     {
         string text = MultilineEditText.Normalize(value);
         NativeMethods.SetWindowTextW(_contentEdit, text);
-        ApplyAllTextColor();
+        RichEditText.SetTextColor(_contentEdit, AppTheme.TextColor);
 
         int searchStart = 0;
         for (int i = 0; i < headings.Count; i++)
@@ -518,36 +503,6 @@ internal sealed class LogBladeGuideWindow : IDisposable
             dwMask = NativeMethods.CFM_BOLD | NativeMethods.CFM_SIZE,
             dwEffects = NativeMethods.CFE_BOLD,
             yHeight = heightTwips,
-            szFaceName = string.Empty
-        };
-        IntPtr formatPointer = Marshal.AllocHGlobal(Marshal.SizeOf<NativeMethods.CHARFORMATW>());
-        try
-        {
-            Marshal.StructureToPtr(format, formatPointer, fDeleteOld: false);
-            NativeMethods.SendMessageW(
-                _contentEdit,
-                NativeMethods.EM_SETCHARFORMAT,
-                new IntPtr(NativeMethods.SCF_SELECTION),
-                formatPointer);
-        }
-        finally
-        {
-            Marshal.FreeHGlobal(formatPointer);
-        }
-    }
-
-    private void ApplyAllTextColor()
-    {
-        NativeMethods.SendMessageW(
-            _contentEdit,
-            NativeMethods.EM_SETSEL,
-            IntPtr.Zero,
-            new IntPtr(-1));
-        NativeMethods.CHARFORMATW format = new()
-        {
-            cbSize = (uint)Marshal.SizeOf<NativeMethods.CHARFORMATW>(),
-            dwMask = NativeMethods.CFM_COLOR,
-            crTextColor = AppTheme.TextColor,
             szFaceName = string.Empty
         };
         IntPtr formatPointer = Marshal.AllocHGlobal(Marshal.SizeOf<NativeMethods.CHARFORMATW>());

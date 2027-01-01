@@ -49,7 +49,7 @@ The detach button moves a temporary Filter and every Filter below it to another 
 
 The first branch button uses Reattach when the parent has no continuation. When both sides contain Filters, it changes to Swap with main or Swap with parent.
 Closing a branch also closes its branches below it after confirmation.
-Ctrl+W closes the entire document from the viewer, a Detached window or a configuration editor. Ctrl+Shift+W closes all LogBlade windows. Use the X or Alt+F4 on a Detached to close only that branch.
+Ctrl+W closes the entire document from the viewer, a Detached window, Row details or a configuration editor. Ctrl+Shift+W closes all LogBlade windows. Use the X or Alt+F4 on a Detached to close only that branch.
 """),
         new(
             "Navigate large and changing logs",
@@ -98,6 +98,7 @@ Hold Alt with Home or End to scroll to a horizontal edge without changing select
 
 Clicking a Filter result synchronizes the main viewer and the results above it.
 A single click selects a row or cell. In a table or the results, click a header to select a column, or the first column to select a row. Double-click starts text selection, which can be dragged across wrapped or parser-generated lines.
+In a table, double-click a parser column or press Enter to open Row details with every key of the row and its complete text. Double-click Text to select text. Row details follows the selected row. Press Enter again to move to it, Tab to move between its keys, the text button and its text, and Esc to close it. The text button hides or shows the text. Drag the bar beside it to resize the text. Double-click the right border to fit the window to its columns.
 
 Ctrl+C copies the selection. Ctrl+Shift+C includes column headers when copying from a table or Filter results. For content kept in memory, Delete removes selected source lines.
 """),
@@ -208,6 +209,7 @@ Hold Alt with Home or End to scroll to a horizontal edge without changing select
 
 Clicking a Filter result synchronizes the main viewer and the results above it.
 A single click selects a row or cell. In a table or the results, click a header to select a column, or the first column to select a row. Double-click starts text selection, which can be dragged across wrapped or parser-generated lines.
+In a table, double-click a parser column or press Enter to open Row details with every key of the row and its complete text. Double-click Text to select text. Row details follows the selected row. Press Enter again to move to it, Tab to move between its keys, the text button and its text, and Esc to close it. The text button hides or shows the text. Drag the bar beside it to resize the text. Double-click the right border to fit the window to its columns.
 
 Ctrl+C copies the selection. Ctrl+Shift+C includes column headers when copying from a table or Filter results. For content kept in memory, Delete removes selected source lines from the viewer or any Filter result. Text selections are not deleted.
 

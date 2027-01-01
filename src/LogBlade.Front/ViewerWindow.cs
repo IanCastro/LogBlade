@@ -163,7 +163,7 @@ internal sealed partial class ViewerWindow
     private const int SearchInputVisibilityButtonWidth = 24;
     private const int SearchDetachButtonWidth = 24;
     private const int SearchMoveUpButtonWidth = 24;
-    private const string SearchInputVisibilityGlyph = "\uE890";
+    internal const string SearchInputVisibilityGlyph = "\uE890";
     private const string SearchDetachGlyph = "\uE8A7";
     private const string SearchReattachGlyph = "\uE72B";
     private const string SearchSwapGlyph = "\uE8AB";
@@ -1057,7 +1057,8 @@ internal sealed partial class ViewerWindow
             boldItalicFont: _boldItalicFont,
             onUsefulPaint: OnMainPaneUsefulPaint,
             onPasteRequested: OpenClipboardText,
-            reserveMemoryEdit: ReservePaneMemoryEdit);
+            reserveMemoryEdit: ReservePaneMemoryEdit,
+            onRowDetailsRequested: OpenRowDetails);
         _mainPane.Create(_hwnd, hInstance);
         _mainPane.SetHighlightRules(_compiledHighlightRules);
         _mainPane.SetStatus("Loading file...");
@@ -1952,6 +1953,11 @@ internal sealed partial class ViewerWindow
 
                 return true;
             }
+        }
+
+        if (!control && !shift && !alt && TryHandleRowDetailsKey(message, key))
+        {
+            return true;
         }
 
         if (key is (NativeMethods.VK_UP or NativeMethods.VK_DOWN))
@@ -11766,6 +11772,7 @@ internal sealed partial class ViewerWindow
             NativeMethods.ReleaseCapture();
         }
 
+        _rowDetails?.Dispose();
         _mainPane?.Dispose();
 
         TextReferenceWindow? regexReferenceWindow = _regexReferenceWindow;

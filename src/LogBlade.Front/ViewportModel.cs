@@ -63,6 +63,14 @@ internal interface IFileOffsetViewportReader : IViewportReader
     bool TryGetRowStartOffset(long rowOrdinal, out long startOffset);
 }
 
+/// <summary>A short list whose rows are all known, unlike the lines of a log.</summary>
+internal interface IRowListViewportReader : IViewportReader
+{
+    int RowCount { get; }
+    int TopRow { get; }
+    double GetRowPercentage(int row);
+}
+
 internal interface IRowOrdinalViewportReader : IViewportReader
 {
     bool TryGetRowOrdinal(ViewportRowSelectionKey key, out long rowOrdinal);

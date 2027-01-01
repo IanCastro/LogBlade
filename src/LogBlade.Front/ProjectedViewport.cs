@@ -55,7 +55,7 @@ internal class ProjectedViewport :
     public long ConfirmedFileSize => _source.ConfirmedFileSize;
     public long TopOffset => _source.TopOffset;
     public long ViewportBytes => _source.ViewportBytes;
-    public double ScrollPercentage
+    public virtual double ScrollPercentage
     {
         get
         {
@@ -277,7 +277,7 @@ internal class ProjectedViewport :
         return CurrentRows;
     }
 
-    public IReadOnlyList<string> ReadFromPercentage(double percentage, int count)
+    public virtual IReadOnlyList<string> ReadFromPercentage(double percentage, int count)
     {
         ThrowIfDisposed();
         _visibleLines = Math.Max(1, count);
@@ -329,7 +329,7 @@ internal class ProjectedViewport :
         return CurrentRows;
     }
 
-    public void ScrollByLines(int delta, int visibleLines)
+    public virtual void ScrollByLines(int delta, int visibleLines)
     {
         ThrowIfDisposed();
         visibleLines = Math.Max(1, visibleLines);
@@ -359,7 +359,7 @@ internal class ProjectedViewport :
         }
     }
 
-    public int MovePageSelection(ViewportRowSelectionKey? focus, int focusSegment, int delta, int visibleLines)
+    public virtual int MovePageSelection(ViewportRowSelectionKey? focus, int focusSegment, int delta, int visibleLines)
     {
         ThrowIfDisposed();
         visibleLines = Math.Max(1, visibleLines);
@@ -1268,6 +1268,21 @@ internal sealed class TableProjectedViewport : ProjectedViewport, IColumnViewpor
 
     public override IReadOnlyList<string> ColumnHeaders => _headers;
     public override int TextColumnIndex => _headers.Length - 1;
+    public DisplayParserTable Table => _table;
+
+    /// <summary>Returns the complete text of a row, or null when the row is not on the screen.</summary>
+    public string? FindCurrentText(ViewportRowSelectionKey row)
+    {
+        for (int i = 0; i < CurrentRowSelectionKeys.Count; i++)
+        {
+            if (CurrentRowSelectionKeys[i] == row)
+            {
+                return CurrentRows[i];
+            }
+        }
+
+        return null;
+    }
 
     protected override IReadOnlyList<string> GetCells(LogViewportRecord record)
     {
@@ -1321,5 +1336,5 @@ internal sealed class TableProjectedViewport : ProjectedViewport, IColumnViewpor
     }
 
     // Keep the length, so positions in the cell match positions in the text.
-    private static string ToSingleLine(string text) => text.Replace('\r', ' ').Replace('\n', ' ');
+    internal static string ToSingleLine(string text) => text.Replace('\r', ' ').Replace('\n', ' ');
 }

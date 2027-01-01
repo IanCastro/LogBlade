@@ -30,7 +30,7 @@ internal static class AuxiliaryWindowRegistry
         }
     }
 
-    // The parser manager participates in shortcuts but has no uncommitted draft to resolve.
+    // The parser manager and the row details participate in shortcuts but have no uncommitted draft to resolve.
     public static void RegisterConfigurationWindow(
         IntPtr hwnd, Func<bool>? tryClose = null, Func<bool>? hasUnsavedChanges = null)
     {

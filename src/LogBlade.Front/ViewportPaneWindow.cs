@@ -35,6 +35,7 @@ internal sealed class ViewportWorkerResult
     public string? Message { get; set; }
     public IViewportReader? Reader { get; set; }
     public bool IsFileReload { get; set; }
+    public int VisibleLines { get; set; }
     public bool SelectRowAfterLoad { get; set; }
     public long SelectedOffset { get; set; }
     public int SelectionIndex { get; set; } = -1;
@@ -108,6 +109,7 @@ internal sealed class ViewportPaneWindow : IDisposable
     private readonly Action<ViewportPaneWindow>? _onStale;
     private readonly Action<ViewportPaneWindow, ViewportRowSelectionKey, long>? _onRowActivated;
     private readonly Action? _onPasteRequested;
+    private readonly Action? _onRowDetailsRequested;
     private readonly Func<MemoryEditKind, IntPtr, MemoryDocumentEdits.Request?>? _reserveMemoryEdit;
     private readonly Func<string, uint, bool>? _clipboardWriter;
     private readonly Func<uint> _getClipboardSequence;
@@ -164,6 +166,7 @@ internal sealed class ViewportPaneWindow : IDisposable
     private ViewportCopyRequest? _pendingCopy;
     private MemoryDocumentEdits.Request? _waitingMemoryEdit;
     private bool _dispatchingKeyboardCommands;
+    private bool _keepListSelectionVisible;
     private bool _keepKeyboardHorizontalOffset;
     private PendingSearchKeyboardSelection _pendingSearchKeyboardSelection;
     private long _pendingSearchKeyboardSelectionRequestId;
@@ -213,7 +216,16 @@ internal sealed class ViewportPaneWindow : IDisposable
     private int _gridAxisAnchorColumn = -1;
     private int _gridAxisFocusColumn = -1;
     private GridCellKey? _cellSelectionAnchorKey;
-    private GridCellKey? _cellSelectionFocusKey;
+    private bool _rowChosen = true;
+    private GridCellKey? _cellSelectionFocusKey
+    {
+        get;
+        set
+        {
+            field = value;
+            _rowChosen = true;
+        }
+    }
 
     public ViewportPaneWindow(
         IntPtr font,
@@ -230,7 +242,8 @@ internal sealed class ViewportPaneWindow : IDisposable
         Func<ViewportPaneWindow, int, bool>? onHostVerticalResizeHit = null,
         Func<ViewportPaneWindow, int, bool>? onHostVerticalResizeBegin = null,
         Func<string, uint, bool>? clipboardWriter = null,
-        Func<uint>? getClipboardSequence = null)
+        Func<uint>? getClipboardSequence = null,
+        Action? onRowDetailsRequested = null)
     {
         _font = font;
         _boldFont = boldFont != IntPtr.Zero ? boldFont : font;
@@ -242,6 +255,7 @@ internal sealed class ViewportPaneWindow : IDisposable
         _onStale = onStale;
         _onRowActivated = onRowActivated;
         _onPasteRequested = onPasteRequested;
+        _onRowDetailsRequested = onRowDetailsRequested;
         _reserveMemoryEdit = reserveMemoryEdit;
         _clipboardWriter = clipboardWriter;
         _getClipboardSequence = getClipboardSequence ?? NativeMethods.GetClipboardSequenceNumber;
@@ -255,6 +269,38 @@ internal sealed class ViewportPaneWindow : IDisposable
     public int VisibleDataLineCount => GetVisibleDataLineCount(_reader);
     public bool IsVisible => _isVisible;
     public bool HasSelection => HasTextSelection || _selectionSelectAllRows || _selectionRanges.Count > 0 || _cellSelectionColumns.Count > 0;
+
+    /// <summary>Runs after each message, when the reader and the selection already have their new values.</summary>
+    public Action? MessageProcessed { get; set; }
+
+    /// <summary>Changes when the pane shows the content of a changed file.</summary>
+    public int FileVersion { get; private set; }
+
+    /// <summary>False when the focus is on a visible row only because a column or everything was selected.</summary>
+    public bool FocusedRowChosen => HasTextSelection || (_rowChosen && _cellSelectionFocusKey is not null);
+
+    /// <summary>The row of the last click or key, or a visible row when only columns were chosen. Null without a selection.</summary>
+    public ViewportRowSelectionKey? FocusedRow
+    {
+        get
+        {
+            if (HasTextSelection)
+            {
+                return _textSelectionRowKey ?? (_textSelectionSegmentKey is { } segment
+                    ? new ViewportRowSelectionKey(segment.GroupKey.StartOffset, segment.GroupKey.EndOffset, 0)
+                    : null);
+            }
+
+            if (!HasSelection)
+            {
+                return null;
+            }
+
+            return _cellSelectionFocusKey?.RowKey ?? _selectionFocusKey ??
+                (TryGetCurrentRowSelection(0, out ViewportRowSelectionKey first, out _) ? first : null);
+        }
+    }
+
     public int MinimumHeightForOneDataLine
     {
         get
@@ -262,8 +308,9 @@ internal sealed class ViewportPaneWindow : IDisposable
             int requiredClientHeight = CalculateRequiredClientHeightForOneDataLine(
                 _lineHeight,
                 GetHeaderLineCount(_reader) > 0);
+            // The horizontal bar of a list is only there when it is needed. The current size below already has it then.
             int fallbackChromeHeight =
-                NativeMethods.GetSystemMetrics(NativeMethods.SM_CYHSCROLL) +
+                (_reader is IRowListViewportReader ? 0 : NativeMethods.GetSystemMetrics(NativeMethods.SM_CYHSCROLL)) +
                 (2 * NativeMethods.GetSystemMetrics(NativeMethods.SM_CYBORDER));
             if (_hwnd != IntPtr.Zero &&
                 _hasAppliedBounds &&
@@ -402,6 +449,7 @@ internal sealed class ViewportPaneWindow : IDisposable
         ResetViewportAsyncState();
         UpdateScrollBar();
         NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
+        ReportNewContent();
     }
 
     public void SetReader(
@@ -455,6 +503,16 @@ internal sealed class ViewportPaneWindow : IDisposable
         }
 
         NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
+        ReportNewContent();
+    }
+
+    // A hidden pane is not painted, so a new reader or status would not be followed by any message.
+    private void ReportNewContent()
+    {
+        if (MessageProcessed is not null)
+        {
+            NativeMethods.PostMessageW(_hwnd, NativeMethods.WM_NULL, IntPtr.Zero, IntPtr.Zero);
+        }
     }
 
     // A row has the same key with and without a table. Cells keep their meaning only while the columns are the same.
@@ -471,6 +529,7 @@ internal sealed class ViewportPaneWindow : IDisposable
         ViewportRowSelectionKey[] excluded = [.. _selectionExcludedRows];
         ViewportRowSelectionKey? anchor = _cellSelectionAnchorKey?.RowKey ?? _selectionAnchorKey;
         ViewportRowSelectionKey? focus = _cellSelectionFocusKey?.RowKey ?? _selectionFocusKey;
+        bool rowChosen = _rowChosen;
         ClearSelection(invalidate: false);
         if (!selectAllRows && ranges.Length == 0)
         {
@@ -490,6 +549,7 @@ internal sealed class ViewportPaneWindow : IDisposable
         AddAllCopyableColumns(_cellSelectionColumns, table);
         _cellSelectionAnchorKey = anchor is { } anchorRow ? new GridCellKey(anchorRow, 1) : null;
         _cellSelectionFocusKey = focus is { } focusRow ? new GridCellKey(focusRow, 1) : null;
+        _rowChosen = rowChosen;
     }
 
     public void RefreshReaderDisplayState()
@@ -556,6 +616,23 @@ internal sealed class ViewportPaneWindow : IDisposable
         }
 
         return selectedKeys.Count > 0;
+    }
+
+    /// <summary>Returns the screen position of the focused row while it is visible.</summary>
+    public bool TryGetFocusedRowBounds(out NativeMethods.RECT bounds)
+    {
+        bounds = default;
+        if (!TryFindCurrentRowIndex(FocusedRow, out int rowIndex))
+        {
+            return false;
+        }
+
+        NativeMethods.GetClientRect(_hwnd, out NativeMethods.RECT client);
+        NativeMethods.POINT origin = default;
+        NativeMethods.ClientToScreen(_hwnd, ref origin);
+        int top = origin.y + ((GetHeaderLineCount(_reader) + rowIndex) * _lineHeight);
+        bounds = new NativeMethods.RECT { left = origin.x, top = top, right = origin.x + client.right, bottom = top + _lineHeight };
+        return true;
     }
 
     public bool TryGetFirstVisibleSourceOffset(out long sourceOffset)
@@ -900,6 +977,7 @@ internal sealed class ViewportPaneWindow : IDisposable
                 KeyboardOrder = request.KeyboardOrder,
                 SynchronizationOrder = request.SynchronizationOrder,
                 IsFileReload = request.Kind is ViewportRequestKind.RefreshTailIfAtEnd or ViewportRequestKind.ReloadAfterFileChange,
+                VisibleLines = request.VisibleLines,
                 SelectRowAfterLoad = request.SelectRowAfterLoad,
                 SelectedOffset = request.RequestedOffset
             };
@@ -1054,6 +1132,11 @@ internal sealed class ViewportPaneWindow : IDisposable
         {
             _reader?.Dispose();
             _reader = result.Reader!;
+            if (result.IsFileReload)
+            {
+                FileVersion++;
+            }
+
             ReplaceHighlightStyleCache(result.HighlightStyleCache);
             ResumeTailFollowIfAtEnd();
             UpdateScrollBar();
@@ -1072,6 +1155,12 @@ internal sealed class ViewportPaneWindow : IDisposable
             {
                 _keyboardActivationOrder = previousOrder;
             }
+
+            if (_reader is IRowListViewportReader list)
+            {
+                SettleList(list, result.VisibleLines, appliedSelection);
+            }
+
             NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
         }
         else
@@ -1112,11 +1201,49 @@ internal sealed class ViewportPaneWindow : IDisposable
         QueuePendingTailRefreshIfReady();
     }
 
+    // The next key that waits needs the final columns, bars and number of lines.
+    private void SettleList(IRowListViewportReader list, int requestedLines, bool selected)
+    {
+        _keepListSelectionVisible = selected;
+        if (requestedLines != VisibleDataLineCount)
+        {
+            ReadListRows(list, requestedLines);
+            UpdateScrollBar();
+        }
+
+        MessageProcessed?.Invoke();
+        _keepListSelectionVisible = false;
+
+        // A column that became wider moves the next ones to the side.
+        if (selected && !_keepKeyboardHorizontalOffset && _cellSelectionFocusKey is { } cell)
+        {
+            EnsureGridColumnVisible(cell.ColumnIndex);
+        }
+    }
+
+    // A list is in memory. Another request would cancel the keys that wait.
+    private void ReadListRows(IRowListViewportReader list, int previousLines)
+    {
+        int lines = VisibleDataLineCount;
+        long top = list.TopRow;
+        if (top > 0 && top + previousLines >= list.RowCount)
+        {
+            top = Math.Max(0, list.RowCount - lines);
+        }
+
+        if (_keepListSelectionVisible && TryFindCurrentRowIndex(_cellSelectionFocusKey?.RowKey, out int index))
+        {
+            top = ProjectedViewport.GetNearestTopRowOrdinal(top, list.TopRow + index, lines);
+        }
+
+        list.ReadFromPercentage(list.GetRowPercentage((int)top), lines);
+    }
+
     private void OnSize()
     {
         int previousVisibleDataLineCount = VisibleDataLineCount;
         UpdateScrollBar();
-        if (_reader is not null &&
+        if (_reader is not null and not IRowListViewportReader &&
             _reader.HasContent &&
             VisibleDataLineCount != previousVisibleDataLineCount)
         {
@@ -1216,7 +1343,9 @@ internal sealed class ViewportPaneWindow : IDisposable
             if (NativeMethods.GetScrollInfo(_hwnd, NativeMethods.SB_VERT, ref si))
             {
                 trackPos = si.nTrackPos;
-                trackPercentage = ScrollTrackPositionToPercentage(trackPos, si);
+                trackPercentage = _reader is IRowListViewportReader list
+                    ? list.GetRowPercentage(trackPos)
+                    : ScrollTrackPositionToPercentage(trackPos, si);
             }
         }
 
@@ -1388,10 +1517,39 @@ internal sealed class ViewportPaneWindow : IDisposable
             return;
         }
 
-        if (BeginTextSelectionFromDoubleClick(x, y))
+        if (TryRequestRowDetails(x, y) || BeginTextSelectionFromDoubleClick(x, y))
         {
             return;
         }
+    }
+
+    // In Text, a double click still selects a word.
+    private bool TryRequestRowDetails(int x, int y)
+    {
+        int rowIndex = GetDataRowIndexFromY(y, clamp: false);
+        if (_onRowDetailsRequested is null || _reader is not TableProjectedViewport || IsControlKeyDown() || IsShiftKeyDown() ||
+            !TryGetCurrentRowSelection(rowIndex, out ViewportRowSelectionKey rowKey, out _))
+        {
+            return false;
+        }
+
+        if (IsFixedColumnHit(x))
+        {
+            ClearTextSelection(invalidate: true);
+            SelectSingleGridRow(rowIndex, rowKey);
+        }
+        else if (TryHitTestGridCell(x, y, out _, out int column) && !IsTextColumn(column))
+        {
+            ClearTextSelection(invalidate: true);
+            SelectSingleGridCell(rowIndex, column, activate: false, ensureColumnVisible: false);
+        }
+        else
+        {
+            return false;
+        }
+
+        _onRowDetailsRequested();
+        return true;
     }
 
     private void OnFocusChanged(bool hasFocus)
@@ -2655,6 +2813,7 @@ internal sealed class ViewportPaneWindow : IDisposable
             _cellSelectionFocusDataIndex = 0;
             _cellSelectionAnchorKey = new GridCellKey(rowKey, columnIndex);
             _cellSelectionFocusKey = new GridCellKey(rowKey, columnIndex);
+            _rowChosen = false;
         }
 
         _gridAxisAnchorColumn = anchorColumn;
@@ -5314,6 +5473,7 @@ internal sealed class ViewportPaneWindow : IDisposable
             _cellSelectionAnchorKey = new GridCellKey(rowKey, 1);
             ViewportRowSelectionKey focusRowKey = GetCurrentRowSelectionKey(_cellSelectionFocusDataIndex) ?? rowKey;
             _cellSelectionFocusKey = new GridCellKey(focusRowKey, columnCount - 1);
+            _rowChosen = false;
         }
 
         if (_hwnd != IntPtr.Zero)
@@ -6280,7 +6440,7 @@ internal sealed class ViewportPaneWindow : IDisposable
         return Math.Max(1, contentMin);
     }
 
-    private int GetGridColumnWidthCharsForTextLength(int textLength)
+    internal int GetGridColumnWidthCharsForTextLength(int textLength)
     {
         int requiredWidthPx = (Math.Max(0, textLength) * _charWidth) + (GridCellPaddingPx * 2);
         return PixelsToColumnWidthChars(requiredWidthPx);
@@ -6859,6 +7019,41 @@ internal sealed class ViewportPaneWindow : IDisposable
         return text.Substring(start, count);
     }
 
+    private void SetVisibleSize(int width, int height)
+    {
+        _visibleLineCount = Math.Max(1, height / _lineHeight);
+        _visibleColumnCount = Math.Max(1, width / _charWidth);
+    }
+
+    // Each bar takes room from the other one, so the current bars cannot decide which ones are needed.
+    private void FitListToBars(IRowListViewportReader list)
+    {
+        int previousLines = VisibleDataLineCount;
+        NativeMethods.GetWindowRect(_hwnd, out NativeMethods.RECT bounds);
+        int width = GetRectWidth(bounds) - (2 * NativeMethods.GetSystemMetrics(NativeMethods.SM_CXBORDER));
+        int height = GetRectHeight(bounds) - (2 * NativeMethods.GetSystemMetrics(NativeMethods.SM_CYBORDER));
+        int heightWithBar = height - NativeMethods.GetSystemMetrics(NativeMethods.SM_CYHSCROLL);
+        bool hadHorizontal = (NativeMethods.GetWindowLongPtrW(_hwnd, NativeMethods.GWL_STYLE).ToInt64() & NativeMethods.WS_HSCROLL) != 0;
+        SetVisibleSize(width, hadHorizontal ? heightWithBar : height);
+        int linesWithPreviousBar = VisibleDataLineCount;
+
+        SetVisibleSize(width, height);
+        int widthWithBar = width - NativeMethods.GetSystemMetrics(NativeMethods.SM_CXVSCROLL);
+        bool vertical = list.RowCount > VisibleDataLineCount;
+        SetVisibleSize(vertical ? widthWithBar : width, height);
+        if (GetContentWidthChars() > GetHorizontalVisibleColumnCount())
+        {
+            SetVisibleSize(width, heightWithBar);
+            vertical = list.RowCount > VisibleDataLineCount;
+            SetVisibleSize(vertical ? widthWithBar : width, heightWithBar);
+        }
+
+        if (VisibleDataLineCount != previousLines)
+        {
+            ReadListRows(list, linesWithPreviousBar);
+        }
+    }
+
     private void UpdateScrollBar()
     {
         if (_hwnd == IntPtr.Zero)
@@ -6866,9 +7061,16 @@ internal sealed class ViewportPaneWindow : IDisposable
             return;
         }
 
-        NativeMethods.GetClientRect(_hwnd, out NativeMethods.RECT clientRect);
-        _visibleLineCount = Math.Max(1, GetRectHeight(clientRect) / _lineHeight);
-        _visibleColumnCount = Math.Max(1, GetRectWidth(clientRect) / _charWidth);
+        var list = _reader as IRowListViewportReader;
+        if (list is null)
+        {
+            NativeMethods.GetClientRect(_hwnd, out NativeMethods.RECT clientRect);
+            SetVisibleSize(GetRectWidth(clientRect), GetRectHeight(clientRect));
+        }
+        else
+        {
+            FitListToBars(list);
+        }
 
         int contentWidthChars = GetContentWidthChars();
         int horizontalVisibleColumns = GetHorizontalVisibleColumnCount();
@@ -6879,11 +7081,27 @@ internal sealed class ViewportPaneWindow : IDisposable
             cbSize = (uint)Marshal.SizeOf<NativeMethods.SCROLLINFO>(),
             fMask = NativeMethods.SIF_RANGE | NativeMethods.SIF_PAGE | NativeMethods.SIF_POS,
             nMin = 0,
-            nMax = contentWidthChars,
+            nMax = list is null ? contentWidthChars : contentWidthChars - 1,
             nPage = (uint)Math.Max(1, Math.Min(contentWidthChars, horizontalVisibleColumns)),
             nPos = _xOffsetChars
         };
         NativeMethods.SetScrollInfo(_hwnd, NativeMethods.SB_HORZ, ref horizontal, true);
+
+        // The bars of a list have its real size and are hidden when everything fits.
+        if (list is not null)
+        {
+            NativeMethods.SCROLLINFO rows = new()
+            {
+                cbSize = (uint)Marshal.SizeOf<NativeMethods.SCROLLINFO>(),
+                fMask = NativeMethods.SIF_RANGE | NativeMethods.SIF_PAGE | NativeMethods.SIF_POS,
+                nMin = 0,
+                nMax = Math.Max(0, list.RowCount - 1),
+                nPage = (uint)VisibleDataLineCount,
+                nPos = list.TopRow
+            };
+            NativeMethods.SetScrollInfo(_hwnd, NativeMethods.SB_VERT, ref rows, true);
+            return;
+        }
 
         if (_reader is null || !_reader.HasContent)
         {
@@ -7010,6 +7228,13 @@ internal sealed class ViewportPaneWindow : IDisposable
     }
 
     private static IntPtr WindowProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
+    {
+        IntPtr result = ProcessMessage(hwnd, msg, wParam, lParam);
+        FromHandle(hwnd)?.MessageProcessed?.Invoke();
+        return result;
+    }
+
+    private static IntPtr ProcessMessage(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
     {
         if (msg == NativeMethods.WM_NCCREATE)
         {

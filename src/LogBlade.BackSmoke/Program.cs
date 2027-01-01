@@ -66,6 +66,7 @@ internal static class Program
             RunDisplayParserRegexReplaceInvalidRegexValidation();
             RunDisplayParserRegexReplaceInvalidReplacementEscapeValidation();
             RunDisplayParserTableValues();
+            RunDisplayParserTableFields();
             RunDisplayParserTableRepeatedKeyMemory();
             RunDisplayParserTableKeepsText();
             RunDisplayParserTablePreview();
@@ -3790,6 +3791,25 @@ internal static class Program
         DisplayParserTable zeroLength = DisplayParserTable.Create(
             ParserRule(TableStage("a, A", "(?<Key>[a-zA-Z]*)(=(?<Value>[0-9]+))?")))!;
         AssertSequence("table accepts empty matches and missing values", zeroLength.GetValues("a=1 A - a=2"), "1; 2", "");
+        AssertSequence("fields without a key are ignored",
+            zeroLength.GetFields("a=1 A - a=2").Select(field => field.Key + "=" + field.Value).ToArray(), "a=1", "A=", "a=2");
+    }
+
+    private static void RunDisplayParserTableFields()
+    {
+        DisplayParserStage stage = TableStage("35");
+        stage.ColumnDefinitions = "35=Type\n  D=New order\n448=Party";
+        DisplayParserTable table = DisplayParserTable.Create(ParserRule(stage))!;
+        AssertEqual("every key is read in the order of the record, including repeated ones and the ones that are not columns",
+            table.GetFields("8=FIX|35=D|448=A|448=|35=8|").SequenceEqual(
+            [
+                new("8", null, "FIX", null),
+                new("35", "Type", "D", "New order"),
+                new("448", "Party", "A", null),
+                new("448", "Party", "", null),
+                new("35", "Type", "8", null)
+            ]), true);
+        AssertEqual("a line without pairs has no fields", table.GetFields("Connected").Count, 0);
     }
 
     private static void RunDisplayParserTableRepeatedKeyMemory()
@@ -3877,8 +3897,22 @@ internal static class Program
         AssertEqual("an empty meaning keeps the value", definitions.GetMeaning("54", "2"), "2");
         AssertEqual("empty definitions are valid", ColumnDefinitions.Parse(null).GetName("35"), "35");
 
-        Reject("Line 2: write the column", "35=MsgType\nSymbol");
-        Reject("Line 1: write the column", "=MsgType");
+        // A key without a name is useful only for its values.
+        definitions = ColumnDefinitions.Parse("MsgType\r\n D=New Order Single\r\n 8=Execution Report\r\n\r\nSide \n 1=Buy");
+        AssertEqual("a key alone has no name", definitions.GetName("MsgType"), "MsgType");
+        AssertEqual("a key alone gives its values a meaning", definitions.GetMeaning("MsgType", "8"), "Execution Report");
+        AssertEqual("spaces after a key alone are ignored", definitions.GetMeaning("Side", "1"), "Buy");
+        Reject("Line 2: write the column as key=name, or add values below it.", "35=MsgType\nSymbol");
+        Reject("Line 2: write the column as key=name, or add values below it.", "\nSymbol\n\nSide\n 1=Buy");
+        Reject("Line 1: write the column as key=name, or add values below it.", "Symbol\n54");
+        Reject("Line 3: key \"Side\" is repeated", "Side\n 1=Buy\nSide\n 2=Sell");
+        Reject("Line 1: write the column as key=name.", "=MsgType");
+
+        AssertDefined("no list", null, names: false, meanings: false);
+        AssertDefined("names", "35=MsgType\n55=Symbol", names: true, meanings: false);
+        AssertDefined("meanings", "MsgType\n D=New Order Single\n54=\n 1=Buy", names: false, meanings: true);
+        AssertDefined("names and meanings", text, names: true, meanings: true);
+        AssertDefined("the same texts", "35=35\n D=D\n 8=", names: false, meanings: false);
         Reject("Line 2: write the value", "35=MsgType\n  New Order Single");
         Reject("Line 2: a value must be below a column", "\n  D=New Order Single");
         Reject("Line 3: key \"35\" is repeated", "35=MsgType\n55=Symbol\n35=Type");
@@ -3899,6 +3933,14 @@ internal static class Program
         table = DisplayParserTable.Create(ParserRule(stage))!;
         AssertSequence("an invalid list shows the keys", table.Columns, "35", "447", "55");
         AssertSequence("an invalid list shows the values", table.GetValues("35=D|"), "D", "", "");
+
+        static void AssertDefined(string label, string? text, bool names, bool meanings)
+        {
+            DisplayParserStage stage = TableStage("35, 55");
+            stage.ColumnDefinitions = text;
+            DisplayParserTable table = DisplayParserTable.Create(ParserRule(stage))!.WithColumns([1]);
+            AssertEqual("defined by " + label, (table.HasNames, table.HasMeanings), (names, meanings));
+        }
 
         static void Reject(string expected, string text)
         {
