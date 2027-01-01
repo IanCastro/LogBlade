@@ -243,7 +243,7 @@ internal sealed class LogBladeGuideWindow : IDisposable
         _pageTitle = CreateStatic(hInstance, LogBladeGuideContent.PageTitle);
         NativeMethods.SendMessageW(_pageTitle, NativeMethods.WM_SETFONT, _headingFont, new IntPtr(1));
         _featureList = NativeMethods.CreateWindowExW(
-            0, FeatureListClassName, string.Empty,
+            NativeMethods.WS_EX_CONTROLPARENT, FeatureListClassName, string.Empty,
             NativeMethods.WS_CHILD | NativeMethods.WS_CLIPCHILDREN | NativeMethods.WS_VSCROLL,
             0, 0, 1, 1, hwnd, IntPtr.Zero, hInstance, IntPtr.Zero);
         if (_featureList == IntPtr.Zero)
@@ -313,6 +313,8 @@ internal sealed class LogBladeGuideWindow : IDisposable
         NativeMethods.SendMessageW(_openFullGuideLink, NativeMethods.WM_SETFONT, _linkFont, new IntPtr(1));
         NativeMethods.SendMessageW(_closeButton, NativeMethods.WM_SETFONT, font, new IntPtr(1));
 
+        // The guide also uses Enter and Esc to select text, so it attaches its own keys later.
+        WindowKeys.Attach(hwnd);
         foreach (IntPtr child in GetAllFocusableControls())
         {
             AttachChildSubclass(child);
@@ -848,30 +850,6 @@ internal sealed class LogBladeGuideWindow : IDisposable
         return AppTheme.SurfaceBrush;
     }
 
-    private void FocusNext(IntPtr current, bool reverse)
-    {
-        IReadOnlyList<IntPtr> controls = GetVisibleFocusableControls();
-        if (controls.Count == 0)
-        {
-            return;
-        }
-
-        int currentIndex = -1;
-        for (int i = 0; i < controls.Count; i++)
-        {
-            if (controls[i] == current)
-            {
-                currentIndex = i;
-                break;
-            }
-        }
-
-        int nextIndex = currentIndex < 0
-            ? 0
-            : (currentIndex + (reverse ? -1 : 1) + controls.Count) % controls.Count;
-        FocusFromKeyboard(controls[nextIndex]);
-    }
-
     private bool TryHandleGuideTextKey(int key, bool repeated)
     {
         if (key == NativeMethods.VK_RETURN && !HasNavigationModifier())
@@ -957,7 +935,7 @@ internal sealed class LogBladeGuideWindow : IDisposable
 
         if (key == NativeMethods.VK_RETURN)
         {
-            if (control == _contentEdit)
+            if (!IsLink(control))
             {
                 return false;
             }
@@ -1050,25 +1028,6 @@ internal sealed class LogBladeGuideWindow : IDisposable
         controls.Add(_backButton);
         controls.Add(_openFullGuideLink);
         controls.Add(_closeButton);
-        return controls;
-    }
-
-    private IReadOnlyList<IntPtr> GetVisibleFocusableControls()
-    {
-        List<IntPtr> controls = new();
-        if (_page == GuidePage.KeyFeatures)
-        {
-            controls.AddRange(_featureLinks);
-            controls.Add(_openFullGuideLink);
-        }
-        else
-        {
-            controls.Add(_contentEdit);
-            controls.Add(_backButton);
-        }
-
-        controls.Add(_closeButton);
-        controls.RemoveAll(control => !CanFocus(control));
         return controls;
     }
 
@@ -1203,13 +1162,6 @@ internal sealed class LogBladeGuideWindow : IDisposable
                 return IntPtr.Zero;
             }
 
-            if (key == NativeMethods.VK_TAB && window is not null)
-            {
-                window._selectingGuideText = false;
-                window.FocusNext(hwnd, IsKeyDown(NativeMethods.VK_SHIFT));
-                return IntPtr.Zero;
-            }
-
             if (key == NativeMethods.VK_SPACE && window?.IsLink(hwnd) == true)
             {
                 NativeMethods.PostMessageW(
@@ -1217,16 +1169,6 @@ internal sealed class LogBladeGuideWindow : IDisposable
                     NativeMethods.WM_COMMAND,
                     IntPtr.Zero,
                     hwnd);
-                return IntPtr.Zero;
-            }
-
-            if (key == NativeMethods.VK_ESCAPE && window is not null)
-            {
-                NativeMethods.PostMessageW(
-                    window._hwnd,
-                    NativeMethods.WM_CLOSE,
-                    IntPtr.Zero,
-                    IntPtr.Zero);
                 return IntPtr.Zero;
             }
 

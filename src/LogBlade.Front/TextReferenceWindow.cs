@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Runtime.InteropServices;
 
 internal sealed class TextReferenceWindow : IDisposable
@@ -9,9 +8,6 @@ internal sealed class TextReferenceWindow : IDisposable
     private const string WindowClassName = "LogBladeTextReferenceWindow";
 
     private static readonly NativeMethods.WindowProc s_wndProc = WindowProc;
-    private static readonly NativeMethods.WindowProc s_childProc = ChildProc;
-    private static readonly IntPtr s_childProcPointer = Marshal.GetFunctionPointerForDelegate(s_childProc);
-    private static readonly Dictionary<IntPtr, ChildSubclass> s_childSubclasses = new();
     private static bool s_registered;
 
     private readonly string _title;
@@ -229,8 +225,8 @@ internal sealed class TextReferenceWindow : IDisposable
 
         NativeMethods.SendMessageW(_referenceEdit, NativeMethods.WM_SETFONT, font, new IntPtr(1));
         NativeMethods.SendMessageW(_closeButton, NativeMethods.WM_SETFONT, font, new IntPtr(1));
-        AttachChildSubclass(_referenceEdit, _closeButton, selectAll: true, closeOnEnter: false);
-        AttachChildSubclass(_closeButton, _referenceEdit, selectAll: false, closeOnEnter: true);
+        EditControlShortcuts.AttachSelectAll(_referenceEdit);
+        WindowKeys.Attach(hwnd);
         Layout();
     }
 
@@ -290,87 +286,4 @@ internal sealed class TextReferenceWindow : IDisposable
 
         _onClosed();
     }
-
-    private static void AttachChildSubclass(
-        IntPtr hwnd,
-        IntPtr tabTarget,
-        bool selectAll,
-        bool closeOnEnter)
-    {
-        IntPtr originalProc = NativeMethods.SetWindowLongPtrW(
-            hwnd,
-            NativeMethods.GWLP_WNDPROC,
-            s_childProcPointer);
-        lock (s_childSubclasses)
-        {
-            s_childSubclasses[hwnd] = new ChildSubclass(
-                originalProc,
-                tabTarget,
-                selectAll,
-                closeOnEnter);
-        }
-    }
-
-    private static IntPtr ChildProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
-    {
-        ChildSubclass subclass;
-        lock (s_childSubclasses)
-        {
-            if (!s_childSubclasses.TryGetValue(hwnd, out subclass))
-            {
-                return NativeMethods.DefWindowProcW(hwnd, msg, wParam, lParam);
-            }
-        }
-
-        if (msg == NativeMethods.WM_KEYDOWN)
-        {
-            int key = wParam.ToInt32();
-            if (key == NativeMethods.VK_TAB)
-            {
-                AppTheme.ShowKeyboardFocusCues(NativeMethods.GetParent(hwnd));
-                NativeMethods.SetFocus(subclass.TabTarget);
-                return IntPtr.Zero;
-            }
-
-            if (key == NativeMethods.VK_ESCAPE ||
-                (subclass.CloseOnEnter && key == NativeMethods.VK_RETURN))
-            {
-                NativeMethods.PostMessageW(
-                    NativeMethods.GetParent(hwnd),
-                    NativeMethods.WM_CLOSE,
-                    IntPtr.Zero,
-                    IntPtr.Zero);
-                return IntPtr.Zero;
-            }
-
-            if (subclass.SelectAll && key == NativeMethods.VK_A && IsControlKeyDown())
-            {
-                NativeMethods.SendMessageW(hwnd, NativeMethods.EM_SETSEL, IntPtr.Zero, new IntPtr(-1));
-                return IntPtr.Zero;
-            }
-        }
-
-        if (msg == NativeMethods.WM_NCDESTROY)
-        {
-            lock (s_childSubclasses)
-            {
-                s_childSubclasses.Remove(hwnd);
-            }
-
-            NativeMethods.SetWindowLongPtrW(hwnd, NativeMethods.GWLP_WNDPROC, subclass.OriginalProc);
-        }
-
-        return subclass.OriginalProc == IntPtr.Zero
-            ? NativeMethods.DefWindowProcW(hwnd, msg, wParam, lParam)
-            : NativeMethods.CallWindowProcW(subclass.OriginalProc, hwnd, msg, wParam, lParam);
-    }
-
-    private static bool IsControlKeyDown() =>
-        (NativeMethods.GetKeyState(NativeMethods.VK_CONTROL) & unchecked((short)0x8000)) != 0;
-
-    private readonly record struct ChildSubclass(
-        IntPtr OriginalProc,
-        IntPtr TabTarget,
-        bool SelectAll,
-        bool CloseOnEnter);
 }

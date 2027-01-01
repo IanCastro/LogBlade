@@ -17,8 +17,8 @@ internal sealed class RowDetailsWindow : IDisposable
     private const string WindowClassName = "LogBladeRowDetailsWindow";
 
     private static readonly NativeMethods.WindowProc s_wndProc = WindowProc;
-    private static readonly NativeMethods.WindowProc s_childProc = ChildProc;
-    private static readonly IntPtr s_childProcPointer = Marshal.GetFunctionPointerForDelegate(s_childProc);
+    private static readonly NativeMethods.WindowProc s_textProc = TextProc;
+    private static readonly IntPtr s_textProcPointer = Marshal.GetFunctionPointerForDelegate(s_textProc);
     private static bool s_registered;
 
     private readonly IntPtr _font;
@@ -33,9 +33,7 @@ internal sealed class RowDetailsWindow : IDisposable
     private IntPtr _textButton;
     private IntPtr _textLabel;
     private ContextHelp? _textButtonHelp;
-    private IntPtr _fieldsProc;
     private IntPtr _textProc;
-    private IntPtr _buttonProc;
     private IntPtr _lastFocus;
     private GCHandle _selfHandle;
     private DisplayParserTable? _table;
@@ -94,8 +92,6 @@ internal sealed class RowDetailsWindow : IDisposable
                 (2 * NativeMethods.GetSystemMetrics(NativeMethods.SM_CXBORDER)) + NativeMethods.GetSystemMetrics(NativeMethods.SM_CXVSCROLL);
         }
     }
-
-    private IntPtr[] TabOrder => TextHidden ? [_fieldsPane.Hwnd, _textButton] : [_fieldsPane.Hwnd, _textButton, _textEdit];
 
     // The control counts a line break as one position.
     private string ShownText => (_text ?? string.Empty).Replace("\r\n", "\n").Replace('\r', '\n').Replace('\0', ' ');
@@ -431,7 +427,7 @@ internal sealed class RowDetailsWindow : IDisposable
                     self._lastFocus = NativeMethods.GetFocus();
                     break;
                 case NativeMethods.WM_SETFOCUS:
-                    NativeMethods.SetFocus(self.TabOrder.Contains(self._lastFocus) ? self._lastFocus : self._fieldsPane.Hwnd);
+                    NativeMethods.SetFocus(NativeMethods.IsChild(hwnd, self._lastFocus) ? self._lastFocus : self._fieldsPane.Hwnd);
                     return IntPtr.Zero;
                 case NativeMethods.WM_DESTROY:
                     self._textButtonHelp?.Dispose();
@@ -454,6 +450,28 @@ internal sealed class RowDetailsWindow : IDisposable
     {
         IntPtr hInstance = NativeMethods.GetModuleHandleW(null);
         _fieldsPane.Create(hwnd, hInstance);
+        _textLabel = NativeMethods.CreateWindowExW(
+            0, "STATIC", "Text",
+            NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.SS_CENTERIMAGE,
+            0, 0, 1, 1, hwnd, IntPtr.Zero, hInstance, IntPtr.Zero);
+        _textButton = NativeMethods.CreateWindowExW(
+            0, "BUTTON", ViewerWindow.SearchInputVisibilityGlyph,
+            NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_TABSTOP |
+                NativeMethods.BS_AUTOCHECKBOX | NativeMethods.BS_PUSHLIKE,
+            0, 0, 1, 1, hwnd, IntPtr.Zero, hInstance, IntPtr.Zero);
+        if (_textLabel == IntPtr.Zero || _textButton == IntPtr.Zero)
+        {
+            throw new InvalidOperationException("CreateWindowExW failed for the text bar of the row details.");
+        }
+
+        NativeMethods.SendMessageW(_textLabel, NativeMethods.WM_SETFONT, _font, new IntPtr(1));
+        NativeMethods.SendMessageW(_textButton, NativeMethods.WM_SETFONT, _buttonFont, new IntPtr(1));
+        NativeMethods.SendMessageW(_textButton, NativeMethods.BM_SETCHECK, new IntPtr(TextHidden ? 0 : 1), IntPtr.Zero);
+        _textButtonHelp = new ContextHelp(hwnd, _textButton, _ =>
+        {
+            NativeMethods.GetWindowRect(_textButton, out NativeMethods.RECT button);
+            return new ContextHelp.Tip(TextHidden ? "Show text" : "Hide text", button.left, button.bottom);
+        });
         RichEditText.EnsureAvailable();
         _textEdit = NativeMethods.CreateWindowExW(
             0,
@@ -482,31 +500,10 @@ internal sealed class RowDetailsWindow : IDisposable
         // With formats, long texts stay slow after the control shows an emoji or another script.
         NativeMethods.SendMessageW(_textEdit, NativeMethods.EM_SETTEXTMODE, new IntPtr(NativeMethods.TM_PLAINTEXT), IntPtr.Zero);
         NativeMethods.SendMessageW(_textEdit, NativeMethods.WM_SETFONT, _font, new IntPtr(1));
-        _textLabel = NativeMethods.CreateWindowExW(
-            0, "STATIC", "Text",
-            NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.SS_CENTERIMAGE,
-            0, 0, 1, 1, hwnd, IntPtr.Zero, hInstance, IntPtr.Zero);
-        _textButton = NativeMethods.CreateWindowExW(
-            0, "BUTTON", ViewerWindow.SearchInputVisibilityGlyph,
-            NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_TABSTOP |
-                NativeMethods.BS_AUTOCHECKBOX | NativeMethods.BS_PUSHLIKE,
-            0, 0, 1, 1, hwnd, IntPtr.Zero, hInstance, IntPtr.Zero);
-        if (_textLabel == IntPtr.Zero || _textButton == IntPtr.Zero)
-        {
-            throw new InvalidOperationException("CreateWindowExW failed for the text bar of the row details.");
-        }
+        _textProc = NativeMethods.SetWindowLongPtrW(_textEdit, NativeMethods.GWLP_WNDPROC, s_textProcPointer);
 
-        NativeMethods.SendMessageW(_textLabel, NativeMethods.WM_SETFONT, _font, new IntPtr(1));
-        NativeMethods.SendMessageW(_textButton, NativeMethods.WM_SETFONT, _buttonFont, new IntPtr(1));
-        NativeMethods.SendMessageW(_textButton, NativeMethods.BM_SETCHECK, new IntPtr(TextHidden ? 0 : 1), IntPtr.Zero);
-        _buttonProc = NativeMethods.SetWindowLongPtrW(_textButton, NativeMethods.GWLP_WNDPROC, s_childProcPointer);
-        _textButtonHelp = new ContextHelp(hwnd, _textButton, _ =>
-        {
-            NativeMethods.GetWindowRect(_textButton, out NativeMethods.RECT button);
-            return new ContextHelp.Tip(TextHidden ? "Show text" : "Hide text", button.left, button.bottom);
-        });
-        _fieldsProc = NativeMethods.SetWindowLongPtrW(_fieldsPane.Hwnd, NativeMethods.GWLP_WNDPROC, s_childProcPointer);
-        _textProc = NativeMethods.SetWindowLongPtrW(_textEdit, NativeMethods.GWLP_WNDPROC, s_childProcPointer);
+        // The text ignores every key that it does not use, so these keys come first.
+        WindowKeys.Attach(hwnd);
     }
 
     private void Layout()
@@ -618,7 +615,7 @@ internal sealed class RowDetailsWindow : IDisposable
         Layout();
     }
 
-    private static IntPtr ChildProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
+    private static IntPtr TextProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
     {
         IntPtr parent = NativeMethods.GetParent(hwnd);
         if (FromHandle(parent) is not { } self)
@@ -626,32 +623,13 @@ internal sealed class RowDetailsWindow : IDisposable
             return NativeMethods.DefWindowProcW(hwnd, msg, wParam, lParam);
         }
 
-        bool isText = hwnd == self._textEdit;
-        if (msg == NativeMethods.WM_KEYDOWN)
-        {
-            switch (wParam.ToInt32())
-            {
-                case NativeMethods.VK_ESCAPE:
-                    NativeMethods.PostMessageW(parent, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
-                    return IntPtr.Zero;
-                case NativeMethods.VK_TAB when !IsControlKeyDown():
-                    AppTheme.ShowKeyboardFocusCues(parent);
-                    IntPtr[] order = self.TabOrder;
-                    int step = IsKeyDown(NativeMethods.VK_SHIFT) ? order.Length - 1 : 1;
-                    NativeMethods.SetFocus(order[(Array.IndexOf(order, hwnd) + step) % order.Length]);
-                    return IntPtr.Zero;
-            }
-        }
-
-        if (isText && self.TryHandleTextMessage(msg, wParam))
+        if (self.TryHandleTextMessage(msg, wParam))
         {
             return IntPtr.Zero;
         }
 
-        bool isButton = hwnd == self._textButton;
-        IntPtr proc = isText ? self._textProc : isButton ? self._buttonProc : self._fieldsProc;
-        IntPtr result = NativeMethods.CallWindowProcW(proc, hwnd, msg, wParam, lParam);
-        if (isText && msg is (NativeMethods.WM_SETFOCUS or NativeMethods.WM_KILLFOCUS))
+        IntPtr result = NativeMethods.CallWindowProcW(self._textProc, hwnd, msg, wParam, lParam);
+        if (msg is (NativeMethods.WM_SETFOCUS or NativeMethods.WM_KILLFOCUS))
         {
             NativeMethods.InvalidateRect(parent, IntPtr.Zero, true);
         }

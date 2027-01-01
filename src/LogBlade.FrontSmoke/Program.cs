@@ -194,6 +194,7 @@ internal static partial class Program
     {
         Run("LogBlade guide content", RunLogBladeGuideContent);
         RunOnDedicatedThread("LogBlade guide keyboard navigation", RunLogBladeGuideKeyboardNavigation);
+        RunOnDedicatedThread("window keys", RunWindowKeys);
     }
 
     private static void RunRegexReferenceContent()

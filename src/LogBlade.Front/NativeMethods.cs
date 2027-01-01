@@ -22,6 +22,7 @@ internal static class NativeMethods
     public const int WS_GROUP = 0x00020000;
     public const int WS_HSCROLL = 0x00100000;
     public const int WS_VSCROLL = 0x00200000;
+    public const int WS_EX_CONTROLPARENT = 0x00010000;
     public const int WS_EX_TRANSPARENT = 0x00000020;
     public const int WS_EX_TOPMOST = 0x00000008;
     public const int ES_AUTOHSCROLL = 0x0080;
@@ -178,6 +179,8 @@ internal static class NativeMethods
     public const int SPI_SETHIGHCONTRAST = 0x0043;
     public const int WM_NCCREATE = 0x0081;
     public const int WM_NCDESTROY = 0x0082;
+    public const int WM_GETDLGCODE = 0x0087;
+    public const int DLGC_BUTTON = 0x2000;
     public const int WM_NCLBUTTONDBLCLK = 0x00A3;
     public const int HTRIGHT = 11;
     public const int IDOK = 1;
