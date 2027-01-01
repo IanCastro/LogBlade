@@ -74,7 +74,7 @@ internal static partial class Program
                     RunWindowStateTests(tempRoot);
                     return 0;
                 case ["--unsaved-changes"]:
-                    RunUnsavedConfigurationTests();
+                    RunUnsavedConfigurationTests(tempRoot);
                     return 0;
                 case ["--close-document"]:
                     Run("restored Detached filter controls", () => RunRestoredDetachedFilterControls(tempRoot));
@@ -123,7 +123,7 @@ internal static partial class Program
             Run("parser rule sample bounds", RunParserRuleSampleBounds);
             Run("parser stage sample preservation", RunParserStageSamplePreservation);
             Run("parser processing equivalence", RunParserProcessingEquivalence);
-            RunUnsavedConfigurationTests();
+            RunUnsavedConfigurationTests(tempRoot);
             Run("automatic parser selection", RunAutomaticParserSelection);
             Run("parser identity", () => RunParserIdentity(tempRoot));
             Run("search input visibility", RunSearchInputVisibility);
@@ -917,10 +917,10 @@ internal static partial class Program
             true);
     }
 
-    private static void RunUnsavedConfigurationTests()
+    private static void RunUnsavedConfigurationTests(string tempRoot)
     {
         Run("unsaved configuration tracking", RunUnsavedConfigurationTracking);
-        RunOnDedicatedThread("unsaved editor detection", RunUnsavedEditorDetection);
+        RunOnDedicatedThread("unsaved editor detection", () => RunUnsavedEditorDetection(tempRoot));
         RunOnDedicatedThread("unsaved configuration dialog", RunConfigurationChangesDialog);
     }
 

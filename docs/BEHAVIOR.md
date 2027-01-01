@@ -82,6 +82,8 @@ Os parsers sao avaliados na ordem exibida em `Configure Parser Rules`, e o prime
 
 Com o gerenciador aberto, a abertura de outro arquivo parte da regra salva ativa nele. A selecao automatica atualiza tambem o gerenciador, para que fechar o gerenciador ou o documento preserve o parser aplicado. A previa anterior nao e aplicada ao novo arquivo; um rascunho aberto continua vinculado ao parser original.
 
+Um parser novo ou editado aparece na lista do gerenciador assim que e salvo, mesmo com a janela de abrir um arquivo ou uma confirmacao ainda aberta. Alterar a lista em seguida, como ao duplicar ou remover outro parser, nao o descarta. Ao remover outro parser, a lista continua destacando o que esta ativo.
+
 1. O arquivo e lido como linhas fisicas.
 2. A cadeia de parser e executada antes de qualquer quebra visual.
 3. O parser pode combinar linhas fisicas em um registro logico e pode produzir texto com varias linhas explicitas.

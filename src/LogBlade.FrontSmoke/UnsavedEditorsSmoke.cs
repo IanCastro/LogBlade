@@ -16,11 +16,14 @@ internal static partial class Program
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern int GetDlgCtrlID(IntPtr hwnd);
 
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SendMessageW", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern IntPtr GetListText(IntPtr list, uint message, IntPtr index, StringBuilder text);
+
     // Runs the real editors in their own message loops. A prompt would block the next step.
-    private static void RunUnsavedEditorDetection()
+    private static void RunUnsavedEditorDetection(string tempRoot)
     {
         const BindingFlags Instance = BindingFlags.Instance | BindingFlags.NonPublic;
-        const uint NextStep = NativeMethods.WM_APP + 60, MustBeClosed = NextStep + 1;
+        const uint NextStep = NativeMethods.WM_APP + 60, MustBeClosed = NextStep + 1, ShowNotice = NextStep + 2;
         IntPtr host = NativeMethods.CreateWindowExW(0, "STATIC", string.Empty, NativeMethods.WS_OVERLAPPEDWINDOW,
             -10000, -10000, 420, 240, IntPtr.Zero, IntPtr.Zero, NativeMethods.GetModuleHandleW(null), IntPtr.Zero);
         AssertEqual("create editor owner", host != IntPtr.Zero, true);
@@ -29,6 +32,12 @@ internal static partial class Program
         Exception? failure = null;
         NativeMethods.SubclassProc driver = (hwnd, message, wParam, lParam, _, _) =>
         {
+            if (message == ShowNotice)
+            {
+                NativeMethods.MessageBoxW(host, "Notice", "LogBlade", 0);
+                return IntPtr.Zero;
+            }
+
             if (message is not (NextStep or MustBeClosed))
             {
                 return NativeMethods.DefSubclassProc(hwnd, message, wParam, lParam);
@@ -51,6 +60,8 @@ internal static partial class Program
             catch (Exception ex)
             {
                 failure = ex;
+                NativeMethods.PostMessageW(FindDialog(host, visible: false), NativeMethods.WM_COMMAND, new IntPtr(NativeMethods.IDNO), IntPtr.Zero);
+                NativeMethods.PostMessageW(FindDialog(host, visible: false), NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
                 AuxiliaryWindowRegistry.CloseAll();
             }
 
@@ -88,6 +99,7 @@ internal static partial class Program
             CheckStageErrors();
             CheckRuleErrors();
             CheckManagerFocus();
+            CheckManagerList();
             CheckHighlightingErrors();
             CheckThemeFocus();
             CheckThemeErrors();
@@ -306,6 +318,119 @@ internal static partial class Program
                 .. ClickWithError(manager, "_duplicateButton", "Select a rule to duplicate.", "_rulesList", () => { }),
                 () => NativeMethods.DestroyWindow(Handle(manager, "_hwnd"))
             ]);
+        }
+
+        // The editor returns only after a dialog opened over it closes, and the manager can save its list before that.
+        void CheckManagerList()
+        {
+            const uint ListText = 0x0189, ListCount = 0x018B; // LB_GETTEXT and LB_GETCOUNT
+            string path = System.IO.Path.Combine(tempRoot, "manager-list.json");
+            DisplayParserRule[] rules = [CreateRule(), CreateRule()];
+            (rules[0].Name, rules[1].Name) = ("A", "C");
+            DisplayParserRuleStore.Save(path, rules);
+            var manager = new RuleManagerWindow(LoadParsers(path), "A", "", null, rulesPath: path);
+            IntPtr editor = IntPtr.Zero;
+            Run(() => manager.ShowModal(host, _ => false),
+            [
+                // A dialog of the main window, like Open.
+                .. Add("B", () => NativeMethods.PostMessageW(host, ShowNotice, IntPtr.Zero, IntPtr.Zero)),
+                () => SelectAndPress("A", "_duplicateButton"),
+                () => PostToDialog(NativeMethods.WM_CLOSE),
+                .. AfterDialog("duplicating a rule", "A, C, B, A Copy", active: "A Copy"),
+
+                // The confirmation of the manager itself.
+                .. Add("D", () => SelectAndPress("C", "_removeButton")),
+                () => PostToDialog(NativeMethods.WM_COMMAND, NativeMethods.IDYES),
+                .. AfterDialog("removing a rule", "A, B, A Copy, D", active: "D"),
+
+                // Opening a file reads the rules again.
+                .. Add("E", () => NativeMethods.PostMessageW(host, ShowNotice, IntPtr.Zero, IntPtr.Zero)),
+                () =>
+                {
+                    List<DisplayParserRule> saved = LoadParsers(path);
+                    manager.SynchronizeForFile(saved, ParserSelection.From(saved[0]));
+                    PostToDialog(NativeMethods.WM_CLOSE);
+                },
+                .. AfterDialog("opening a file", "A, B, A Copy, D, E", active: "A"),
+
+                // An edited rule also shows its new name before the editor returns.
+                .. Save("F", () => SelectAndPress("A", "_editButton"), () => NativeMethods.PostMessageW(host, ShowNotice, IntPtr.Zero, IntPtr.Zero)),
+                () => PostToDialog(NativeMethods.WM_CLOSE),
+                .. AfterDialog("editing a rule", "F, B, A Copy, D, E", active: "F"),
+
+                () => SelectAndPress("F", "_removeButton"),
+                () => PostToDialog(NativeMethods.WM_COMMAND, NativeMethods.IDYES),
+                .. AfterDialog("removing the active rule", "B, A Copy, D, E", active: null, highlighted: "B"),
+                () => NativeMethods.DestroyWindow(Handle(manager, "_hwnd"))
+            ]);
+
+            Action[] Add(string name, Action showDialog) => Save(name, () => Press("_addButton"), showDialog);
+
+            Action[] Save(string name, Action openEditor, Action showDialog) =>
+            [
+                openEditor,
+                () =>
+                {
+                    editor = AuxiliaryWindowRegistry.GetOpenWindowsSnapshot()[^1];
+                    AssertEqual("the manager opened the editor of " + name, editor != Handle(manager, "_hwnd"), true);
+                    NativeMethods.SendMessageW(NativeMethods.GetDlgItem(editor, 101), NativeMethods.BM_CLICK, IntPtr.Zero, IntPtr.Zero);
+                    NativeMethods.SetWindowTextW(NativeMethods.GetDlgItem(editor, 108), name);
+                    NativeMethods.SetWindowTextW(NativeMethods.GetDlgItem(editor, 104), "(.*)");
+                    NativeMethods.SetWindowTextW(NativeMethods.GetDlgItem(editor, 105), "$1");
+                    showDialog();
+                },
+                () =>
+                {
+                    AssertEqual("a dialog is open over the editor of " + name, FindDialog(host, visible: false) != IntPtr.Zero, true);
+                    NativeMethods.PostMessageW(NativeMethods.GetDlgItem(editor, NativeMethods.IDOK), NativeMethods.BM_CLICK, IntPtr.Zero, IntPtr.Zero);
+                },
+                () =>
+                {
+                    AssertEqual("the editor saved " + name, NativeMethods.IsWindow(editor), false);
+                    AssertRules("saving " + name, string.Join(", ", LoadParsers(path).Select(rule => rule.Name)), active: name);
+                }
+            ];
+
+            Action[] AfterDialog(string action, string expected, string? active, string? highlighted = null) =>
+            [
+                () => { },
+                () =>
+                {
+                    AssertEqual("the dialog closed after " + action, FindDialog(host, visible: false), IntPtr.Zero);
+                    AssertRules(action, expected, active, highlighted);
+                }
+            ];
+
+            void Press(string button) =>
+                NativeMethods.PostMessageW(Handle(manager, button), NativeMethods.BM_CLICK, IntPtr.Zero, IntPtr.Zero);
+
+            void SelectAndPress(string name, string button)
+            {
+                int index = manager.SavedRules.ToList().FindIndex(rule => rule.Name == name);
+                NativeMethods.SendMessageW(Handle(manager, "_rulesList"), NativeMethods.LB_SETCURSEL, new IntPtr(index), IntPtr.Zero);
+                Press(button);
+            }
+
+            void PostToDialog(uint message, int answer = 0) =>
+                NativeMethods.PostMessageW(FindDialog(host, visible: false), message, new IntPtr(answer), IntPtr.Zero);
+
+            void AssertRules(string action, string expected, string? active, string? highlighted = null)
+            {
+                IntPtr list = Handle(manager, "_rulesList");
+                int count = NativeMethods.SendMessageW(list, ListCount, IntPtr.Zero, IntPtr.Zero).ToInt32();
+                string[] shown = [.. Enumerable.Range(0, count).Select(index =>
+                {
+                    var text = new StringBuilder(256);
+                    GetListText(list, ListText, new IntPtr(index), text);
+                    return text.ToString();
+                })];
+                AssertEqual(action + " keeps the saved rules", string.Join(", ", LoadParsers(path).Select(rule => rule.Name)), expected);
+                AssertEqual(action + " keeps the rules of the manager", string.Join(", ", manager.SavedRules.Select(rule => rule.Name)), expected);
+                AssertEqual(action + " shows every rule", string.Join(", ", shown), expected);
+                AssertEqual(action + " keeps the active rule", manager.ActiveSelection.Name, active);
+                AssertEqual(action + " highlights the rule", shown.ElementAtOrDefault(
+                    NativeMethods.SendMessageW(list, NativeMethods.LB_GETCURSEL, IntPtr.Zero, IntPtr.Zero).ToInt32()), highlighted ?? active);
+            }
         }
 
         void CheckHighlightingErrors()

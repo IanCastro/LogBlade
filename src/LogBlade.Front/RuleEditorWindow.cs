@@ -122,9 +122,8 @@ internal sealed class RuleEditorWindow
     }
 
     public ColumnListStore ColumnLists { get; init; } = ColumnListStore.ForRules(DisplayParserRuleStore.StorePath);
-    public DisplayParserRule? SavedRule { get; private set; }
 
-    public DisplayParserRule? ShowModal(IntPtr owner, Func<NativeMethods.MSG, bool>? handleDocumentCloseShortcut)
+    public void ShowModal(IntPtr owner, Func<NativeMethods.MSG, bool>? handleDocumentCloseShortcut)
     {
         _owner = owner;
         RegisterClass();
@@ -174,8 +173,6 @@ internal sealed class RuleEditorWindow
 
             NativeMethods.SetActiveWindow(_owner);
         }
-
-        return SavedRule;
     }
 
     private void RegisterClass()
@@ -593,7 +590,6 @@ internal sealed class RuleEditorWindow
             return;
         }
 
-        SavedRule = rule;
         Close();
     }
 

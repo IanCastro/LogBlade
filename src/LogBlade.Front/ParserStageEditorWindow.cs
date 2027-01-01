@@ -205,7 +205,6 @@ internal sealed class ParserStageEditorWindow
 
     public ColumnListStore ColumnLists { get; init; } = ColumnListStore.ForRules(DisplayParserRuleStore.StorePath);
     public DisplayParserStage? SavedStage { get; private set; }
-    public DisplayParserRule? SavedRule { get; private set; }
 
     public DisplayParserStage? ShowModal(IntPtr owner, Func<NativeMethods.MSG, bool>? handleDocumentCloseShortcut)
     {
@@ -643,15 +642,13 @@ internal sealed class ParserStageEditorWindow
             return;
         }
 
-        DisplayParserRule createdRule = rule!;
-        string? error = _saveCreatedRule?.Invoke(createdRule);
+        string? error = _saveCreatedRule?.Invoke(rule!);
         if (!string.IsNullOrEmpty(error))
         {
             ShowError(error);
             return;
         }
 
-        SavedRule = createdRule;
         Close();
     }
 

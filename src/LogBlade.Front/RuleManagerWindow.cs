@@ -375,13 +375,11 @@ internal sealed class RuleManagerWindow
         {
             ColumnLists = _columnLists
         };
-        DisplayParserRule? saved;
         _ruleEditorOpen = true;
         _openRuleEditorTarget = null;
         try
         {
             editor.ShowModal(_hwnd, _handleDocumentCloseShortcut);
-            saved = editor.SavedRule;
         }
         finally
         {
@@ -389,15 +387,6 @@ internal sealed class RuleManagerWindow
             _ruleEditorOpen = false;
         }
 
-        if (saved is null)
-        {
-            PublishActiveRulePreview();
-            return;
-        }
-
-        _rules.Add(saved);
-        _activeRuleName = saved.Name;
-        ReloadList(saved.Name);
         PublishActiveRulePreview();
     }
 
@@ -430,12 +419,11 @@ internal sealed class RuleManagerWindow
         {
             ColumnLists = _columnLists
         };
-        DisplayParserRule? saved;
         _ruleEditorOpen = true;
         _openRuleEditorTarget = target;
         try
         {
-            saved = editor.ShowModal(_hwnd, _handleDocumentCloseShortcut);
+            editor.ShowModal(_hwnd, _handleDocumentCloseShortcut);
         }
         finally
         {
@@ -443,13 +431,6 @@ internal sealed class RuleManagerWindow
             _ruleEditorOpen = false;
         }
 
-        if (saved is null)
-        {
-            PublishActiveRulePreview();
-            return;
-        }
-
-        ReloadList(_activeRuleName);
         PublishActiveRulePreview();
     }
 
@@ -463,13 +444,11 @@ internal sealed class RuleManagerWindow
         {
             ColumnLists = _columnLists
         };
-        DisplayParserRule? saved;
         _ruleEditorOpen = true;
         _openRuleEditorTarget = target;
         try
         {
             editor.ShowModal(_hwnd, _handleDocumentCloseShortcut);
-            saved = editor.SavedRule;
         }
         finally
         {
@@ -477,13 +456,6 @@ internal sealed class RuleManagerWindow
             _ruleEditorOpen = false;
         }
 
-        if (saved is null)
-        {
-            PublishActiveRulePreview();
-            return;
-        }
-
-        ReloadList(_activeRuleName);
         PublishActiveRulePreview();
     }
 
@@ -541,11 +513,9 @@ internal sealed class RuleManagerWindow
             return error;
         }
 
-        _rules.Clear();
-        _rules.AddRange(nextRules);
         _activeRuleName = nextActiveRuleName;
-        string? nextSelection = index < _rules.Count ? _rules[index].Name : _activeRuleName;
-        ReloadList(nextSelection);
+        // A rule saved during the confirmation is already the active one.
+        ReloadList(_activeRuleName ?? (index < _rules.Count ? _rules[index].Name : null));
         PublishActiveRulePreview();
         return null;
     }
@@ -568,8 +538,6 @@ internal sealed class RuleManagerWindow
             return;
         }
 
-        _rules.Clear();
-        _rules.AddRange(nextRules);
         _activeRuleName = duplicate.Name;
         ReloadList(duplicate.Name);
         PublishActiveRulePreview();
@@ -591,8 +559,6 @@ internal sealed class RuleManagerWindow
             return;
         }
 
-        _rules.Clear();
-        _rules.AddRange(nextRules);
         _activeRuleName = _rules[targetIndex].Name;
         ReloadList(_activeRuleName);
         PublishActiveRulePreview();
@@ -676,8 +642,6 @@ internal sealed class RuleManagerWindow
             return;
         }
 
-        _rules.Clear();
-        _rules.AddRange(importedRules);
         _activeRuleName = _rules.Count > 0 ? _rules[0].Name : null;
         ReloadList(_activeRuleName);
         PublishActiveRulePreview();
@@ -781,8 +745,6 @@ internal sealed class RuleManagerWindow
             return;
         }
 
-        _rules.Clear();
-        _rules.AddRange(nextRules);
         _activeRuleName = firstPastedName;
         ReloadList(_activeRuleName);
         PublishActiveRulePreview();
@@ -848,6 +810,10 @@ internal sealed class RuleManagerWindow
         try
         {
             DisplayParserRuleStore.Save(_rulesPath, rules, legacyEdit);
+
+            // A dialog opened over an editor delays its return. Any change made until then must start from the saved rules.
+            _rules.Clear();
+            _rules.AddRange(rules);
             return null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException or ArgumentException)
@@ -864,7 +830,14 @@ internal sealed class RuleManagerWindow
         }
 
         DisplayParserRuleStore.AssignNewIdentity(rule);
-        return SaveRules(new List<DisplayParserRule>(_rules) { rule });
+        if (SaveRules(new List<DisplayParserRule>(_rules) { rule }) is string error)
+        {
+            return error;
+        }
+
+        _activeRuleName = rule.Name;
+        ReloadList(rule.Name);
+        return null;
     }
 
     private string? TrySaveEditedRule(DisplayParserRule target, DisplayParserRule rule)
@@ -896,9 +869,8 @@ internal sealed class RuleManagerWindow
             return error;
         }
 
-        _rules.Clear();
-        _rules.AddRange(nextRules);
         _activeRuleName = nextActiveRuleName;
+        ReloadList(_activeRuleName);
         return null;
     }
 
